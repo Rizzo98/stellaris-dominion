@@ -513,9 +513,15 @@ function testBuilderStronghold() {
   eq(run("STRUCTURE_TYPES.stronghold.energyUpkeep"), 2, "stronghold has upkeep");
   run("buildStructure('stronghold')");
   eq(run("getSectorStock('sec-core', 'minerals')"), 20, "stronghold costs 10 minerals from the sector");
+  eq(run("getStructureAt(parseHexKey('" + emptyKey + "').row,parseHexKey('" + emptyKey + "').col).readyTurn"), 5,
+    "a stronghold ordered on turn 1 is ready on turn 5");
+  run("completeConstruction()");
+  eq(run("getStructureAt(parseHexKey('" + emptyKey + "').row,parseHexKey('" + emptyKey + "').col).underConstruction"), true,
+    "one end-turn is not enough for a four-turn stronghold");
+  run("state.turn = 5");
   run("completeConstruction()");
   eq(run("getStructureAt(parseHexKey('" + emptyKey + "').row,parseHexKey('" + emptyKey + "').col).underConstruction"), false,
-    "stronghold comes online next turn");
+    "the stronghold comes online after its four-turn build time");
   eq(run("getPlayerStrongholds().length"), 1, "online stronghold is listed");
   eq(run("getEconomy().strongholdUpkeep"), 2, "built stronghold is charged upkeep");
 }
@@ -533,6 +539,11 @@ function testRadarBuild() {
   eq(run("getSectorStock('sec-core', 'minerals')"), 25, "the radar is paid from the sector");
   eq(run("getStructureAt(parseHexKey('" + emptyKey + "').row,parseHexKey('" + emptyKey + "').col).type"), "radar", "the radar occupies the builder hex");
   eq(run("getSectorIntelligence('sec-core')"), 1, "a radar under construction gives no intelligence yet");
+  eq(run("getStructureAt(parseHexKey('" + emptyKey + "').row,parseHexKey('" + emptyKey + "').col).readyTurn"), 4,
+    "a radar ordered on turn 1 is ready on turn 4");
+  run("completeConstruction()");
+  eq(run("getSectorIntelligence('sec-core')"), 1, "one end-turn is not enough for a three-turn radar");
+  run("state.turn = 4");
   run("completeConstruction()");
   eq(run("getSectorIntelligence('sec-core')"), 2, "an online radar adds +1 intelligence");
 }

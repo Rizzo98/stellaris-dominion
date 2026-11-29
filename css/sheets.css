@@ -698,6 +698,7 @@ button.housing-block:active{transform:scale(.98)}
 .production-slot .ps-yield{font-family:var(--mono);font-size:6.2px;line-height:1.4;color:var(--muted)}
 .production-slot .ps-state{font-family:var(--mono);font-size:5.6px;font-weight:750;letter-spacing:.05em;color:var(--faint)}
 .production-slot .ps-spec{font-family:var(--mono);font-size:5.6px;line-height:1.35;color:var(--gold)}
+.production-slot .ps-refit{font-family:var(--mono);font-size:5.6px;line-height:1.35;font-weight:750;letter-spacing:.03em;color:var(--gold)}
 .production-slot .ps-chevron{font-size:13px;color:var(--faint);padding-top:2px}
 .production-slot .slot-level{margin-left:3px;font-size:5.6px;padding:1px 3px}
 .production-slot.empty{border-style:dashed;background:rgba(10,18,29,.55)}

@@ -270,13 +270,13 @@ function maybeBuildStronghold(empire) {
   const chance = clamp(0.38 + empire.ring * 0.05, 0.3, 0.85);
   if (rng() > chance) return false;
   empire.minerals -= def.cost.minerals;
-  sector.structures[targetKey] = {
+  /* A rival platform obeys the same build time as the player's builders. */
+  sector.structures[targetKey] = startConstructionJob({
     type: "stronghold",
     owner: empire.id,
     underConstruction: true,
-    startedTurn: state.turn,
     hull: def.hull
-  };
+  }, getStructureBuildTurns("stronghold"));
   empire.lastAction = "Raised a stronghold in " + sector.name;
   empire.lastActionTurn = state.turn;
   return true;

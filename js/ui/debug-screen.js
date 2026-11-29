@@ -12,12 +12,13 @@
    applyRunRules().
 
    Tabs:
-     GENERAL   starting values, upkeep, stability, refits, input timing
-     ECONOMY   the colony equations with a live sample, maintenance, facilities
+     GENERAL   starting values, upkeep, stability, refits, build time, input timing
+     COLONY    the colony equations with a live sample, maintenance, starting population
+     BUILDINGS construction time, mineral cost, throughput by level and housing
      EVENTS    cadence, unrest, category weights and every card
      GALAXY    generation, sector geometry and survey density
      MILITARY  combat rules, rivals, archetypes and hulls
-     CONTENT   buildings, orbitals, survey sites, origins, planet types, techs
+     CONTENT   orbitals, survey sites, origins, planet types, techs
    ============================================================ */
 
 let debugTabId = "general";
@@ -406,6 +407,7 @@ function scheduleDebugContext() {
 function refreshDebugReadouts() {
   scheduleDebugContext();
   if (debugTabId === "events") refreshEventReadouts();
+  if (debugTabId === "buildings") refreshBuildingReadouts();
   if (debugTabId === "economy") {
     const preview = byId("debug-econ-live");
     if (preview) preview.innerHTML = debugEconomyLiveHTML();
@@ -518,6 +520,7 @@ function handleDebugReset() {
 
 function debugTabHTML(id, live) {
   if (id === "economy") return debugEconomyHTML(live);
+  if (id === "buildings") return debugBuildingsHTML(live);
   if (id === "events") return debugEventsHTML(live);
   if (id === "galaxy") return debugGalaxyHTML(live);
   if (id === "military") return debugMilitaryHTML(live);
@@ -551,6 +554,9 @@ function debugGeneralHTML(live) {
     debugSectionHTML("general-refits", "Refits & repairs",
       "Building refits cost a share of the build price. Ship refits and emergency repairs need an operational spaceport.",
       renderDebugObjectHTML(CONFIG.upgrades, "upgrades", { source: "config" })),
+    debugSectionHTML("general-construction", "Construction time",
+      "Each colony building declares its own level-1 build time in the BUILDINGS tab, and each orbital structure in the CONTENT tab. Every extra building level adds the step below, and a refit waits the difference between its target and current level. A job stores the turn it comes online in; a refitting building keeps working meanwhile.",
+      renderDebugObjectHTML(CONFIG.construction, "construction", { source: "config" })),
     debugSectionHTML("general-input", "Input & pacing",
       "Long-press timing, the swipe-to-decide threshold and the end-turn number animation.",
       renderDebugObjectHTML({ hold: CONFIG.hold, swipeThreshold: CONFIG.swipeThreshold, turnTickMs: CONFIG.turnTickMs },
@@ -650,9 +656,6 @@ function debugEconomyHTML(live) {
     debugSectionHTML("economy-tiers", "Happiness tiers",
       "UI labels only: the formula produces the number, the highest tier whose minimum it meets names it.",
       renderDebugObjectHTML(CONFIG.economy.happinessTiers, "economy.happinessTiers", { source: "config" })),
-    debugSectionHTML("economy-facilities", "Facility levels",
-      "Shared by Power Plants and Mines. A facility needs its minimum population to operate and scales output by its staffed crew.",
-      renderDebugObjectHTML(CONFIG.economy.facilities, "economy.facilities", { source: "config" })),
     debugSectionHTML("economy-workforce", "Workforce",
       "The automatic distribution strategy a colony uses until explicit crew orders are pinned. Strategy behaviour lives in js/core/colony.js.",
       '<p class="debug-note">Strategies: ' + escapeDebugHTML((workforce.strategies || []).map(function (entry) {
@@ -686,6 +689,211 @@ function debugEconomyHTML(live) {
       "Trading centers move energy and minerals across gate-linked lanes; gates spend jump operations every turn.",
       renderDebugObjectHTML({ trade: CONFIG.trade, gates: CONFIG.gates }, "", { source: "config" }))
   ].join("");
+}
+
+/* ---------- buildings ---------- */
+
+function debugBuildingTurnsText(def) {
+  const turns = Math.max(0, Number(def.buildTime) || 0);
+  return formatAmount(turns) + (turns === 1 ? " TURN" : " TURNS");
+}
+
+function debugBuildingCostText(def) {
+  const cost = def.cost && typeof def.cost.minerals === "number" ? def.cost.minerals : 0;
+  return formatAmount(cost) + " ⛏";
+}
+
+function debugResourceAmountText(value, resource) {
+  const meta = RESOURCE_META[resource] || null;
+  return formatAmount(value) + (meta ? " " + meta.icon : "");
+}
+
+/* A facility's output is one shared table, so these pills read
+   CONFIG.economy.facilities.levels rather than the building's own fields. */
+function debugBuildingLevelPillsHTML(def) {
+  if (def.facility && Array.isArray(def.levels)) {
+    const maxLevel = Math.max(1, Math.floor(Number(def.maxLevel) || def.levels.length));
+    return def.levels.filter(function (level) {
+      return Number(level.level) <= maxLevel;
+    }).map(function (level) {
+      return '<span class="debug-building-level-pill">' +
+        "<b>L" + escapeDebugHTML(level.level) + "</b>" +
+        "<span>" + escapeDebugHTML(debugResourceAmountText(level.output, def.resource)) + "</span>" +
+        "<small>" + escapeDebugHTML(level.workers + " 👷 · " + level.minPopulation + " 👥") + "</small>" +
+      "</span>";
+    }).join("");
+  }
+  if (def.output && def.perLevel) {
+    const resources = Object.keys(def.output);
+    const maxLevel = Math.max(1, Math.floor(Number(def.maxLevel) || 1));
+    const pills = [];
+    for (let level = 1; level <= maxLevel; level += 1) {
+      const values = resources.map(function (resource) {
+        const base = Number(def.output[resource]) || 0;
+        const per = Number(def.perLevel[resource]) || 0;
+        return debugResourceAmountText(base + (level - 1) * per, resource);
+      });
+      pills.push('<span class="debug-building-level-pill">' +
+        "<b>L" + level + "</b>" +
+        "<span>" + escapeDebugHTML(values.join(" · ")) + "</span>" +
+      "</span>");
+    }
+    return pills.join("");
+  }
+  if (def.populationBuilding) {
+    const housing = Number(def.housing) || 0;
+    const happiness = Number(def.happiness) || 0;
+    const specialization = def.specialization && typeof SPECIALIZATIONS !== "undefined"
+      ? SPECIALIZATIONS[def.specialization]
+      : null;
+    const growth = specialization
+      ? specialization.label
+      : def.id === "housing"
+        ? "WORKERS"
+        : "";
+    return '<span class="debug-building-level-pill">' +
+        "<b>HOUSING</b><span>" + formatAmount(housing) + " 🏠</span>" +
+      "</span>" +
+      (happiness
+        ? '<span class="debug-building-level-pill"><b>HAPPINESS</b><span>+' +
+            formatAmount(happiness) + " ✨</span></span>"
+        : "") +
+      (growth
+        ? '<span class="debug-building-level-pill"><b>GROWS</b><span>' +
+            escapeDebugHTML(growth) + "</span></span>"
+        : "");
+  }
+  return "";
+}
+
+function debugBuildingThroughputHTML(def) {
+  const pills = debugBuildingLevelPillsHTML(def);
+  if (!pills) return "";
+  const title = def.populationBuilding ? "POPULATION OUTPUT" : "PRODUCTION THROUGHPUT";
+  const scale = def.populationBuilding ? "ONLINE" : "BY LEVEL";
+  const note = def.facility
+    ? "Shared by the Mine and Power Plant; full-crew output before specialists. Edit the shared table below."
+    : def.populationBuilding
+      ? "Housing adds colony capacity; happiness is a flat colony bonus."
+      : "Base output at a full crew; matching specialists multiply it.";
+  return '<div class="debug-building-throughput">' +
+    '<div class="debug-building-throughput-head"><span>' + title + "</span><span>" + scale + "</span></div>" +
+    '<div class="debug-building-pills" data-building-throughput="' + escapeDebugHTML(def.id) + '">' + pills + "</div>" +
+    '<p class="debug-building-note">' + note + "</p>" +
+  "</div>";
+}
+
+function debugBuildingFieldsHTML(def) {
+  const fields = [
+    renderDebugFieldHTML("buildTime", def.buildTime, { source: "buildings", id: def.id }),
+    renderDebugFieldHTML("cost.minerals", def.cost ? def.cost.minerals : 0, { source: "buildings", id: def.id }),
+    renderDebugFieldHTML("maxLevel", def.maxLevel, { source: "buildings", id: def.id }),
+    renderDebugFieldHTML("energyUpkeep", def.energyUpkeep, { source: "buildings", id: def.id })
+  ];
+  if (def.output) {
+    Object.keys(def.output).forEach(function (resource) {
+      fields.push(renderDebugFieldHTML("output." + resource, def.output[resource], { source: "buildings", id: def.id }));
+    });
+  }
+  if (def.perLevel) {
+    Object.keys(def.perLevel).forEach(function (resource) {
+      fields.push(renderDebugFieldHTML("perLevel." + resource, def.perLevel[resource], { source: "buildings", id: def.id }));
+    });
+  }
+  /* Facility workers live in the shared level table, and population
+     buildings have no crew. Every other support building reads this field. */
+  if (typeof def.workers === "number" && !def.facility && !def.populationBuilding) {
+    fields.push(renderDebugFieldHTML("workers", def.workers, { source: "buildings", id: def.id }));
+  }
+  if (def.populationBuilding) {
+    fields.push(renderDebugFieldHTML("housing", def.housing, { source: "buildings", id: def.id }));
+    fields.push(renderDebugFieldHTML("happiness", def.happiness, { source: "buildings", id: def.id }));
+  }
+  return fields.join("");
+}
+
+function debugBuildingCardHTML(def) {
+  const family = def.populationBuilding
+    ? "POPULATION"
+    : def.facility
+      ? "PRODUCTION · FACILITY"
+      : "PRODUCTION · SUPPORT";
+  const sub = [def.id, family, def.resource].filter(Boolean).join(" · ");
+  return '<article class="debug-entry debug-building" data-building-card="' + escapeDebugHTML(def.id) + '">' +
+    '<header class="debug-entry-head">' +
+      '<span class="debug-entry-emoji" aria-hidden="true">' + (def.emoji || "•") + "</span>" +
+      '<span class="debug-entry-title"><b>' + escapeDebugHTML(def.name || def.id) + "</b>" +
+        "<small>" + escapeDebugHTML(sub) + "</small></span>" +
+      '<span class="debug-building-facts">' +
+        '<span class="debug-building-fact" data-building-fact-turns="' + escapeDebugHTML(def.id) + '">' +
+          debugBuildingTurnsText(def) + "</span>" +
+        '<span class="debug-building-fact" data-building-fact-cost="' + escapeDebugHTML(def.id) + '">' +
+          debugBuildingCostText(def) + "</span>" +
+      "</span>" +
+    "</header>" +
+    '<div class="debug-grid">' + debugBuildingFieldsHTML(def) + "</div>" +
+    debugBuildingThroughputHTML(def) +
+  "</article>";
+}
+
+function debugFacilityLevelsHTML() {
+  const levels = CONFIG.economy.facilities.levels || [];
+  if (!levels.length) return '<p class="debug-empty">No facility levels.</p>';
+  return '<div class="debug-facility-levels">' +
+    '<div class="debug-facility-levels-head">' +
+      '<b>Mine & Power Plant levels</b>' +
+      '<span>SHARED FACILITY TABLE</span>' +
+    '</div>' +
+    levels.map(function (level, index) {
+      const path = "economy.facilities.levels." + index;
+      return '<div class="debug-facility-level">' +
+        '<div class="debug-facility-level-head">' +
+          '<span class="debug-facility-level-title">LEVEL ' + escapeDebugHTML(level.level) + "</span>" +
+          '<span class="debug-facility-level-name">' + escapeDebugHTML(level.name || "") + "</span>" +
+        "</div>" +
+        '<div class="debug-grid">' +
+          renderDebugFieldHTML(path + ".output", level.output, { source: "config" }) +
+          renderDebugFieldHTML(path + ".workers", level.workers, { source: "config" }) +
+          renderDebugFieldHTML(path + ".minPopulation", level.minPopulation, { source: "config" }) +
+        "</div>" +
+      "</div>";
+    }).join("") +
+    '<p class="debug-building-note">Both facilities read this one table: Mine output is ⛏ minerals and Power Plant output is ⚡ energy. Minimum population gates the level; workers is the full crew.</p>' +
+  "</div>";
+}
+
+function debugBuildingsHTML(live) {
+  const production = BUILDING_ORDER.map(function (id) {
+    return BUILDINGS[id] ? debugBuildingCardHTML(BUILDINGS[id]) : "";
+  }).join("");
+  const population = POPULATION_BUILDING_ORDER.map(function (id) {
+    return BUILDINGS[id] ? debugBuildingCardHTML(BUILDINGS[id]) : "";
+  }).join("");
+  return [
+    debugSectionHTML("buildings-production", "Production buildings",
+      "Slot buildings. Each card edits construction time and mineral cost and shows the throughput every level delivers. The shared Mine & Power Plant level table sits below the cards.",
+      (production || '<p class="debug-empty">No production buildings.</p>') + debugFacilityLevelsHTML()),
+    debugSectionHTML("buildings-population", "Population buildings",
+      "Built inside the population menu. Each completed block adds its housing to the colony; some also grow a specialization, and the Theater trades housing for happiness.",
+      population || '<p class="debug-empty">No population buildings.</p>')
+  ].join("");
+}
+
+/* The cards above are live previews. Inputs write the rulebook directly, but
+   the tab is not re-rendered on every keystroke (that would drop focus), so
+   the derived badges and throughput pills are repainted in place. */
+function refreshBuildingReadouts() {
+  if (!els.debugBody || typeof els.debugBody.querySelector !== "function") return;
+  BUILDING_ORDER.concat(POPULATION_BUILDING_ORDER).forEach(function (id) {
+    const def = BUILDINGS[id];
+    if (!def) return;
+    const turns = els.debugBody.querySelector('[data-building-fact-turns="' + id + '"]');
+    if (turns) turns.textContent = debugBuildingTurnsText(def);
+    const cost = els.debugBody.querySelector('[data-building-fact-cost="' + id + '"]');
+    if (cost) cost.textContent = debugBuildingCostText(def);
+    const throughput = els.debugBody.querySelector('[data-building-throughput="' + id + '"]');
+    if (throughput) throughput.innerHTML = debugBuildingLevelPillsHTML(def);
+  });
 }
 
 /* ---------- events ---------- */
@@ -1033,10 +1241,8 @@ function debugTechsSection() {
 
 function debugContentHTML(live) {
   return [
-    debugContentEntriesSection("buildings", "Colony buildings",
-      "Slot buildings: build cost, energy upkeep, workers and output. Facility levels live in the economy tab.", false),
     debugContentEntriesSection("structures", "Orbital structures",
-      "Spaceports, gates, radars, trading centers and strongholds. Strongholds also carry attack, hull and range.", false),
+      "Spaceports, gates, radars, trading centers and strongholds, with their build time, cost and upkeep. Strongholds also carry attack, hull and range.", false),
     debugContentEntriesSection("anomalies", "Survey sites",
       "Weights, study turns and reward bundles. Survey density lives in the galaxy tab.", false),
     debugContentEntriesSection("ethics", "Origins / ethics",

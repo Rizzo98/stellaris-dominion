@@ -134,12 +134,56 @@ function normalizeSavedShips(list) {
   list.forEach(ensureShipUpgrades);
 }
 
+/* Construction is timed by readyTurn. A save made before the timer existed
+   simply has underConstruction with no readyTurn, and the reader treats that
+   as "ready at the next end-turn", so a loaded run never opens with a stuck
+   site. Wrong-typed values are dropped back to that legacy path. */
+function normalizeSavedConstruction(target) {
+  if (!target || typeof target !== "object") return;
+  if (typeof target.startedTurn !== "number" || !isFinite(target.startedTurn)) {
+    delete target.startedTurn;
+  } else {
+    target.startedTurn = Math.floor(target.startedTurn);
+  }
+  if (typeof target.readyTurn !== "number" || !isFinite(target.readyTurn)) {
+    delete target.readyTurn;
+  } else {
+    target.readyTurn = Math.floor(target.readyTurn);
+  }
+}
+
+function normalizeSavedSlotRefit(slot) {
+  const refit = slot.refit;
+  if (!refit || typeof refit !== "object" || Array.isArray(refit)) {
+    delete slot.refit;
+    return;
+  }
+  const from = Math.floor(Number(refit.fromLevel));
+  const to = Math.floor(Number(refit.toLevel));
+  if (!isFinite(from) || !isFinite(to) || to <= from) {
+    delete slot.refit;
+    return;
+  }
+  refit.fromLevel = Math.max(1, from);
+  refit.toLevel = to;
+  normalizeSavedConstruction(refit);
+}
+
 function normalizeSavedSector(sector) {
   sector.explored = sector.explored || {};
   sector.fleets = sector.fleets || {};
   sector.rivalFleets = sector.rivalFleets || {};
   sector.structures = sector.structures || {};
   sector.anomalies = sector.anomalies || {};
+  Object.keys(sector.structures).forEach(function (key) {
+    const structure = sector.structures[key];
+    if (!structure || typeof structure !== "object" || Array.isArray(structure)) {
+      delete sector.structures[key];
+      return;
+    }
+    structure.underConstruction = !!structure.underConstruction;
+    normalizeSavedConstruction(structure);
+  });
   sector.neighbors = Array.isArray(sector.neighbors) ? sector.neighbors : [];
   sector.landings = sector.landings || {};
   sector.economy = Object.assign({ energy: 0, minerals: 0 }, sector.economy || {});
@@ -217,6 +261,16 @@ function normalizeSavedSystem(system) {
   system.unlockedBonusSlots = typeof system.unlockedBonusSlots === "number" ? system.unlockedBonusSlots : 0;
   system.completedNow = !!system.completedNow;
   if (!Array.isArray(system.slots)) system.slots = createPlanetSlots(system);
+  /* Timed construction and multi-level refits. A save made before the timer
+     keeps its underConstruction flag and finishes on the next end-turn. */
+  system.slots = system.slots.map(function (slot) {
+    if (!slot || typeof slot !== "object" || Array.isArray(slot)) return null;
+    if (typeof slot.type === "string" && slot.type && !BUILDINGS[slot.type]) return null;
+    slot.underConstruction = !!slot.underConstruction;
+    normalizeSavedConstruction(slot);
+    normalizeSavedSlotRefit(slot);
+    return slot;
+  });
 
   /* v4 population grid. A pre-v4 save has no grid at all: give every colony
      its starting buildings and enough extra Housing Blocks to cover the
@@ -240,6 +294,7 @@ function normalizeSavedSystem(system) {
       }
     }
     getPopulationBlocks(system);
+    system.populationBlocks.forEach(normalizeSavedConstruction);
   }
   initializeColonySpecializations(system);
   delete system.growthProgress;

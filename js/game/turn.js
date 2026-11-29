@@ -7,18 +7,36 @@
 
 let resourceAnimationToken = 0;
 
+/* Every colony slot, population block, orbital structure and building refit is
+   a timed job. An order placed on turn T with N turns of build time carries
+   readyTurn = T + N; this pass runs before the turn number advances, so it
+   completes everything that will be due when the new turn begins. One-turn
+   orders are therefore online next turn, a three-turn Mine in three
+   end-turns, and a legacy job without a readyTurn completes at the next
+   end-turn exactly as construction did before. A refit never takes the
+   building offline: only its stored level changes here. */
 function completeConstruction() {
   state.systems.forEach(function (system) {
     if (!system.colonized) return;
-    system.slots.forEach(function (slot) {
-      if (slot && slot.underConstruction) {
+    (system.slots || []).forEach(function (slot) {
+      if (!slot) return;
+      if (slot.underConstruction && isConstructionDue(slot)) {
         slot.underConstruction = false;
+        delete slot.startedTurn;
+        delete slot.readyTurn;
+        system.completedNow = true;
+      }
+      if (slot.refit && isConstructionDue(slot)) {
+        slot.level = clamp(slot.refit.toLevel, 1, getBuildingMaxLevel(slot.type));
+        delete slot.refit;
         system.completedNow = true;
       }
     });
     (system.populationBlocks || []).forEach(function (block) {
-      if (block && block.underConstruction) {
+      if (block && block.underConstruction && isConstructionDue(block)) {
         block.underConstruction = false;
+        delete block.startedTurn;
+        delete block.readyTurn;
         block.bag = createPopulationBag();
         system.completedNow = true;
       }
@@ -27,8 +45,9 @@ function completeConstruction() {
   state.galaxy.sectors.forEach(function (sector) {
     Object.keys(sector.structures || {}).forEach(function (key) {
       const structure = sector.structures[key];
-      if (structure && structure.underConstruction) {
+      if (structure && structure.underConstruction && isConstructionDue(structure)) {
         structure.underConstruction = false;
+        delete structure.readyTurn;
         if (structure.type === "stronghold" && structure.hull == null) {
           structure.hull = STRUCTURE_TYPES.stronghold.hull;
         }
@@ -223,7 +242,8 @@ function endTurn() {
     return;
   }
 
-  // 4. Construction completes, ready for next turn.
+  // 4. Timed construction and refits complete when the turn about to begin
+  //    reaches their readyTurn.
   completeConstruction();
 
   // 5. New turn begins. Shipyards launch queued ships and every fleet

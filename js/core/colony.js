@@ -798,13 +798,15 @@ function resetFacilityCrewOrder(system, index) {
 
 /* ---------- building refits ---------- */
 
-/* A refit promotes a standing building to the next researched level. Every
+/* A refit promotes a standing building to the highest researched level the
+   colony can already crew; it runs for the difference between that level's
+   build time and the current one (game/actions.js upgradeBuilding). Every
    level has its own minimum colony population and a facility below that gate
    produces nothing at all, so promoting a working Level 1 Mine onto a Level 2
    gate the colony cannot meet would trade a producing building for a dead one.
-   The order is therefore refused until the colony grows: the old level stays
-   online and keeps its output. Support buildings (Lab, Embassy) have no gate
-   and always pass. */
+   A higher gate is deferred: the supported intermediate level can still be
+   ordered and the old level stays online while the refit runs. Support
+   buildings (Lab, Embassy) have no gate and always pass. */
 function getBuildingRefitPopulationReason(system, type, nextLevel) {
   if (!system || !type) return null;
   const required = getBuildingMinPopulation(type, nextLevel);
@@ -815,6 +817,36 @@ function getBuildingRefitPopulationReason(system, type, nextLevel) {
   return (def ? def.name : "This building") + " level " + nextLevel +
     " needs a colony of " + required + " population (this colony has " + population +
     "). Grow the colony before refitting.";
+}
+
+/* A refit lands on the highest unlocked level the colony can already crew, not
+   blindly on the cap. With levels 2 and 3 researched, a 20-person colony refits
+   a level-1 Mine to level 2 (the 15 gate is met, the 40 gate is not); once it
+   grows to 40, a second order reaches level 3. A supported intermediate level
+   is therefore never blocked by a higher gate. */
+function getBuildingRefitTarget(system, type, currentLevel) {
+  const level = Math.max(1, Math.floor(typeof currentLevel === "number" ? currentLevel : 1));
+  const unlocked = getBuildingUnlockedLevel(type);
+  if (level >= unlocked) return level;
+  const population = getColonyPopulation(system);
+  let target = level;
+  for (let next = level + 1; next <= unlocked; next += 1) {
+    if (population >= getBuildingMinPopulation(type, next)) target = next;
+  }
+  return target;
+}
+
+/* The first unlocked level above the current one that the colony cannot crew
+   yet. The slot shows it as the gold "NEEDS N POP" refit gate. */
+function getBuildingRefitBlockedLevel(system, type, currentLevel) {
+  const level = Math.max(1, Math.floor(typeof currentLevel === "number" ? currentLevel : 1));
+  const unlocked = getBuildingUnlockedLevel(type);
+  if (level >= unlocked) return null;
+  const population = getColonyPopulation(system);
+  for (let next = level + 1; next <= unlocked; next += 1) {
+    if (population < getBuildingMinPopulation(type, next)) return next;
+  }
+  return null;
 }
 
 /* ---------- slots, attention and colonization ---------- */

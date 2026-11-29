@@ -88,6 +88,20 @@ const CONFIG = {
     shipMineralsPerLevel: 1,
     repairMineralsPerHull: 0.5
   },
+  /* Construction is a timed order, not an instant purchase that appears on
+     the next end-turn. Every building and orbital structure declares its own
+     base build time in its data file (BUILDINGS.<type>.buildTime and
+     STRUCTURE_TYPES.<type>.buildTime). A building's level 2 and above add
+     turnsPerLevel to that base, and a refit waits the difference between the
+     level it reaches and the level it leaves: with the default 2, a level-1
+     Mine promoted straight to level 3 takes 2 × 2 = 4 turns. The debug
+     console edits this value and every per-item base time live.
+     An order stores the turn it becomes online in readyTurn; core/turn.js
+     completes it when that turn begins. The building keeps working at its old
+     level while a refit is in progress. */
+  construction: {
+    turnsPerLevel: 2
+  },
   /* Planet size is rolled when the galaxy is generated. The standard slots
      are open from the moment the planet is colonised. A planet also has a
      10% chance of one locked bonus slot and a 5% chance of two; bonus slots

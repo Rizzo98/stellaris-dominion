@@ -284,6 +284,67 @@
 .debug-econ-row > small{grid-column:1 / -1;font-family:var(--mono);font-size:5.6px;color:var(--faint);letter-spacing:.01em}
 .debug-formula-foot{margin:0;font-family:var(--mono);font-size:6px;line-height:1.5;color:var(--faint)}
 
+/* ---------- building cards ---------- */
+.debug-building .debug-entry-head{flex-wrap:wrap;align-items:flex-start}
+.debug-building .debug-entry-title{flex:1 1 auto}
+.debug-building-facts{flex:0 0 auto;display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.debug-building-fact{
+  display:inline-flex;align-items:center;min-height:20px;padding:0 6px;
+  border:1px solid rgba(34,49,72,.8);border-radius:99px;
+  background:rgba(8,15,25,.7);
+  font-family:var(--mono);font-size:5.8px;font-weight:750;letter-spacing:.04em;
+  color:var(--cyan);white-space:nowrap;
+}
+.debug-building-fact[data-building-fact-cost]{color:var(--gold);border-color:rgba(244,201,107,.24)}
+.debug-building-throughput{
+  margin-top:8px;padding-top:7px;
+  border-top:1px dashed rgba(78,105,135,.28);
+}
+.debug-building-throughput-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;
+  font-family:var(--mono);font-size:6px;font-weight:750;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--faint);
+}
+.debug-building-throughput-head span:last-child{color:var(--violet)}
+.debug-building-pills{display:flex;gap:4px;flex-wrap:wrap}
+.debug-building-level-pill{
+  display:flex;align-items:baseline;gap:4px;
+  min-width:0;padding:3px 5px;
+  border:1px solid rgba(34,49,72,.65);border-radius:6px;
+  background:rgba(5,11,19,.5);
+}
+.debug-building-level-pill b{
+  font-family:var(--mono);font-size:5.6px;font-weight:750;letter-spacing:.04em;
+  color:var(--cyan);white-space:nowrap;
+}
+.debug-building-level-pill > span{font-size:8px;line-height:1.2;color:var(--text);white-space:nowrap}
+.debug-building-level-pill small{font-family:var(--mono);font-size:5.2px;letter-spacing:.01em;color:var(--faint);white-space:nowrap}
+.debug-building-note{margin:6px 0 0;font-size:6.8px;line-height:1.45;color:var(--faint)}
+.debug-facility-levels{
+  grid-column:1 / -1;display:flex;flex-direction:column;gap:7px;
+  margin-top:8px;padding-top:9px;border-top:1px dashed rgba(78,105,135,.28);
+}
+.debug-facility-levels-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:1px}
+.debug-facility-levels-head b{font-size:11px;font-weight:750;letter-spacing:-.01em;color:var(--text)}
+.debug-facility-levels-head span{
+  font-family:var(--mono);font-size:5.8px;font-weight:750;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--violet);
+}
+.debug-facility-level{
+  border:1px solid rgba(34,49,72,.7);border-radius:9px;
+  padding:7px;background:rgba(8,14,23,.45);
+}
+.debug-facility-level-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:5px}
+.debug-facility-level-title{
+  font-family:var(--mono);font-size:6.8px;font-weight:750;letter-spacing:.06em;
+  color:var(--cyan);
+}
+.debug-facility-level-name{
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-family:var(--mono);font-size:6px;color:var(--faint);
+}
+.debug-facility-level .debug-grid{gap:6px}
+
 /* ---------- content entries / techs ---------- */
 .debug-entry{
   border:1px solid rgba(34,49,72,.7);border-radius:9px;

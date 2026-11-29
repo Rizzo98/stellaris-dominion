@@ -17,13 +17,19 @@ const DEBUG_TABS = [
     id: "general",
     label: "GENERAL",
     emoji: "⚙",
-    blurb: "Starting stockpile, income, upkeep, stability, refits and input timing."
+    blurb: "Starting stockpile, income, upkeep, stability, refits, construction time and input timing."
   },
   {
     id: "economy",
-    label: "ECONOMY",
-    emoji: "💰",
-    blurb: "Colony equations, population growth, maintenance policy, facilities, planet slots, trade and gates."
+    label: "COLONY",
+    emoji: "🏙️",
+    blurb: "Colony equations, population growth, maintenance policy, planet slots, trade and gates."
+  },
+  {
+    id: "buildings",
+    label: "BUILDINGS",
+    emoji: "🏗️",
+    blurb: "Every colony building: construction time, mineral cost, production throughput by level and housing."
   },
   {
     id: "events",
@@ -47,7 +53,7 @@ const DEBUG_TABS = [
     id: "content",
     label: "CONTENT",
     emoji: "📦",
-    blurb: "Buildings, orbital structures, survey sites, origins, planet types and research costs."
+    blurb: "Orbital structures, survey sites, origins, planet types and research costs."
   }
 ];
 const DEBUG_TAB_ORDER = DEBUG_TABS.map(function (tab) { return tab.id; });
@@ -57,7 +63,7 @@ const DEBUG_TAB_ORDER = DEBUG_TABS.map(function (tab) { return tab.id; });
 const DEBUG_CONTENT_FIELDS = {
   ships: ["attack", "hull", "power", "speed", "buildTime", "cost", "upgrades"],
   structures: ["cost", "buildTime", "energyUpkeep", "power", "attack", "hull", "patrolRadius"],
-  buildings: ["cost", "output", "perLevel", "maxLevel", "energyUpkeep", "workers", "housing", "specialization", "specialistBonus", "happiness"],
+  buildings: ["buildTime", "cost", "output", "perLevel", "maxLevel", "energyUpkeep", "workers", "housing", "specialization", "specialistBonus", "happiness"],
   anomalies: ["weight", "studyTurns", "reward"],
   archetypes: ["aggressionMult", "fleetCapBonus", "colonyCapBonus", "incomeBonus", "raidBias", "growthBias"],
   ethics: ["mineralMult", "influenceFlat", "researchMult", "blocksMilitary", "unlocksXeno"],
@@ -106,6 +112,13 @@ const DEBUG_FIELD_META = {
   "config:stability.unrest.maxChance": { label: "Unrest max chance", help: "Chance at 0 stability. It falls to 0 at 100.", min: 0, max: 1, step: 0.01 },
   "config:stability.unrest.exponent": { label: "Unrest curve exponent", help: "p = maxChance × ((100 − S) / 100) ^ exponent", min: 0.1, max: 5, step: 0.1 },
   "config:upgrades.buildingCostShare": { label: "Building refit share of build cost", min: 0, max: 2, step: 0.05 },
+  "config:construction.turnsPerLevel": {
+    label: "Extra turns per building level",
+    help: "A level-2 building adds this to its level-1 time. A refit waits the difference between the level it reaches and the level it leaves, so a level-1 → level-3 refit waits 2 × this value.",
+    min: 0,
+    max: 50,
+    step: 1
+  },
   "config:upgrades.shipMineralsPerLevel": { label: "Ship refit ⛏ per stat level", min: 0, max: 100, step: 1 },
   "config:upgrades.repairMineralsPerHull": { label: "Repair ⛏ per hull point", min: 0, max: 100, step: 0.1 },
   "config:hold.delayMs": { label: "Long-press delay (ms)", min: 0, max: 5000, step: 10 },
@@ -262,7 +275,22 @@ const DEBUG_FIELD_META = {
   "structures:attack": { label: "Attack", min: 0, max: 1000, step: 1 },
   "structures:hull": { label: "Hull", min: 1, max: 10000, step: 1 },
   "structures:patrolRadius": { label: "Weapon range", min: 0, max: 12, step: 1 },
-  "buildings:cost.minerals": { label: "Build ⛏ minerals", min: 0, max: 10000, step: 1 },
+  "buildings:buildTime": {
+    label: "Construction time · L1 (turns)",
+    help: "Level 2 and above add the construction step. A refit waits the difference between its target and current level.",
+    min: 0,
+    max: 100,
+    step: 1
+  },
+  "buildings:cost.minerals": { label: "Mineral cost", min: 0, max: 10000, step: 1 },
+  "buildings:housing": {
+    label: "Housing production",
+    help: "Housing this population block adds to the colony. The Theater trades housing for happiness.",
+    min: 0,
+    max: 1000,
+    step: 1
+  },
+  "buildings:happiness": { label: "Happiness bonus", min: 0, max: 1000, step: 1 },
   "buildings:maxLevel": { label: "Maximum level", min: 1, max: 20, step: 1 },
   "buildings:energyUpkeep": { label: "⚡ upkeep / turn", min: 0, max: 1000, step: 1 },
   "buildings:workers": { label: "Workers", min: 0, max: 1000, step: 1 },

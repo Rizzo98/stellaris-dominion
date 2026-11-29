@@ -8,7 +8,7 @@
 
    It covers the defaults snapshot, capture/apply/reset of CONFIG, event deck
    and content tables, nullable event turn gates, the save-file round-trip and
-   v2 compatibility, plus the HTML the six debug tabs build and the delegated
+   v2 compatibility, plus the HTML the seven debug tabs build and the delegated
    input/toggle handlers.
    ============================================================ */
 
@@ -301,17 +301,70 @@ let html = run("els.debugBody.innerHTML");
 includes(html, "Starting stockpile", "the general tab builds its first section");
 includes(html, 'data-debug-path="startingResources.energy"', "the general tab renders CONFIG fields");
 includes(html, 'data-debug-path="stability.drag"', "the general tab renders stability controls");
+includes(html, "Construction time", "the general tab exposes the construction rules");
+includes(html, 'data-debug-path="construction.turnsPerLevel"', "the construction step is editable");
 excludes(html, "undefined", "the general tab never prints undefined");
 includes(run("els.debugTabs.innerHTML"), 'data-debug-tab="events"', "the tab strip builds every tab");
 
+eq(run("DEBUG_TABS.length"), 7, "the console has seven tabs");
+eq(run("DEBUG_TABS.find(function (tab) { return tab.id === 'economy'; }).label"), "COLONY",
+  "the economy tab is renamed Colony");
+includes(run("els.debugTabs.innerHTML"), ">COLONY<", "the tab strip shows the Colony label");
+
 run("debugTabId = 'economy'; renderDebugScreen();");
 html = run("els.debugBody.innerHTML");
-includes(html, "Colony equations", "the economy tab reports the equations");
-includes(html, "E_required = P ^ a", "the economy tab prints the energy formula");
-includes(html, 'data-debug-path="economy.population.energyExponent"', "the economy tab exposes the exponent");
+includes(html, "Colony equations", "the colony tab reports the equations");
+includes(html, "E_required = P ^ a", "the colony tab prints the energy formula");
+includes(html, 'data-debug-path="economy.population.energyExponent"', "the colony tab exposes the exponent");
 includes(html, "Growth multiplier ceiling", "the economy preview reports the growth ceiling");
-includes(html, 'id="debug-econ-preview"', "the economy preview has a refresh target");
-excludes(html, "undefined", "the economy tab never prints undefined");
+includes(html, 'id="debug-econ-preview"', "the colony preview has a refresh target");
+excludes(html, "Facility levels", "the colony tab no longer owns the facility-level card");
+excludes(html, 'data-debug-path="economy.facilities.levels.0.output"', "facility levels moved out of the colony tab");
+excludes(html, "undefined", "the colony tab never prints undefined");
+
+run("debugTabId = 'buildings'; renderDebugScreen();");
+html = run("els.debugBody.innerHTML");
+includes(run("els.debugTabs.innerHTML"), 'data-debug-tab="buildings"', "the tab strip builds the buildings tab");
+includes(html, "Production buildings", "the buildings tab groups production buildings");
+includes(html, "Mine & Power Plant levels", "the production section exposes the shared facility table");
+includes(html, "SHARED FACILITY TABLE", "the shared table is labelled inside the production section");
+includes(html, "Population buildings", "the buildings tab groups population buildings");
+excludes(html, 'id="debug-card-buildings-facility-levels"', "facility levels no longer own a separate buildings section");
+ok(html.indexOf('id="debug-card-buildings-production"') >= 0 &&
+  html.indexOf('id="debug-card-buildings-production"') < html.indexOf('data-debug-path="economy.facilities.levels.0.output"') &&
+  html.indexOf('data-debug-path="economy.facilities.levels.0.output"') < html.indexOf('id="debug-card-buildings-population"'),
+  "facility levels sit inside the production buildings section");
+[
+  "Mine", "Power Plant", "Lab", "Embassy",
+  "Housing Block", "Academia", "Engineering School", "Schola Iuris", "Theater"
+].forEach(function (name) {
+  includes(html, ">" + name + "<", "the buildings tab lists " + name);
+});
+eq((html.match(/data-debug-path="buildTime"/g) || []).length, 9,
+  "every building exposes its construction time");
+eq((html.match(/data-debug-path="cost\.minerals"/g) || []).length, 9,
+  "every building exposes its mineral cost");
+eq((html.match(/data-building-card="/g) || []).length, 9,
+  "every building has its own card");
+includes(html, "3 TURNS", "the cards preview construction time");
+includes(html, "5 ⛏", "the cards preview mineral cost");
+includes(html, "HOUSING", "population cards preview housing");
+includes(html, ">GROWS<", "population cards report their growth role");
+includes(html, ">WORKERS<", "the Housing Block reports generic-worker growth");
+includes(html, ">SCIENTISTS<", "the Academia reports scientist growth");
+includes(html, ">ENGINEERS<", "the Engineering School reports engineer growth");
+includes(html, ">BUREAUCRATS<", "the Schola Iuris reports bureaucrat growth");
+includes(html, 'data-debug-path="housing"', "population buildings expose housing production");
+includes(html, 'data-debug-path="happiness"', "population buildings expose their happiness bonus");
+includes(html, 'data-debug-path="output.research"', "support production buildings expose throughput");
+includes(html, 'data-debug-path="perLevel.research"', "support production buildings expose per-level output");
+includes(html, 'data-debug-path="economy.facilities.levels.0.output"', "facility throughput is editable");
+includes(html, 'data-debug-path="economy.facilities.levels.0.workers"', "facility crew is editable");
+includes(html, 'data-debug-path="economy.facilities.levels.0.minPopulation"', "facility population gates are editable");
+includes(html, "Construction time · L1 (turns)", "construction time carries the human label");
+includes(html, "Housing production", "housing carries the human label");
+includes(html, "THROUGHPUT", "the cards report production throughput");
+excludes(html, "undefined", "the buildings tab never prints undefined");
 
 run("debugTabId = 'events'; renderDebugScreen();");
 html = run("els.debugBody.innerHTML");
@@ -343,8 +396,10 @@ excludes(html, "undefined", "the military tab never prints undefined");
 
 run("debugTabId = 'content'; renderDebugScreen();");
 html = run("els.debugBody.innerHTML");
-includes(html, "Colony buildings", "the content tab lists buildings");
+excludes(html, "Colony buildings", "colony buildings moved to their own tab");
 includes(html, "Orbital structures", "the content tab lists structures");
+includes(html, 'data-debug-path="buildTime"', "each orbital structure exposes its base build time");
+includes(html, "Build time (turns)", "the structure build time field carries its human label");
 includes(html, "Survey sites", "the content tab lists survey sites");
 includes(html, "Research costs", "the content tab lists tech prices");
 includes(html, "Ascension", "the content tab lists the final project");
@@ -503,6 +558,37 @@ run(`
   }) });
 `);
 eq(run("CONFIG.economy.startingFacilities.length"), 2, "the starting-facility list removes a row");
+run(`
+  debugTabId = "buildings";
+  renderDebugScreen();
+  handleDebugScreenInput({ target: fakeControl({
+    "data-debug-type": "number",
+    "data-debug-source": "buildings",
+    "data-debug-id": "mine",
+    "data-debug-path": "buildTime"
+  }, "6") });
+`);
+eq(run("BUILDINGS.mine.buildTime"), 6, "the building card writes construction time");
+
+run(`
+  handleDebugScreenInput({ target: fakeControl({
+    "data-debug-type": "number",
+    "data-debug-source": "buildings",
+    "data-debug-id": "housing",
+    "data-debug-path": "housing"
+  }, "9") });
+`);
+eq(run("BUILDINGS.housing.housing"), 9, "the population card writes housing production");
+
+run(`
+  handleDebugScreenInput({ target: fakeControl({
+    "data-debug-type": "number",
+    "data-debug-source": "config",
+    "data-debug-path": "economy.facilities.levels.0.output"
+  }, "12") });
+`);
+eq(run("CONFIG.economy.facilities.levels[0].output"), 12,
+  "the shared facility table writes throughput for both facilities");
 run("resetRunRules();");
 
 run(`

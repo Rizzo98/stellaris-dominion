@@ -248,12 +248,26 @@ function createContext() {
       return null;
     }
 
+    /* Complete every running job immediately, for tests about the order's
+       effect rather than its timer. The real end-turn path still runs. */
     function finishConstruction() {
       state.systems.forEach(function (system) {
         (system.slots || []).forEach(function (slot) {
-          if (slot) slot.underConstruction = false;
+          if (!slot) return;
+          if (slot.underConstruction) slot.readyTurn = state.turn;
+          if (slot.refit) slot.refit.readyTurn = state.turn;
+        });
+        getPopulationBlocks(system).forEach(function (block) {
+          if (block && block.underConstruction) block.readyTurn = state.turn;
         });
       });
+      state.galaxy.sectors.forEach(function (sector) {
+        Object.keys(sector.structures || {}).forEach(function (key) {
+          const structure = sector.structures[key];
+          if (structure && structure.underConstruction) structure.readyTurn = state.turn;
+        });
+      });
+      completeConstruction();
     }
   `, context, { filename: "tech-harness-helpers" });
   return context;
@@ -388,9 +402,12 @@ function testBuildingLevels() {
   run("homeSystem().population = 20");
   eq(run("getBuildingRefitPopulationReason(getSystem(" + JSON.stringify(systemId) + "), 'mine', 2)"), null,
     "the gate clears once the colony reaches it");
-  ok(run("upgradeBuilding(" + JSON.stringify(systemId) + ", 0)"), "the refit button applies the level");
+  ok(run("upgradeBuilding(" + JSON.stringify(systemId) + ", 0)"), "the refit button orders the level");
+  eq(run("getBuildingLevel(getSystem(" + JSON.stringify(systemId) + ").slots[0])"), 1,
+    "the refitting building keeps its old level until the job lands");
+  run("finishConstruction()");
   eq(run("getBuildingLevel(getSystem(" + JSON.stringify(systemId) + ").slots[0])"), 2,
-    "the building is refitted to level 2");
+    "the building reaches level 2 when its two-turn refit completes");
   eq(run("getSectorStock('sec-core', 'minerals')"), before - 3, "the refit costs half the build cost");
   eq(run("getWorkforcePlan(getSystem(" + JSON.stringify(systemId) + ")).entries[0].eligible"), true,
     "a level 2 facility runs at 20 population");
@@ -420,6 +437,9 @@ function testBuildingLevels() {
   run("setSectorStock('sec-core', 'minerals', 60)");
   ok(run("upgradeBuilding(" + JSON.stringify(systemId) + ", 0)"),
     "the level 3 refit is allowed once the colony reaches 40 population");
+  run("finishConstruction()");
+  eq(run("getBuildingLevel(getSystem(" + JSON.stringify(systemId) + ").slots[0])"), 3,
+    "the level 3 refit lands when its timer completes");
   eq(run("getBuildingOutput(getSystem(" + JSON.stringify(systemId) + ").slots[0].type, 3).minerals"), 32,
     "level 3 produces 32 minerals");
 
@@ -438,7 +458,8 @@ function testBuildingLevels() {
     "the refused refit leaves the building at level 3");
   run("setSectorStock('sec-core', 'minerals', 60)");
   ok(run("upgradeBuilding(" + JSON.stringify(systemId) + ", 0)"),
-    "the level 4 refit lands once the colony and the ledger both allow it");
+    "the level 4 refit is ordered once the colony and the ledger both allow it");
+  run("finishConstruction()");
   eq(run("getPlanetBreakdown(getSystem(" + JSON.stringify(systemId) + ")).typeStats.mine.output.minerals"), 64,
     "level 4 produces 64 minerals");
 
@@ -455,6 +476,7 @@ function testBuildingLevels() {
   eq(run("getBuildingUnlockedLevel('mine')"), 4, "the mine line remembers its own techs");
   ok(run("upgradeBuilding(" + JSON.stringify(systemId) + ", 1)"),
     "a Lab refits without a population gate");
+  run("finishConstruction()");
   eq(run("getBuildingLevel(getSystem(" + JSON.stringify(systemId) + ").slots[1])"), 2,
     "the Lab reaches level 2 at 12 population");
 
@@ -814,7 +836,8 @@ function testColonyRefitUI() {
   ok(tile.indexOf("slot-refit gated") === -1, "the gate style is gone");
   ok(tile.indexOf("· 3 ⛏") !== -1, "the priced refit is back");
 
-  ok(run("upgradeBuilding(" + JSON.stringify(systemId) + ", 0)"), "the allowed refit applies");
+  ok(run("upgradeBuilding(" + JSON.stringify(systemId) + ", 0)"), "the allowed refit is ordered");
+  run("finishConstruction()");
   tile = run("slotTileHTML(getSystem(" + JSON.stringify(systemId) + "), 0, getWorkforcePlan(getSystem(" + JSON.stringify(systemId) + ")))");
   ok(tile.indexOf("LVL 2") !== -1, "the slot shows its level");
   ok(tile.indexOf("data-upgrade-building") === -1, "the button disappears once refitted");

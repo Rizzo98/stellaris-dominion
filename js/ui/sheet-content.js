@@ -519,6 +519,7 @@ function buildSheetHTML(system, slotIndex) {
        unlocked. A building that predates the tech keeps its old level until
        it is refitted from its slot. */
     const unlockedLevel = getBuildingUnlockedLevel(type);
+    const buildTurns = getBuildingBuildTurns(type, unlockedLevel);
     const workers = getBuildingWorkers(type, unlockedLevel);
     const minPopulation = getBuildingMinPopulation(type, unlockedLevel);
     const canAfford = currentMinerals >= cost;
@@ -538,7 +539,7 @@ function buildSheetHTML(system, slotIndex) {
         '<span class="b-main">' +
           '<span class="b-name">' + def.name + "</span>" +
           '<span class="b-yield">' + buildingYieldText(type, unlockedLevel) + "</span>" +
-          '<span class="b-yield">' + def.desc + " · " + workforceLine + " · 1 turn" + levelLine + "</span>" +
+          '<span class="b-yield">' + def.desc + " · " + workforceLine + " · " + formatConstructionTurns(buildTurns) + levelLine + "</span>" +
         "</span>" +
         '<span class="b-cost">' + cost + " ⛏" +
           "<small>" + (canAfford ? "CONSTRUCT" : "NEED " + short + " MORE") + "</small>" +
@@ -549,7 +550,7 @@ function buildSheetHTML(system, slotIndex) {
   parts.push("</div>");
   parts.push(
     '<p class="sheet-note">Paid from ' + (sector ? sector.name : "this sector") +
-    " and completed when the turn ends. Minerals are local; move them with a trading center.</p>"
+    " and timed from the moment you order it. Minerals are local; move them with a trading center.</p>"
   );
   parts.push(
     '<div class="sheet-action-row">' +
@@ -638,7 +639,7 @@ function populationBlockTileHTML(system, block, index, growthEntry) {
         '<span class="hb-main">' +
           '<span class="hb-name">' + def.name + '</span>' +
           '<span class="hb-meta">' + populationBuildingYieldText(block.type) + '</span>' +
-          '<span class="hb-state">UNDER CONSTRUCTION</span>' +
+          '<span class="hb-state">UNDER CONSTRUCTION · ' + formatConstructionEta(block) + '</span>' +
           '<span class="construction-stripes"><span></span></span>' +
         '</span>' +
         '<span class="hb-chevron" aria-hidden="true">◌</span>' +
@@ -719,7 +720,7 @@ function infoHousingText() {
 
 function infoBlocksText() {
   return "One block per open production building slot. Housing Block +5 housing and generic workers; Academia +1 housing and scientists; Engineering School +2 housing and engineers; Schola Iuris +1 housing and bureaucrats; Theater +10 happiness and no housing. " +
-    "Construction takes one turn and is paid in the sector's minerals.";
+    "Construction takes the building's own build time — a Housing Block 1 turn, the other four 2 turns — and is paid in the sector's minerals.";
 }
 
 function infoGrowthText() {
@@ -750,8 +751,8 @@ function infoOutputText() {
 }
 
 function infoConstructionText() {
-  return "Construction is paid from the sector ledger and completes when the turn ends. A building can be laid down without free workers; it produces nothing until staffed. " +
-    "New construction starts at the level your Building techs unlocked. A standing building keeps its old level until you refit it for half its build cost, once the colony meets the new level's population gate. " +
+  return "Construction is paid from the sector ledger and runs for the building's own build time: production buildings 3 turns, the standard Housing Block 1 and the other population buildings 2. A building laid down at a researched level also pays the extra time for that level. A building can be laid down without free workers; it produces nothing until staffed. " +
+    "New construction starts at the level your Building techs unlocked. A standing building keeps its old level and keeps producing until you refit it: the refit reaches the highest unlocked level the colony can already crew in one order, costs half the build cost per level gained, and waits the difference between the target level's build time and the current one. A higher level whose population gate is not met is deferred instead of blocking a supported intermediate level. " +
     "Minerals are local; move them with a trading center.";
 }
 
@@ -1233,11 +1234,36 @@ function buildingDetailSheetHTML(system, index) {
     autoToggleHTML(system, index, entry) +
   "</div>");
 
-  if (level < getBuildingUnlockedLevel(slot.type)) {
+  const refitInfo = "A completed Building tech raises the level this building may be refitted to. One order reaches the highest unlocked level the colony can already crew: it costs half the build cost per level gained, waits the difference between the target level's build time and the current one, and is refused while the colony is below the next level's population gate. A supported intermediate level is never blocked by a higher gate, and the building keeps working at its old level while the refit runs.";
+  if (slot.refit) {
+    const left = getConstructionTurnsLeft(slot);
     parts.push('<div class="sheet-section">' +
-      sheetSectionHeadingHTML("REFIT", "Refit",
-        "A completed Building tech raises the level this building may be refitted to. The refit costs half the build cost and is refused while the colony is below the new level's population gate.") +
+      sheetSectionHeadingHTML("REFIT", "Refit", refitInfo) +
+      refitProgressHTML(slot) +
+      '<p class="sheet-note">Level ' + level + ' keeps producing. Level ' + slot.refit.toLevel +
+        ' arrives ' + (left <= 1 ? "next turn" : "in " + left + " turns") + '.</p>' +
+    "</div>");
+  } else if (level < getBuildingUnlockedLevel(slot.type)) {
+    const supported = getBuildingRefitTarget(system, slot.type, level);
+    const blockedLevel = supported <= level ? getBuildingRefitBlockedLevel(system, slot.type, level) : null;
+    const target = supported > level ? supported : (blockedLevel || getBuildingUnlockedLevel(slot.type));
+    const gated = supported <= level;
+    let note;
+    if (gated) {
+      note = "Level " + target + " needs a colony of " +
+        getBuildingMinPopulation(slot.type, target) +
+        " population. The colony must grow before this refit can be ordered.";
+    } else {
+      const turns = getBuildingRefitTurns(slot.type, level, target);
+      const cost = getBuildingRefitOrderCost(slot.type, level, target);
+      note = "Level " + target + " in " + formatConstructionTurns(turns) +
+        " · −" + cost.minerals + " ⛏. The building keeps working at level " + level +
+        " until the refit lands.";
+    }
+    parts.push('<div class="sheet-section">' +
+      sheetSectionHeadingHTML("REFIT", "Refit", refitInfo) +
       buildingRefitHTML(system, index, slot) +
+      '<p class="sheet-note">' + note + '</p>' +
     "</div>");
   }
 
@@ -1268,7 +1294,7 @@ function housingBuildSheetHTML(system, blockIndex) {
   );
   parts.push(
     '<p class="sheet-note">Paid from ' + (sector ? sector.name : "this sector") +
-    "; completes when the turn ends.</p>"
+    "; each building shows how many turns it takes, starting when you order it.</p>"
   );
   parts.push('<div class="build-list">');
   POPULATION_BUILDING_ORDER.forEach(function (type) {
@@ -1283,7 +1309,7 @@ function housingBuildSheetHTML(system, blockIndex) {
         '<span class="b-main">' +
           '<span class="b-name">' + def.name + "</span>" +
           '<span class="b-yield">' + populationBuildingYieldText(type) + "</span>" +
-          '<span class="b-yield">' + def.desc + " · 1 turn</span>" +
+          '<span class="b-yield">' + def.desc + " · " + formatConstructionTurns(getBuildingBuildTurns(type, 1)) + "</span>" +
         "</span>" +
         '<span class="b-cost">' + cost + " ⛏" +
           "<small>" + (canAfford ? "CONSTRUCT" : "NEED " + short + " MORE") + "</small>" +

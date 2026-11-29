@@ -839,6 +839,127 @@ function getBuildingUpgradeCost(type) {
   return { minerals: Math.max(1, Math.ceil(base * share)) };
 }
 
+/* ---------- construction time ----------
+   Nothing is online on the turn it is ordered. A job stores the turn it
+   becomes online in readyTurn; core/turn.js completes every job whose
+   readyTurn has arrived. A building's base time is its own level-1 buildTime,
+   each extra level adds CONFIG.construction.turnsPerLevel, and a refit waits
+   the difference between the target level's time and the current one. A
+   refitting building stays online at its old level until the job lands. */
+
+function getConstructionTurnsPerLevel() {
+  const cfg = CONFIG && CONFIG.construction;
+  const raw = cfg && typeof cfg.turnsPerLevel === "number" ? cfg.turnsPerLevel : 2;
+  return Math.max(0, Math.floor(raw));
+}
+
+function getConstructionTurnNumber() {
+  return typeof state !== "undefined" && state && typeof state.turn === "number" ? state.turn : 1;
+}
+
+function getBuildingBaseBuildTurns(type) {
+  const def = BUILDINGS[type];
+  const raw = def && typeof def.buildTime === "number" ? def.buildTime : 1;
+  return Math.max(0, Math.floor(raw));
+}
+
+/* A level-1 building pays its base time; every level above adds the step. */
+function getBuildingBuildTurns(type, level) {
+  const lv = Math.max(1, Math.floor(typeof level === "number" && isFinite(level) ? level : 1));
+  return getBuildingBaseBuildTurns(type) + (lv - 1) * getConstructionTurnsPerLevel();
+}
+
+/* "For an upgrade it will be the difference": a level-1 Mine promoted straight
+   to level 3 waits the level-3 time minus the level-1 time (2 × the step). */
+function getBuildingRefitTurns(type, fromLevel, toLevel) {
+  const from = Math.max(1, Math.floor(typeof fromLevel === "number" ? fromLevel : 1));
+  const to = Math.max(from, Math.floor(typeof toLevel === "number" ? toLevel : from));
+  return getBuildingBuildTurns(type, to) - getBuildingBuildTurns(type, from);
+}
+
+/* A refit is priced per level gained, so a direct level-1 → level-3 refit
+   costs two half-build-costs. A one-level refit is unchanged. */
+function getBuildingRefitOrderCost(type, fromLevel, toLevel) {
+  const perLevel = getBuildingUpgradeCost(type);
+  const from = Math.max(1, Math.floor(typeof fromLevel === "number" ? fromLevel : 1));
+  const to = Math.max(from, Math.floor(typeof toLevel === "number" ? toLevel : from));
+  return { minerals: perLevel.minerals * (to - from) };
+}
+
+function getStructureBuildTurns(type) {
+  const def = STRUCTURE_TYPES[type];
+  const raw = def && typeof def.buildTime === "number" ? def.buildTime : 1;
+  return Math.max(0, Math.floor(raw));
+}
+
+/* Stamp a colony slot, population block, orbital structure or refit record
+   with the turn it was ordered and the turn it becomes online. */
+function startConstructionJob(target, turns) {
+  if (!target || typeof target !== "object") return target;
+  const count = Math.max(0, Math.floor(Number(turns) || 0));
+  target.startedTurn = getConstructionTurnNumber();
+  target.readyTurn = target.startedTurn + count;
+  return target;
+}
+
+function hasActiveConstruction(entry) {
+  return !!(entry && (entry.underConstruction || entry.refit));
+}
+
+/* A refit record wins over the host slot's own readyTurn: the slot is online
+   while its refit is not. */
+function getConstructionReadyTurn(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  const source = entry.refit && typeof entry.refit === "object" ? entry.refit : entry;
+  const raw = source.readyTurn;
+  if (typeof raw === "number" && isFinite(raw)) return Math.floor(raw);
+  return null;
+}
+
+/* End turns still to wait. A job with no readyTurn is a legacy order: it
+   completes at the next end of turn, exactly as construction did before the
+   timed pipeline. */
+function getConstructionTurnsLeft(entry) {
+  if (!hasActiveConstruction(entry)) return 0;
+  const readyTurn = getConstructionReadyTurn(entry);
+  if (readyTurn == null) return 1;
+  return Math.max(0, readyTurn - getConstructionTurnNumber());
+}
+
+/* completeConstruction() runs before the turn number advances, so a job is
+   due when one end-turn or less is left. */
+function isConstructionDue(entry) {
+  return hasActiveConstruction(entry) && getConstructionTurnsLeft(entry) <= 1;
+}
+
+function formatConstructionTurns(turns) {
+  const count = Math.max(0, Math.floor(Number(turns) || 0));
+  return count + (count === 1 ? " turn" : " turns");
+}
+
+function formatConstructionTurnsAway(turns) {
+  const count = Math.max(0, Math.floor(Number(turns) || 0));
+  if (count <= 0) return "this turn";
+  if (count === 1) return "next turn";
+  return "in " + count + " turns";
+}
+
+function formatConstructionEta(entry) {
+  if (!hasActiveConstruction(entry)) return "";
+  const turns = getConstructionTurnsLeft(entry);
+  if (turns <= 0) return "COMPLETING THIS TURN";
+  if (turns === 1) return "READY NEXT TURN";
+  return "READY IN " + turns + " TURNS";
+}
+
+function formatConstructionEtaLower(entry) {
+  if (!hasActiveConstruction(entry)) return "";
+  const turns = getConstructionTurnsLeft(entry);
+  if (turns <= 0) return "completing this turn";
+  if (turns === 1) return "online next turn";
+  return "online in " + turns + " turns";
+}
+
 function getBuildingUpkeep(type) {
   return BUILDINGS[type].energyUpkeep || 0;
 }

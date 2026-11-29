@@ -616,10 +616,16 @@ function testTradingCenterBuild() {
   eq(run("getStructureAt(parseHexKey('" + key + "').row, parseHexKey('" + key + "').col, 'sec-core').underConstruction"), true,
     "a new trading center starts under construction");
   eq(run("getSectorEconomy('sec-core').tradeCenterUpkeep"), 0, "an unfinished center draws no upkeep");
+  eq(run("getStructureAt(parseHexKey('" + key + "').row, parseHexKey('" + key + "').col, 'sec-core').readyTurn"), 4,
+    "a trading center ordered on turn 1 is ready on turn 4");
 
   run("completeConstruction()");
+  eq(run("getStructureAt(parseHexKey('" + key + "').row, parseHexKey('" + key + "').col, 'sec-core').underConstruction"), true,
+    "one end-turn is not enough for a three-turn trading center");
+  run("state.turn = 4");
+  run("completeConstruction()");
   eq(run("getStructureAt(parseHexKey('" + key + "').row, parseHexKey('" + key + "').col, 'sec-core').underConstruction"), false,
-    "the center comes online on the next turn");
+    "the center comes online after its three-turn build time");
   eq(run("getSectorEconomy('sec-core').tradeCenterUpkeep"), 1, "an online center draws 1 energy upkeep");
   eq(run("getSectorTrades()[0].status"), "no-gate", "the center stays offline without a gate in its sector");
 

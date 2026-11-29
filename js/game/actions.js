@@ -66,13 +66,15 @@ function buildInSlot(systemId, slotIndex, type) {
   }
   spendSectorCost(system.sectorId, { minerals: def.cost.minerals });
   /* New construction already carries every researched level: the refit button
-     exists for the buildings that were standing before the tech. */
+     exists for the buildings that were standing before the tech. A level above
+     1 also pays the extra construction time for that level. */
   const builtLevel = getBuildingUnlockedLevel(type);
-  system.slots[slotIndex] = {
+  const buildTurns = getBuildingBuildTurns(type, builtLevel);
+  system.slots[slotIndex] = startConstructionJob({
     type: type,
     level: builtLevel,
     underConstruction: true
-  };
+  }, buildTurns);
   system.completedNow = false;
   const returnToBuildings = !!(state.ui.sheet && state.ui.sheet.kind === "build");
   closeSheet();
@@ -85,15 +87,16 @@ function buildInSlot(systemId, slotIndex, type) {
   const levelName = getBuildingLevelName(type, builtLevel);
   toast(def.name + " under construction" +
     (builtLevel > 1 ? " at LVL " + builtLevel + (levelName ? " (" + levelName + ")" : "") : "") +
-    ". Online next turn" +
+    ". Online " + formatConstructionTurnsAway(buildTurns) +
     (workers ? " — it needs " + workers + (workers === 1 ? " worker" : " workers") : "") +
     (minPopulation ? " and a colony of at least " + minPopulation + "." : "."));
 }
 
 /* A population building lives in the population menu's block grid, not in a
-   production slot. The order is paid from the colony's sector, completes with
-   the next turn, and immediately returns the player to the population menu so
-   they can see the new block under construction. */
+   production slot. The order is paid from the colony's sector, runs for its own
+   build time (a Housing Block 1 turn, the other four 2 turns) and immediately
+   returns the player to the population menu so they can see the new block
+   under construction. */
 function buildPopulationBuilding(systemId, blockIndex, type) {
   if (state.phase !== "actions") return false;
   const system = getSystem(systemId);
@@ -113,11 +116,12 @@ function buildPopulationBuilding(systemId, blockIndex, type) {
   }
   spendSectorCost(system.sectorId, { minerals: cost });
   const blocks = getPopulationBlocks(system);
-  blocks[blockIndex] = {
+  const buildTurns = getBuildingBuildTurns(type, 1);
+  blocks[blockIndex] = startConstructionJob({
     type: type,
     underConstruction: true,
     bag: createPopulationBag()
-  };
+  }, buildTurns);
   system.completedNow = false;
   renderAll();
   if (typeof openPopulationSheet === "function") openPopulationSheet(system.id, "housing");
@@ -126,7 +130,7 @@ function buildPopulationBuilding(systemId, blockIndex, type) {
   const effect = housing > 0
     ? " · +" + housing + " housing" + (specialization ? " · grows " + specialization.plural : "")
     : " · +" + getBuildingHappiness(type) + " happiness";
-  toast(def.name + " under construction" + effect + ". Online next turn.");
+  toast(def.name + " under construction" + effect + ". Online " + formatConstructionTurnsAway(buildTurns) + ".");
   return true;
 }
 
@@ -158,13 +162,15 @@ function unlockPlanetSlot(systemId, slotIndex) {
 }
 
 /* A completed tech only raises the level a building MAY be refitted to.
-   This order is the only thing that changes a standing building, and it is
-   priced at half the building's own build cost, paid by its sector.
-   The refit is refused while the colony is below the population gate of the
-   level it would land on: a facility under that gate produces nothing, and
-   the player would lose a working building for a dead one. The current level
-   keeps producing until the colony grows (js/core/colony.js
-   getBuildingRefitPopulationReason). */
+   This order is the only thing that changes a standing building. It targets
+   the highest unlocked level the colony can already crew, is priced per level
+   gained at half the build cost, and waits the difference between that target
+   level's build time and the current level's. The building stays online at its
+   current level while the refit runs and switches when the job completes.
+   A supported intermediate level is never blocked by a higher gate: a
+   20-person colony refits to level 2 even when level 3 is researched, and the
+   level-3 order waits until the colony grows to 40 (js/core/colony.js
+   getBuildingRefitTarget / getBuildingRefitPopulationReason). */
 function upgradeBuilding(systemId, slotIndex) {
   if (state.phase !== "actions") return false;
   const system = getSystem(systemId);
@@ -173,20 +179,28 @@ function upgradeBuilding(systemId, slotIndex) {
   if (!slot || slot.underConstruction) return false;
   const def = BUILDINGS[slot.type];
   if (!def) return false;
-  const level = getBuildingLevel(slot);
-  const unlocked = getBuildingUnlockedLevel(slot.type);
-  if (level >= unlocked) {
-    toast("No researched refit is waiting for this " + def.name + ".");
+  if (slot.refit) {
+    toast("A refit is already in progress on this " + def.name + ".");
     renderAll();
     return false;
   }
-  const populationReason = getBuildingRefitPopulationReason(system, slot.type, level + 1);
+  const level = getBuildingLevel(slot);
+  const target = getBuildingRefitTarget(system, slot.type, level);
+  if (target <= level) {
+    const blockedLevel = getBuildingRefitBlockedLevel(system, slot.type, level);
+    toast(blockedLevel
+      ? getBuildingRefitPopulationReason(system, slot.type, blockedLevel)
+      : "No researched refit is waiting for this " + def.name + ".");
+    renderAll();
+    return false;
+  }
+  const populationReason = getBuildingRefitPopulationReason(system, slot.type, target);
   if (populationReason) {
     toast(populationReason);
     renderAll();
     return false;
   }
-  const cost = getBuildingUpgradeCost(slot.type);
+  const cost = getBuildingRefitOrderCost(slot.type, level, target);
   const sector = getSector(system.sectorId);
   const stock = getSectorStock(system.sectorId, "minerals");
   if (stock < cost.minerals) {
@@ -196,11 +210,13 @@ function upgradeBuilding(systemId, slotIndex) {
     return false;
   }
   spendSectorCost(system.sectorId, cost);
-  slot.level = level + 1;
+  const turns = getBuildingRefitTurns(slot.type, level, target);
+  slot.refit = startConstructionJob({ fromLevel: level, toLevel: target }, turns);
   system.completedNow = false;
   renderAll();
   if (typeof refreshOpenSheet === "function") refreshOpenSheet();
-  toast(def.name + " refitted to level " + slot.level + " · −" + cost.minerals + " ⛏.");
+  toast(def.name + " refit to level " + target + " ordered · " + formatConstructionTurns(turns) +
+    " · −" + cost.minerals + " ⛏. It keeps working at level " + level + " until the refit lands.");
   return true;
 }
 
@@ -436,8 +452,9 @@ function resetFacilityWorkers(systemId) {
   return true;
 }
 
-/* Space structures are built by a builder in an empty hex. They take one
-   turn like colony buildings; only one structure fits in a hex. */
+/* Space structures are built by a builder in an empty hex. Each type carries
+   its own buildTime (a gate 5 turns, a stronghold 4, the rest 3); only one
+   structure fits in a hex. */
 function buildStructure(type) {
   if (state.phase !== "actions" || !state.ui.selectedHex) return;
   const def = STRUCTURE_TYPES[type];
@@ -468,11 +485,11 @@ function buildStructure(type) {
 
   spendSectorCost(sector.id, { minerals: cost });
   const key = hexKey(pos.row, pos.col);
-  sector.structures[key] = {
+  const buildTurns = getStructureBuildTurns(type);
+  sector.structures[key] = startConstructionJob({
     type: type,
     owner: "player",
     underConstruction: true,
-    startedTurn: state.turn,
     key: key,
     sectorId: sector.id,
     /* A new stronghold launches at the full player maximum, so stronghold
@@ -480,13 +497,13 @@ function buildStructure(type) {
     hull: type === "stronghold"
       ? getStructureHullMax({ type: "stronghold", owner: "player" })
       : undefined
-  };
+  }, buildTurns);
   if (def.trade) {
     sector.structures[key].trade = { targetSectorId: null, energy: 0, minerals: 0 };
   }
   markHexExplored(pos.row, pos.col, sector.id);
   renderAll();
-  toast(def.name + " under construction. Online next turn.");
+  toast(def.name + " under construction. Online " + formatConstructionTurnsAway(buildTurns) + ".");
 }
 
 /* Trading center controls. The route is saved immediately; it ships at the

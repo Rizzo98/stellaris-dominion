@@ -235,40 +235,65 @@ function facilityCrewHTML(system, index, entry) {
   );
 }
 
+/* While a refit runs the building stays online at its old level. The slot
+   replaces the REFIT button with this progress pill and shows how many
+   end-turns are left before the new level lands. */
+function refitProgressHTML(slot) {
+  if (!slot || !slot.refit) return "";
+  const turns = getConstructionTurnsLeft(slot);
+  const label = turns <= 1 ? "READY NEXT TURN" : turns + " TURNS LEFT";
+  return '<span class="slot-refit progress" aria-label="Refit to level ' + slot.refit.toLevel +
+    " — " + label.toLowerCase() + '">' +
+      '<span class="slot-refit-label">REFIT L' + slot.refit.toLevel + '</span>' +
+      '<span class="slot-refit-cost">' + label + "</span>" +
+    "</span>";
+}
+
 /* A tech never upgrades a standing building by itself. When a completed
    Building tech has unlocked a higher level, the slot grows this refit
-   button; it costs half the building's own build cost. The button stays
-   visible but disabled while the move is illegal: a short ledger, or a
-   colony below the population gate of the level the refit would reach. A
-   facility under its gate produces nothing, so that refit would switch a
-   working building off. */
+   button; it reaches the highest unlocked level the colony can already crew
+   in one order, costs half the building's build cost per level gained, and
+   waits the difference between the target level's build time and the current
+   one. A supported intermediate level is never blocked by a higher gate: at
+   20 population a two-tech Mine refits to level 2, and the level-3 order waits
+   for 40. The button stays visible but disabled while the move is illegal: a
+   short ledger, or a colony below the population gate of the next level it
+   would reach. A facility under its gate produces nothing, so that refit
+   would switch a working building off. */
 function buildingRefitHTML(system, index, slot) {
+  if (slot.refit) return refitProgressHTML(slot);
   const level = getBuildingLevel(slot);
   const unlocked = getBuildingUnlockedLevel(slot.type);
   if (level >= unlocked) {
     return '<span class="slot-plus text-good" aria-hidden="true">✓</span>';
   }
   const def = BUILDINGS[slot.type];
-  const nextLevel = level + 1;
-  const cost = getBuildingUpgradeCost(slot.type);
+  const supported = getBuildingRefitTarget(system, slot.type, level);
+  const blockedLevel = supported <= level ? getBuildingRefitBlockedLevel(system, slot.type, level) : null;
+  const target = supported > level ? supported : (blockedLevel || unlocked);
+  const gated = supported <= level;
+  const cost = getBuildingRefitOrderCost(slot.type, level, target);
+  const turns = getBuildingRefitTurns(slot.type, level, target);
   const sector = getSector(system.sectorId);
   const stock = getSectorStock(system.sectorId, "minerals");
   const affordable = stock >= cost.minerals;
-  const populationReason = getBuildingRefitPopulationReason(system, slot.type, nextLevel);
+  const populationReason = gated ? getBuildingRefitPopulationReason(system, slot.type, target) : null;
   const ledgerReason = affordable ? "" :
     "Need " + cost.minerals + " minerals in " + (sector ? sector.name : "this sector") +
     " for the refit (" + formatAmount(Math.max(0, stock)) + " held).";
-  const reason = populationReason || ledgerReason;
-  const gated = !!populationReason;
+  const reason = gated
+    ? (populationReason || "This level needs a larger colony.")
+    : ledgerReason;
   const costLabel = gated
-    ? "L" + nextLevel + " · NEEDS " + getBuildingMinPopulation(slot.type, nextLevel) + " POP"
-    : "L" + nextLevel + " · " + cost.minerals + " ⛏";
+    ? "L" + target + " · NEEDS " + getBuildingMinPopulation(slot.type, target) + " POP"
+    : "L" + target + " · " + cost.minerals + " ⛏";
+  const turnsLabel = formatConstructionTurns(turns);
   return (
     '<button class="slot-refit' + (gated ? " gated" : affordable ? "" : " short") + '" type="button"' +
       ' data-upgrade-building="' + index + '"' + (reason ? " disabled" : "") +
-      (reason ? ' title="' + reason + '"' : "") +
-      ' aria-label="Refit ' + def.name + ' to level ' + nextLevel + " for " + cost.minerals + " minerals" +
-      (reason ? " — " + reason : "") + '">' +
+      (reason ? ' title="' + reason + '"' : ' title="Refit to level ' + target + " in " + turnsLabel + '"') +
+      ' aria-label="Refit ' + def.name + ' to level ' + target + " for " + cost.minerals + " minerals in " +
+      turnsLabel + (reason ? " — " + reason : "") + '">' +
       '<span class="slot-refit-label">REFIT</span>' +
       '<span class="slot-refit-cost">' + costLabel + "</span>" +
     "</button>"
@@ -590,7 +615,7 @@ function slotTileHTML(system, index, workforce) {
         '<span class="slot-emoji" aria-hidden="true">＋</span>' +
         '<span class="slot-main">' +
           '<span class="slot-name">Empty building slot</span>' +
-          '<span class="slot-yield">Tap to construct · 1 turn to complete</span>' +
+          '<span class="slot-yield">Tap to construct</span>' +
           '<span class="slot-state">AVAILABLE</span>' +
         "</span>" +
         '<span class="slot-plus" aria-hidden="true">›</span>' +
@@ -622,7 +647,7 @@ function slotTileHTML(system, index, workforce) {
         '<span class="slot-emoji" aria-hidden="true">' + def.emoji + "</span>" +
         '<span class="slot-main">' +
           '<span class="slot-name">' + def.name + levelChip + "</span>" +
-          '<span class="slot-yield">Online next turn · needs ' + required +
+          '<span class="slot-yield">' + formatConstructionEtaLower(building) + " · needs " + required +
             (required === 1 ? " worker" : " workers") +
             (minPopulation ? " + " + minPopulation + " population" : "") + "</span>" +
           '<span class="slot-state">UNDER CONSTRUCTION</span>' +
@@ -635,7 +660,8 @@ function slotTileHTML(system, index, workforce) {
 
   /* A completed tech only raises the refit cap. Every finished building
      therefore shows its own level and, while a refit is waiting, a button
-     priced at half the building's build cost. */
+     priced per level gained and timed by the difference between its target
+     level and the current one. A running refit shows its progress here. */
   const refit = buildingRefitHTML(system, index, building);
   const crewStepper = facilityCrewHTML(system, index, planEntry);
   const side = '<span class="slot-side">' + crewStepper + refit + "</span>";
@@ -752,7 +778,7 @@ function productionSlotTileHTML(system, index, workforce) {
         '<span class="ps-badge" aria-hidden="true">' + def.emoji + "</span>" +
         '<span class="ps-main">' +
           '<span class="ps-name">' + def.name + levelChip + "</span>" +
-          '<span class="ps-yield">Online next turn</span>' +
+          '<span class="ps-yield">' + formatConstructionEtaLower(slot) + "</span>" +
           '<span class="ps-state">UNDER CONSTRUCTION</span>' +
           '<span class="construction-stripes"><span></span></span>' +
         "</span>" +
@@ -786,6 +812,9 @@ function productionSlotTileHTML(system, index, workforce) {
     stateClass = " partial";
   }
   const crewText = required > 0 ? assigned + "/" + required + " CREW" : "NO CREW";
+  const refitLine = slot.refit
+    ? '<span class="ps-refit">⬆ REFIT L' + slot.refit.toLevel + " · " + formatConstructionEta(slot) + "</span>"
+    : "";
   return (
     '<button class="production-slot' + stateClass + '" type="button" data-building-detail="' + index + '"' +
       ' aria-label="Manage ' + def.name + ' in slot ' + (index + 1) + '">' +
@@ -795,6 +824,7 @@ function productionSlotTileHTML(system, index, workforce) {
         '<span class="ps-yield">' + buildingScaledYieldText(slot.type, entry.staffedRatio || 0, level, entry.specialistMultiplier || 1) + "</span>" +
         '<span class="ps-state">' + stateText + " · " + crewText +
           (entry.specialistsAssigned ? " · ⬆ " + entry.specialistsAssigned : "") + "</span>" +
+        refitLine +
         (specialistText ? '<span class="ps-spec">' + specialistText + "</span>" : "") +
       "</span>" +
       '<span class="ps-chevron" aria-hidden="true">›</span>' +
@@ -869,7 +899,7 @@ function structureCardHTML(structure) {
   const queueText = isSpaceport ? spaceportQueueText(structure) : "";
   let stateText;
   if (building) {
-    stateText = "UNDER CONSTRUCTION · ONLINE NEXT TURN";
+    stateText = "UNDER CONSTRUCTION · " + formatConstructionEta(structure);
   } else if (isStronghold) {
     stateText = "ONLINE · STATIC DEFENCE · " + strongholdStatsText(structure);
   } else if (isSpaceport) {
@@ -1188,7 +1218,10 @@ function structureSectionHTML(structure, sectorId, key) {
     return parts.join("");
   }
   if (structure.underConstruction) {
-    parts.push('<div class="slot-lock-note"><span>🏗️</span><span>Construction completes at the end of the turn. The structure cannot be used until it is online.</span></div>');
+    const structureDef = STRUCTURE_TYPES[structure.type];
+    parts.push('<div class="slot-lock-note"><span>🏗️</span><span>' +
+      (structureDef ? structureDef.name : "This structure") + " is under construction — " +
+      formatConstructionEtaLower(structure) + ". It cannot be used until it is online.</span></div>");
   } else if (structure.type === "spaceport") {
     const open = !!state.ui.spaceportOpen;
     parts.push('<div id="spaceport-menu"' + (open ? "" : ' class="hidden"') + ">" +
@@ -1220,7 +1253,7 @@ function builderOperationsHTML(row, col) {
   if (!ready) {
     parts.push('<div class="slot-lock-note"><span>🏗️</span><span>Builders are the only ships that can construct spaceports, gates, radars, trading centers and strongholds in empty space. Move a builder into this hex.</span></div>');
   } else {
-    parts.push('<div class="slot-lock-note"><span>🏗️</span><span>A builder is here. Construct one orbital structure; it comes online at the end of the turn. A radar adds +1 intelligence to this sector and widens its raid forecast. A stronghold is a static defender with 6 power and a 2-hex patrol radius; a trading center ships energy and minerals to another sector but needs a gate in this sector.</span></div>');
+    parts.push('<div class="slot-lock-note"><span>🏗️</span><span>A builder is here. Construct one orbital structure; it comes online after its own build time (a gate 5 turns, a stronghold 4, the rest 3). A radar adds +1 intelligence to this sector and widens its raid forecast. A stronghold is a static defender with 6 power and a 2-hex patrol radius; a trading center ships energy and minerals to another sector but needs a gate in this sector.</span></div>');
     parts.push('<div class="build-list structure-build-list">');
     STRUCTURE_ORDER.forEach(function (type) {
       const def = STRUCTURE_TYPES[type];
@@ -1234,7 +1267,7 @@ function builderOperationsHTML(row, col) {
           '<span class="b-main">' +
             '<span class="b-name">' + def.name + "</span>" +
             '<span class="b-yield">' + def.effect + "</span>" +
-            '<span class="b-yield">' + def.desc + " · 1 turn</span>" +
+            '<span class="b-yield">' + def.desc + " · " + formatConstructionTurns(getStructureBuildTurns(type)) + "</span>" +
           "</span>" +
           '<span class="b-cost">' + cost + " ⛏" +
             "<small>" + (canAfford ? "CONSTRUCT" : "NEED " + short + " MORE") + "</small>" +
@@ -1567,7 +1600,11 @@ function gateLockMessage(sector) {
     return "The gate in this sector is hostile. Destroy it or build your own to open a jump lane.";
   }
   if (playerGates.every(function (structure) { return !!structure.underConstruction; })) {
-    return "Gate under construction — it comes online next turn.";
+    const soonest = playerGates.reduce(function (best, structure) {
+      return Math.min(best, getConstructionTurnsLeft(structure));
+    }, Infinity);
+    return "Gate under construction — it comes online " +
+      (soonest <= 1 ? "next turn." : "in " + soonest + " turns.");
   }
   return "No operational gate in this sector.";
 }

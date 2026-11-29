@@ -507,7 +507,7 @@ const STANDARD_RULES = {
         "cost": {
           "minerals": 8
         },
-        "buildTime": 1
+        "buildTime": 3
       },
       "gate": {
         "id": "gate",
@@ -518,7 +518,7 @@ const STANDARD_RULES = {
         "cost": {
           "minerals": 6
         },
-        "buildTime": 1
+        "buildTime": 5
       },
       "radar": {
         "id": "radar",
@@ -530,7 +530,7 @@ const STANDARD_RULES = {
         "cost": {
           "minerals": 5
         },
-        "buildTime": 1,
+        "buildTime": 3,
         "energyUpkeep": 1
       },
       "trading": {
@@ -543,7 +543,7 @@ const STANDARD_RULES = {
         "cost": {
           "minerals": 8
         },
-        "buildTime": 1,
+        "buildTime": 3,
         "energyUpkeep": 1,
         "trade": true
       },
@@ -556,7 +556,7 @@ const STANDARD_RULES = {
         "cost": {
           "minerals": 10
         },
-        "buildTime": 1,
+        "buildTime": 4,
         "static": true,
         "power": 6,
         "attack": 3,
@@ -574,6 +574,7 @@ const STANDARD_RULES = {
         "cost": {
           "minerals": 5
         },
+        "buildTime": 3,
         "resource": "minerals",
         "facility": true,
         "maxLevel": 4,
@@ -588,6 +589,7 @@ const STANDARD_RULES = {
         "cost": {
           "minerals": 5
         },
+        "buildTime": 3,
         "resource": "energy",
         "facility": true,
         "maxLevel": 4,
@@ -602,6 +604,7 @@ const STANDARD_RULES = {
         "cost": {
           "minerals": 8
         },
+        "buildTime": 3,
         "output": {
           "research": 2
         },
@@ -620,6 +623,7 @@ const STANDARD_RULES = {
         "cost": {
           "minerals": 8
         },
+        "buildTime": 3,
         "output": {
           "influence": 2
         },

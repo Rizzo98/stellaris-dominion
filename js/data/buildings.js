@@ -1,6 +1,6 @@
 /* ============================================================
    BUILDINGS — structures that occupy a colony slot
-   Output, upkeep, worker demand and build cost per type.
+   Output, upkeep, worker demand, build cost and build time per type.
 
    Two families live here:
      - production buildings (BUILDING_ORDER) occupy the planet's building
@@ -32,10 +32,19 @@
    tech raises the level the building MAY be refitted to (2, 3 and 4). The
    refit is a manual order paid on the colony screen: a tech never upgrades a
    standing building by itself. A facility level also carries a minimum colony
-   population, and the refit is refused while the colony is below the gate of
-   the level it would reach, so a working building is never promoted into a
-   blocked (zero-output) level. The rule lives in core/colony.js
-   (getBuildingRefitPopulationReason).
+   population, and the refit lands on the highest unlocked level the colony can
+   already crew, so a working building is never promoted into a blocked
+   (zero-output) level and a supported intermediate level is never held back by
+   a higher gate. The rules live in core/colony.js
+   (getBuildingRefitTarget / getBuildingRefitPopulationReason).
+
+   Build time: buildTime is the number of turns a level-1 building takes to
+   come online. Production buildings take 3, the standard Housing Block 1 and
+   every other population building 2. Each extra level adds
+   CONFIG.construction.turnsPerLevel (2 by default), and a refit waits the
+   difference between its target and current level. A new building laid down
+   at an unlocked level already pays for that level's time. The debug console
+   edits these values live.
    ============================================================ */
 
 const FACILITY_LEVELS = CONFIG.economy.facilities.levels;
@@ -87,6 +96,7 @@ const BUILDINGS = {
     emoji: "⛏️",
     desc: "Cuts ore from the crust. Higher levels automate the seams but need a bigger colony to crew them.",
     cost: { minerals: 5 },
+    buildTime: 3,
     resource: "minerals",
     facility: true,
     levels: FACILITY_LEVELS,
@@ -102,6 +112,7 @@ const BUILDINGS = {
     emoji: "🏭",
     desc: "Feeds the colony grid. Higher levels are far more efficient per worker.",
     cost: { minerals: 5 },
+    buildTime: 3,
     resource: "energy",
     facility: true,
     levels: FACILITY_LEVELS,
@@ -117,6 +128,7 @@ const BUILDINGS = {
     emoji: "🔬",
     desc: "Turns curious minds into research. Scientists on the crew sharpen every result.",
     cost: { minerals: 8 },
+    buildTime: 3,
     output: { research: 2 },
     perLevel: { research: 1 },
     maxLevel: 4,
@@ -131,6 +143,7 @@ const BUILDINGS = {
     emoji: "🏛️",
     desc: "A permanent mission to alien powers. Bureaucrats make the paperwork bite.",
     cost: { minerals: 8 },
+    buildTime: 3,
     output: { influence: 2 },
     perLevel: { influence: 1 },
     maxLevel: 4,
@@ -152,6 +165,7 @@ const BUILDINGS = {
     emoji: "🏠",
     desc: "Bunks, kitchens and a roof. The workhorse of colony growth.",
     cost: { minerals: 4 },
+    buildTime: 1,
     populationBuilding: true,
     housing: 5,
     specialization: null,
@@ -166,6 +180,7 @@ const BUILDINGS = {
     emoji: "🎓",
     desc: "Lecture halls and laboratories. Grows scientists for the colony's labs.",
     cost: { minerals: 8 },
+    buildTime: 2,
     populationBuilding: true,
     housing: 1,
     specialization: "scientist",
@@ -180,6 +195,7 @@ const BUILDINGS = {
     emoji: "⚙️",
     desc: "Workshops and drafting rooms. Grows engineers for the mines and power plants.",
     cost: { minerals: 8 },
+    buildTime: 2,
     populationBuilding: true,
     housing: 2,
     specialization: "engineer",
@@ -194,6 +210,7 @@ const BUILDINGS = {
     emoji: "⚖️",
     desc: "Law, protocol and ledgers. Grows bureaucrats for the embassies.",
     cost: { minerals: 10 },
+    buildTime: 2,
     populationBuilding: true,
     housing: 1,
     specialization: "bureaucrat",
@@ -208,6 +225,7 @@ const BUILDINGS = {
     emoji: "🎭",
     desc: "A stage, a crowd and a few hours of forgetting. Raises colony happiness.",
     cost: { minerals: 6 },
+    buildTime: 2,
     populationBuilding: true,
     housing: 0,
     specialization: null,
