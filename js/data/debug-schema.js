@@ -57,7 +57,7 @@ const DEBUG_TAB_ORDER = DEBUG_TABS.map(function (tab) { return tab.id; });
 const DEBUG_CONTENT_FIELDS = {
   ships: ["attack", "hull", "power", "speed", "buildTime", "cost", "upgrades"],
   structures: ["cost", "buildTime", "energyUpkeep", "power", "attack", "hull", "patrolRadius"],
-  buildings: ["cost", "output", "perLevel", "maxLevel", "energyUpkeep", "workers"],
+  buildings: ["cost", "output", "perLevel", "maxLevel", "energyUpkeep", "workers", "housing", "specialization", "specialistBonus", "happiness"],
   anomalies: ["weight", "studyTurns", "reward"],
   archetypes: ["aggressionMult", "fleetCapBonus", "colonyCapBonus", "incomeBonus", "raidBias", "growthBias"],
   ethics: ["mineralMult", "influenceFlat", "researchMult", "blocksMilitary", "unlocksXeno"],
@@ -124,16 +124,21 @@ const DEBUG_FIELD_META = {
     }
   },
   "config:economy.startingFacilities.*.level": { label: "Level", min: 1, max: 10, step: 1 },
-  "config:economy.population.baseGrowthRate": { label: "Base growth rate", help: "growth = P × rate × (F / happinessMax) × multiplier", min: 0, max: 2, step: 0.005 },
+  "config:economy.population.baseGrowthRate": { label: "Base growth rate", help: "X = P × rate × (F / happinessMax) × energy multiplier, the expected people per turn", min: 0, max: 2, step: 0.005 },
   "config:economy.population.energyExponent": { label: "Energy exponent (a)", help: "E_required = population ^ a", min: 0.1, max: 4, step: 0.05 },
-  "config:economy.population.housingExponent": { label: "Housing exponent (b)", help: "H = minerals spent ^ b, so the minerals for H = P are P ^ (1 / b).", min: 0.1, max: 4, step: 0.05 },
   "config:economy.population.happinessMax": { label: "Happiness ceiling (F_max)", min: 1, max: 1000, step: 1 },
+  "config:economy.population.samplingBagSize": { label: "Growth bag size", help: "Units drawn without replacement per population building. 100 makes 15% mean 15 units in 100.", min: 10, max: 1000, step: 10 },
+  "config:economy.startingPopulationBuildings": {
+    label: "Starting population buildings",
+    addLabel: "ADD BUILDING",
+    minItems: 0,
+    template: "housing"
+  },
   "config:economy.maintenance.minPercent": { label: "Maintenance floor (%)", min: 0, max: 100, step: 1 },
   "config:economy.maintenance.maxPercent": { label: "Maintenance ceiling (%)", min: 100, max: 1000, step: 10 },
   "config:economy.maintenance.stepPercent": { label: "Maintenance step (%)", min: 1, max: 100, step: 1 },
   "config:economy.maintenance.growthMultiplierMax": { label: "Growth multiplier ceiling", min: 1, max: 10, step: 0.1 },
   "config:economy.maintenance.defaultEnergyPercent": { label: "Default energy maintenance (%)", min: 0, max: 1000, step: 10 },
-  "config:economy.maintenance.defaultMineralsPercent": { label: "Default housing maintenance (%)", min: 0, max: 1000, step: 10 },
   "config:economy.happinessTiers": {
     addLabel: "ADD TIER",
     minItems: 1,

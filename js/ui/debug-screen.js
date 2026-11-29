@@ -92,7 +92,7 @@ function debugSourceTarget(source, id) {
 function debugContentOrder(source) {
   if (source === "ships") return SHIP_ORDER.slice();
   if (source === "structures") return STRUCTURE_ORDER.slice();
-  if (source === "buildings") return BUILDING_ORDER.slice();
+  if (source === "buildings") return BUILDING_ORDER.concat(POPULATION_BUILDING_ORDER);
   if (source === "ethics") return ETHIC_ORDER.slice();
   if (source === "anomalies") return (ANOMALY_TYPES || []).map(function (entry) { return entry.id; });
   if (source === "planetTypes") return (PLANET_TYPES || []).map(function (entry) { return entry.id; });
@@ -583,34 +583,30 @@ function debugEconomyLiveHTML() {
   const cfg = getEconomyConfig();
   const population = debugSamplePopulationValue();
   const energyRequired = getPopulationEnergyRequirement(population);
-  const mineralsRequired = getRequiredHousingMinerals(population);
-  const funded = getColonyHappiness(energyRequired, mineralsRequired, population);
+  /* The preview assumes every person is housed (the normal steady state).
+     Housing itself is a building output, so it has no mineral formula left. */
+  const housingNeeded = population;
+  const funded = getColonyHappiness(energyRequired, population, housingNeeded, 0);
   const growthAtFunded = getPopulationGrowthForHappiness(population, funded.happiness);
   const ceilingRatio = Math.max(1, cfg.maxPercent / 100);
-  const ceilingMultiplier = getMaintenanceGrowthMultiplier(
-    energyRequired * ceilingRatio,
-    mineralsRequired * ceilingRatio,
-    population
-  );
+  const ceilingMultiplier = getMaintenanceGrowthMultiplier(energyRequired * ceilingRatio, population);
   const growthAtCeiling = growthAtFunded * ceilingMultiplier;
-  const turns = function (growth) {
-    return growth > 0 ? Math.ceil(1 / growth) + " TURNS / POP" : "NO GROWTH";
-  };
   const rows = [
     ["Required energy", formatAmount(energyRequired) + " ⚡ / turn", "P ^ " + cfg.energyExponent],
-    ["Required housing minerals", formatAmount(mineralsRequired) + " ⛏ / turn", "P ^ (1 / " + cfg.housingExponent + ")"],
-    ["Happiness at full funding", formatAmount(funded.happiness) + " / " + cfg.happinessMax, "F = F_max × min(1, E_spent/E_req) × max(0, 1 − h)"],
-    ["Growth at full funding", formatGrowthAmount(growthAtFunded) + " / turn", turns(growthAtFunded)],
-    ["Growth at " + cfg.maxPercent + "% maintenance", formatGrowthAmount(growthAtCeiling) + " / turn", turns(growthAtCeiling)],
-    ["Growth multiplier ceiling", "×" + formatAmount(cfg.maxGrowthMultiplier), "reached with " + cfg.maxPercent + "% on both lines"]
+    ["Housing needed at full", formatAmount(housingNeeded) + " houses", "completed population buildings"],
+    ["Happiness at full funding", formatAmount(funded.happiness) + " / " + cfg.happinessMax, "F = F_max × min(1, E_spent/E_req) × max(0, 1 − h) + theater"],
+    ["Expected growth at full funding", formatGrowthChance(growthAtFunded), "each population block rolls its housing share"],
+    ["Expected growth at " + cfg.maxPercent + "% energy", formatGrowthChance(growthAtCeiling), "energy surplus raises the multiplier"],
+    ["Growth multiplier ceiling", "×" + formatAmount(cfg.maxGrowthMultiplier), "reached with " + cfg.maxPercent + "% energy"]
   ];
   return '<pre class="debug-equations">' +
       "E_required = P ^ a\n" +
-      "H          = M_spent ^ b\n" +
-      "h          = max(0, P − H) / P\n" +
-      "F          = F_max × min(1, E_spent / E_required) × max(0, 1 − h)\n" +
-      "M          = 1 + ((overE + overH) / " + formatAmount((cfg.maxPercent / 100 - 1) * 2) + ") × (M_max − 1)\n" +
-      "growth     = P × rate × (F / F_max) × M" +
+      "housing    = Σ completed population buildings\n" +
+      "h          = max(0, P − housing) / P\n" +
+      "F          = F_max × min(1, E_spent / E_required) × max(0, 1 − h) + theater\n" +
+      "M          = 1 + (overE / (maxPercent/100 − 1)) × (M_max − 1)\n" +
+      "X          = P × rate × (F / F_max) × M\n" +
+      "per block  = X × (block housing / total housing)" +
     "</pre>" +
     '<div class="debug-econ-table">' +
       rows.map(function (row) {
@@ -621,8 +617,9 @@ function debugEconomyLiveHTML() {
         "</div>";
       }).join("") +
     "</div>" +
-    '<p class="debug-formula-foot">P = ' + population + " · a = " + cfg.energyExponent + " · b = " + cfg.housingExponent +
-      " · rate = " + cfg.growthRate + " · F_max = " + cfg.happinessMax + "</p>";
+    '<p class="debug-formula-foot">P = ' + population + " · a = " + cfg.energyExponent +
+      " · rate = " + cfg.growthRate + " · F_max = " + cfg.happinessMax +
+      " · bag = " + cfg.samplingBagSize + "</p>";
 }
 
 function debugEconomyPreviewHTML() {
@@ -669,6 +666,10 @@ function debugEconomyHTML(live) {
     debugSectionHTML("economy-starting-facilities", "Starting facilities",
       "Built on the capital before the first turn, in slot order. Each is an ordinary level-1 building with the same crew rules.",
       renderDebugObjectHTML(CONFIG.economy.startingFacilities, "economy.startingFacilities", { source: "config", locked: live }),
+      debugScopeTag(true, live), live ? "warn" : ""),
+    debugSectionHTML("economy-starting-population-buildings", "Starting population buildings",
+      "Placed in the first population blocks of every colony, capital included. The Housing Block is what makes the opening world habitable.",
+      renderDebugObjectHTML(CONFIG.economy.startingPopulationBuildings, "economy.startingPopulationBuildings", { source: "config", locked: live }),
       debugScopeTag(true, live), live ? "warn" : ""),
     debugSectionHTML("economy-planet-slots", "Planet size & bonus slots",
       "Planet size is rolled at galaxy generation, so sizes and bonus chances shape the next new match. Unlock costs are paid during play.",

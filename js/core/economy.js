@@ -37,6 +37,21 @@ function buildingLevelSub(type, level) {
   return "LVL " + level + (levelName ? " · " + levelName.toUpperCase() : "");
 }
 
+/* "⚙ 2 (+20%)" — the matching specialists that are multiplying this type's
+   output. Only shown when at least one specialist is actually on a crew. */
+function buildingSpecialistSub(stat) {
+  if (!stat || !stat.specialistsAssigned) return "";
+  const ids = SPECIALIZATION_ORDER.filter(function (id) {
+    return id !== "worker" && stat.specialistCounts && stat.specialistCounts[id] > 0;
+  });
+  if (!ids.length) return "";
+  const label = ids.map(function (id) {
+    return getSpecializationDef(id).emoji + " " + stat.specialistCounts[id];
+  }).join(" ");
+  const bonus = Math.round((stat.specialistMultiplier - 1) * 100);
+  return label + (bonus > 0 ? " · +" + bonus + "% output" : "");
+}
+
 function formatEconomic(value) {
   return formatAmount(Math.round(value * 100) / 100);
 }
@@ -66,7 +81,9 @@ function getPlanetBreakdown(system, reportOverride) {
       : getColonyEconomy(system);
   }
   const populationEnergyUpkeep = report.energyRequested;
-  const populationMineralUpkeep = report.mineralsRequested;
+  const populationGroups = report.populationGroups || getColonySpecializations(system);
+  const populationBlocks = report.populationBlocks || getPopulationBlockGrowthEntries(system, report.growthAmount);
+  const populationBuildingCounts = getColonyPopulationBuildingCounts(system);
 
   if (system.colonized) {
     (system.slots || []).forEach(function (slot, index) {
@@ -76,6 +93,7 @@ function getPlanetBreakdown(system, reportOverride) {
       const out = getBuildingOutput(slot.type, level);
       const upkeep = getBuildingUpkeep(slot.type);
       const ratio = !slot.underConstruction && planEntry ? planEntry.staffedRatio : 0;
+      const multiplier = planEntry ? planEntry.specialistMultiplier || 1 : 1;
       const assigned = planEntry ? planEntry.workersAssigned : 0;
       const required = planEntry ? planEntry.workersRequired : getBuildingWorkers(slot.type, level);
       const minPopulation = planEntry ? planEntry.minPopulation : getBuildingMinPopulation(slot.type, level);
@@ -90,6 +108,9 @@ function getPlanetBreakdown(system, reportOverride) {
         workersRequired: required,
         workersAssigned: assigned,
         staffedRatio: ratio,
+        specialistMultiplier: multiplier,
+        specialistsAssigned: planEntry ? planEntry.specialistsAssigned || 0 : 0,
+        specialistCounts: planEntry ? Object.assign({}, planEntry.specialistCounts) : {},
         minPopulation: minPopulation,
         output: out,
         upkeep: upkeep
@@ -106,6 +127,9 @@ function getPlanetBreakdown(system, reportOverride) {
         level: 1,
         workersAssigned: 0,
         workersRequired: 0,
+        specialistsAssigned: 0,
+        specialistCounts: {},
+        specialistMultiplier: 1,
         minPopulation: 0,
         blocked: 0,
         output: { energy: 0, minerals: 0, research: 0, influence: 0 }
@@ -114,10 +138,15 @@ function getPlanetBreakdown(system, reportOverride) {
       stat.level = Math.max(stat.level || 1, level);
       stat.workersAssigned += assigned;
       stat.workersRequired += required;
+      stat.specialistsAssigned += planEntry ? planEntry.specialistsAssigned || 0 : 0;
+      SPECIALIZATION_ORDER.forEach(function (id) {
+        stat.specialistCounts[id] += planEntry && planEntry.specialistCounts ? planEntry.specialistCounts[id] || 0 : 0;
+      });
+      stat.specialistMultiplier = Math.max(stat.specialistMultiplier, multiplier);
       stat.minPopulation = Math.max(stat.minPopulation || 0, minPopulation);
       if (!slot.underConstruction && planEntry && !planEntry.eligible) stat.blocked += 1;
       ["energy", "minerals", "research", "influence"].forEach(function (key) {
-        const scaled = (out[key] || 0) * ratio;
+        const scaled = (out[key] || 0) * ratio * multiplier;
         stat.output[key] += scaled;
       });
       typeStats[slot.type] = stat;
@@ -143,7 +172,8 @@ function getPlanetBreakdown(system, reportOverride) {
     if (!stat || !source) return;
     const amount = stat.output[source.key] || 0;
     if (!amount) return;
-    const sub = [buildingWorkerSub(stat), buildingLevelSub(type, stat.level)].filter(Boolean).join(" · ");
+    const sub = [buildingWorkerSub(stat), buildingSpecialistSub(stat), buildingLevelSub(type, stat.level)]
+      .filter(Boolean).join(" · ");
     addEntry(sources[source.key], source.label + " ×" + stat.count, amount, sub);
   });
 
@@ -169,15 +199,12 @@ function getPlanetBreakdown(system, reportOverride) {
     }
   });
 
+  /* The mineral ledger no longer carries population maintenance. The array
+     stays for the resource sheet, which simply reports no housing bill. */
   const mineralUpkeepItems = [];
-  if (populationMineralUpkeep) {
-    addEntry(mineralUpkeepItems, "Population housing investment", populationMineralUpkeep,
-      report.request.mineralsPercent + "% funded · H " + formatEconomic(report.housingCapacity) +
-      " for " + report.population + " population");
-  }
   const populationUpkeep = {
     energy: populationEnergyUpkeep,
-    minerals: populationMineralUpkeep
+    minerals: 0
   };
   const infrastructureUpkeep = colonyUpkeep + buildingUpkeep;
 
@@ -189,6 +216,9 @@ function getPlanetBreakdown(system, reportOverride) {
     activeBuildings: activeBuildings,
     builtCount: builtCount,
     population: report.population,
+    populationGroups: populationGroups,
+    populationBlocks: populationBlocks,
+    populationBuildingCounts: populationBuildingCounts,
     workforce: workforce,
     colony: report,
     populationMaintenance: report,
@@ -197,6 +227,7 @@ function getPlanetBreakdown(system, reportOverride) {
     tier: report.tier,
     housingCapacity: report.housingCapacity,
     housingDeficit: report.housingDeficit,
+    housingBonus: report.theaterBonus || 0,
     energyFulfillment: report.energyFulfillment,
     baseGrowthAmount: report.baseGrowthAmount,
     growthAmount: report.growthAmount,
@@ -210,11 +241,11 @@ function getPlanetBreakdown(system, reportOverride) {
     buildingUpkeep: buildingUpkeep,
     infrastructureUpkeep: infrastructureUpkeep,
     upkeep: infrastructureUpkeep + populationEnergyUpkeep,
-    mineralUpkeep: populationMineralUpkeep,
+    mineralUpkeep: 0,
     upkeepItems: upkeepItems,
     mineralUpkeepItems: mineralUpkeepItems,
     localNetEnergy: output.energy - (infrastructureUpkeep + populationEnergyUpkeep),
-    localNetMinerals: output.minerals - populationMineralUpkeep
+    localNetMinerals: output.minerals
   };
 }
 
@@ -412,9 +443,7 @@ function getSectorEconomy(sectorId) {
   let colonyUpkeep = 0;
   let buildingUpkeep = 0;
   let populationUpkeepEnergy = 0;
-  let populationUpkeepMinerals = 0;
   let populationEnergySpent = 0;
-  let populationMineralsSpent = 0;
   let happinessTotal = 0;
   let growthTotal = 0;
   let population = 0;
@@ -442,9 +471,7 @@ function getSectorEconomy(sectorId) {
       colonyUpkeep += planet.colonyUpkeep;
       buildingUpkeep += planet.buildingUpkeep;
       populationUpkeepEnergy += planet.populationUpkeep.energy;
-      populationUpkeepMinerals += planet.populationUpkeep.minerals;
       populationEnergySpent += planet.populationMaintenance.energySpent;
-      populationMineralsSpent += planet.populationMaintenance.mineralsSpent;
       happinessTotal += planet.populationMaintenance.happiness;
       growthTotal += planet.populationMaintenance.growthAmount;
       population += planet.population;
@@ -500,12 +527,8 @@ function getSectorEconomy(sectorId) {
       addEntry(upkeepItems, BUILDINGS[type].name + " draw ×" + count, count * upkeep);
     }
   });
-  if (populationUpkeepMinerals) {
-    addEntry(mineralUpkeepItems, "Population housing investment ×" + colonyCount, populationUpkeepMinerals,
-      populationMineralsSpent < populationUpkeepMinerals
-        ? "Short of " + formatEconomic(populationUpkeepMinerals - populationMineralsSpent) + " ⛏"
-        : "");
-  }
+  /* Housing is a building output now, so no mineral line is added here. The
+     mineralUpkeepItems array stays for the resource sheet's empty state. */
 
   /* Per-colony source rows, so the resource sheet can name the world. */
   planets.forEach(function (entry) {
@@ -532,7 +555,7 @@ function getSectorEconomy(sectorId) {
   };
   const infrastructureUpkeep = colonyUpkeep + buildingUpkeep + structureUpkeep + researchUpkeep;
   const upkeep = infrastructureUpkeep + populationUpkeepEnergy;
-  const mineralUpkeep = populationUpkeepMinerals;
+  const mineralUpkeep = 0;
   const tradeFlow = sector ? getSectorTradeFlow(sector.id) : {
     in: { energy: 0, minerals: 0 },
     out: { energy: 0, minerals: 0 },
@@ -558,12 +581,12 @@ function getSectorEconomy(sectorId) {
     colonies: colonyCount,
     energyRequested: populationUpkeepEnergy,
     energySpent: populationEnergySpent,
-    mineralsRequested: populationUpkeepMinerals,
-    mineralsSpent: populationMineralsSpent,
+    mineralsRequested: 0,
+    mineralsSpent: 0,
     happiness: colonyCount ? happinessTotal / colonyCount : 0,
     growth: growthTotal,
     shortfallEnergy: Math.max(0, populationUpkeepEnergy - populationEnergySpent),
-    shortfallMinerals: Math.max(0, populationUpkeepMinerals - populationMineralsSpent)
+    shortfallMinerals: 0
   };
 
   return {
@@ -586,7 +609,7 @@ function getSectorEconomy(sectorId) {
     buildingUpkeep: buildingUpkeep,
     infrastructureUpkeep: infrastructureUpkeep,
     populationUpkeepEnergy: populationUpkeepEnergy,
-    populationUpkeepMinerals: populationUpkeepMinerals,
+    populationUpkeepMinerals: 0,
     populationMaintenance: populationMaintenance,
     structureUpkeep: structureUpkeep,
     strongholdCount: strongholdCount,
@@ -633,7 +656,6 @@ function getEconomy() {
   let populationUpkeepEnergy = 0;
   let mineralUpkeep = 0;
   let populationEnergySpent = 0;
-  let populationMineralsSpent = 0;
   let happinessTotal = 0;
   let growthTotal = 0;
   let strongholdCount = 0;
@@ -678,7 +700,6 @@ function getEconomy() {
     populationUpkeepEnergy += sectorEcon.populationUpkeepEnergy;
     mineralUpkeep += sectorEcon.mineralUpkeep;
     populationEnergySpent += sectorEcon.populationMaintenance.energySpent;
-    populationMineralsSpent += sectorEcon.populationMaintenance.mineralsSpent;
     happinessTotal += sectorEcon.populationMaintenance.happiness * sectorEcon.colonyCount;
     growthTotal += sectorEcon.populationMaintenance.growth;
     structureUpkeep += sectorEcon.structureUpkeep;
@@ -741,12 +762,12 @@ function getEconomy() {
     colonies: colonyCount,
     energyRequested: populationUpkeepEnergy,
     energySpent: populationEnergySpent,
-    mineralsRequested: mineralUpkeep,
-    mineralsSpent: populationMineralsSpent,
+    mineralsRequested: 0,
+    mineralsSpent: 0,
     happiness: colonyCount ? happinessTotal / colonyCount : 0,
     growth: growthTotal,
     shortfallEnergy: Math.max(0, populationUpkeepEnergy - populationEnergySpent),
-    shortfallMinerals: Math.max(0, mineralUpkeep - populationMineralsSpent)
+    shortfallMinerals: 0
   };
 
   return {

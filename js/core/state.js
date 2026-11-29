@@ -77,25 +77,35 @@ function createInitialState(ethicId) {
         slots[index] = { type: facility.type, level: level, underConstruction: false };
       });
     }
-    return Object.assign({}, system, {
+    const next = Object.assign({}, system, {
       colonized: !!system.home,
       foundedTurn: system.home ? 1 : null,
       population: system.home ? economy.startingPopulation.home : 0,
       slots: slots,
       unlockedBonusSlots: 0,
-      /* Maintenance is requested as a percentage of the full requirement
-         (P^1.1 energy and P^(1/0.9) housing minerals). Explicit worker orders
-         are empty by default, so the colony follows its automatic strategy. */
+      /* Maintenance is requested as a percentage of the full energy
+         requirement. Housing comes from population buildings, so the only
+         standing policy is energy. Explicit worker orders are empty by
+         default, so the colony follows its automatic strategy. */
       maintenance: {
-        energy: economy.defaultEnergyPercent,
-        minerals: economy.defaultMineralsPercent
+        energy: economy.defaultEnergyPercent
       },
       workerStrategy: economy.defaultWorkerStrategy,
       workerOrders: {},
+      /* Explicit specialist posts per production building index. Absent means
+         the building follows the automatic crew strategy. */
+      facilityCrews: {},
       economyReport: null,
-      growthProgress: 0,
+      /* The population grid mirrors the open building slots. The capital opens
+         with its configured starting population buildings already standing; a
+         new colony gets them from colonizeSystem(). */
+      populationBlocks: [],
+      specializations: null,
       completedNow: false
     });
+    if (next.colonized) createStartingPopulationBlocks(next);
+    initializeColonySpecializations(next);
+    return next;
   });
 
   const homeSector = galaxy.sectors.find(function (sector) { return sector.home; }) || galaxy.sectors[0];
@@ -132,8 +142,10 @@ function createInitialState(ethicId) {
     turn: 1,
     ethic: ethicId,
     /* Seeded stream for event draws, so the same galaxy seed deals the same
-       deck given the same choices. */
+       deck given the same choices. Population growth has its own stream and
+       its state is saved with the run, so a reload resumes the same bags. */
     rng: createRng(((galaxy.seed >>> 0) ^ 0x9e3779b9) >>> 0),
+    growthRng: createRng(((galaxy.seed >>> 0) ^ 0xc2b2ae35) >>> 0),
     events: createEventState(),
     stats: {
       anomaliesFound: 0,

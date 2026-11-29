@@ -206,12 +206,10 @@ function createContext() {
         unlockedBonusSlots: 0,
         population: opts.population == null ? 5 : opts.population,
         maintenance: {
-          energy: opts.energyPercent == null ? 0 : opts.energyPercent,
-          minerals: opts.mineralsPercent == null ? 0 : opts.mineralsPercent
+          energy: opts.energyPercent == null ? 0 : opts.energyPercent
         },
         workerOrders: {},
         economyReport: null,
-        growthProgress: 0,
         foundedTurn: 1,
         emoji: "🪐",
         color: "#7cb8ff",
@@ -221,6 +219,19 @@ function createContext() {
         blurb: "Test world"
       };
       system.slots = createPlanetSlots(system);
+      const blocks = createPopulationBlocks(system);
+      let capacity = 0;
+      for (let index = 0; index < blocks.length && capacity < system.population; index += 1) {
+        blocks[index] = { type: "housing", underConstruction: false, bag: createPopulationBag() };
+        capacity += getBuildingHousing("housing");
+      }
+      system.populationBlocks = blocks;
+      system.specializations = {
+        worker: system.population,
+        scientist: 0,
+        engineer: 0,
+        bureaucrat: 0
+      };
       state.systems.push(system);
       return system;
     }

@@ -90,6 +90,7 @@ function closePlanet() {
   state.ui.spaceportOpen = false;
   state.ui.shipSelection = [];
   els.planetScreen.classList.add("hidden");
+  hideFleetActionDock();
   renderMap();
   renderEmpireView();
 }
@@ -304,8 +305,10 @@ function jumpFleetToSector(targetId) {
 
   const fromKey = state.ui.selectedHex;
   const pos = parseHexKey(fromKey);
-  if (!hasOperationalGate(pos.row, pos.col, fromSector.id)) {
-    toast("Intersector travel requires an operational gate in this hex.");
+  /* A sector's gate network serves every hull in it. The player no longer has
+     to fly the fleet onto the gate hex to open the jump sheet. */
+  if (!hasOperationalGateInSector(fromSector.id)) {
+    toast("Intersector travel requires an operational gate in this sector.");
     return;
   }
   const fleet = getFleetAt(pos.row, pos.col);

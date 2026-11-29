@@ -14,8 +14,12 @@ const SAVE_FORMAT = "stellar-dominion-save";
    explicit worker orders.
    v3: the snapshot also carries the run's whole rulebook (CONFIG, event deck
    and content tables), so every match can play with its own balance.
-   v2 files still load and pick up the default rulebook. v1 is rejected. */
-const SAVE_VERSION = 3;
+   v4: population is split into specializations and housed by population
+   buildings. A colony stores its block grid and growth bags; the old minerals
+   maintenance axis is retired, and an older save loads with a default Housing
+   Block and an all-worker mix. v2 and v3 files still load and are normalised
+   into this shape. v1 is rejected. */
+const SAVE_VERSION = 4;
 const SAVE_READ_VERSION_MIN = 2;
 const SAVE_STORAGE_KEY = "stellar-dominion-mvp3-save";
 
@@ -77,7 +81,8 @@ function createSaveSnapshot(source) {
     state: cloneSaveState(game),
     rngStreams: {
       events: getRngPosition(game.rng),
-      military: getRngPosition(military.rng)
+      military: getRngPosition(military.rng),
+      growth: getRngPosition(game.growthRng)
     }
   };
 }
@@ -160,16 +165,15 @@ function normalizeSavedSystem(system) {
   system.population = typeof system.population === "number" && isFinite(system.population)
     ? Math.max(0, Math.floor(system.population))
     : 0;
-  /* v2 maintenance policy: percentages of the full energy/housing
-     requirement. Older saves carried a populationUpkeep object; that shape is
-     not readable by this format version, so this is only a defensive default
-     for hand-built fixtures. */
-  system.maintenance = Object.assign({
-    energy: economy.defaultEnergyPercent,
-    minerals: economy.defaultMineralsPercent
-  }, system.maintenance || {});
-  system.maintenance.energy = clamp(Math.round(system.maintenance.energy), economy.minPercent, economy.maxPercent);
-  system.maintenance.minerals = clamp(Math.round(system.maintenance.minerals), economy.minPercent, economy.maxPercent);
+  /* Only the energy maintenance axis survives. Older saves carried a mineral
+     percentage for housing investment; it is dropped rather than migrated
+     because housing is now a building. */
+  const rawEnergy = system.maintenance && typeof system.maintenance.energy === "number"
+    ? system.maintenance.energy
+    : economy.defaultEnergyPercent;
+  system.maintenance = {
+    energy: clamp(Math.round(rawEnergy), economy.minPercent, economy.maxPercent)
+  };
   const strategyIds = (economy.workerStrategies || []).map(function (entry) { return entry.id; });
   system.workerStrategy = strategyIds.indexOf(system.workerStrategy) !== -1
     ? system.workerStrategy
@@ -185,13 +189,60 @@ function normalizeSavedSystem(system) {
       system.workerOrders[key] = Math.floor(value);
     }
   });
+  /* v4.1 adds explicit specialist posts and the per-building auto-substitution
+     switch. Older saves simply carry no entries and keep the old automatic
+     matching behaviour. */
+  if (!system.facilityCrews || typeof system.facilityCrews !== "object" || Array.isArray(system.facilityCrews)) {
+    system.facilityCrews = {};
+  }
+  Object.keys(system.facilityCrews).forEach(function (key) {
+    const index = Number(key);
+    const raw = system.facilityCrews[key];
+    if (!isFinite(index) || index < 0 || !raw || typeof raw !== "object" || Array.isArray(raw)) {
+      delete system.facilityCrews[key];
+      return;
+    }
+    const counts = emptySpecializationCounts();
+    const source = raw.counts && typeof raw.counts === "object" ? raw.counts : raw;
+    SPECIALIZATION_ORDER.forEach(function (id) {
+      const value = Math.floor(Number(source[id]));
+      if (isFinite(value) && value > 0) counts[id] = value;
+    });
+    system.facilityCrews[index] = {
+      counts: counts,
+      auto: raw.auto !== false
+    };
+  });
   if (system.economyReport && typeof system.economyReport !== "object") system.economyReport = null;
-  system.growthProgress = typeof system.growthProgress === "number" && isFinite(system.growthProgress)
-    ? clamp(system.growthProgress, 0, 0.999999999)
-    : 0;
   system.unlockedBonusSlots = typeof system.unlockedBonusSlots === "number" ? system.unlockedBonusSlots : 0;
   system.completedNow = !!system.completedNow;
   if (!Array.isArray(system.slots)) system.slots = createPlanetSlots(system);
+
+  /* v4 population grid. A pre-v4 save has no grid at all: give every colony
+     its starting buildings and enough extra Housing Blocks to cover the
+     people it already has, so a loaded run does not open in a housing crisis.
+     A v4 save keeps its grid, and getPopulationBlocks() validates the types
+     and bags. */
+  if (!system.colonized) {
+    system.populationBlocks = [];
+  } else {
+    const legacyBlocks = !Array.isArray(system.populationBlocks);
+    if (legacyBlocks || !system.populationBlocks.length) {
+      createStartingPopulationBlocks(system);
+      if (legacyBlocks) {
+        const blocks = getPopulationBlocks(system);
+        let capacity = getColonyHousingCapacity(system);
+        for (let i = 0; i < blocks.length && capacity < system.population; i += 1) {
+          if (blocks[i]) continue;
+          blocks[i] = { type: "housing", underConstruction: false, bag: createPopulationBag() };
+          capacity += getBuildingHousing("housing");
+        }
+      }
+    }
+    getPopulationBlocks(system);
+  }
+  initializeColonySpecializations(system);
+  delete system.growthProgress;
   delete system.populationUpkeep;
 }
 
@@ -331,6 +382,8 @@ function restoreSaveSnapshot(raw) {
   setRngPosition(game.rng, streams.events);
   game.military.rng = createRng(((seed ^ 0xa53c9e21) >>> 0));
   setRngPosition(game.military.rng, streams.military);
+  game.growthRng = createRng(((seed ^ 0xc2b2ae35) >>> 0));
+  setRngPosition(game.growthRng, streams.growth);
   syncSaveCounters(game);
   return game;
 }

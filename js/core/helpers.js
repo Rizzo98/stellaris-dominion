@@ -842,3 +842,51 @@ function getBuildingUpgradeCost(type) {
 function getBuildingUpkeep(type) {
   return BUILDINGS[type].energyUpkeep || 0;
 }
+
+/* ---------- population buildings & specializations ---------- */
+
+function isPopulationBuilding(type) {
+  const def = BUILDINGS[type];
+  return !!def && !!def.populationBuilding;
+}
+
+function getPopulationBuildingDef(type) {
+  const def = BUILDINGS[type];
+  return def && def.populationBuilding ? def : null;
+}
+
+/* The specialist a production building hires, if any. */
+function getBuildingSpecialization(type) {
+  const def = BUILDINGS[type];
+  return def && def.specialization ? def.specialization : null;
+}
+
+/* Extra output per matching specialist on the crew. */
+function getBuildingSpecialistBonus(type) {
+  const def = BUILDINGS[type];
+  return def && typeof def.specialistBonus === "number" ? Math.max(0, def.specialistBonus) : 0;
+}
+
+function getBuildingHousing(type) {
+  const def = BUILDINGS[type];
+  return def && typeof def.housing === "number" ? Math.max(0, def.housing) : 0;
+}
+
+function getBuildingHappiness(type) {
+  const def = BUILDINGS[type];
+  return def && typeof def.happiness === "number" ? Math.max(0, def.happiness) : 0;
+}
+
+function getSpecializationDef(id) {
+  return SPECIALIZATIONS[id] || SPECIALIZATIONS.worker;
+}
+
+/* Two decimals of growth are already unusual (3 × 5% = 0.15), so the
+   population UI reports X as a percentage while X < 1 and as a per-turn
+   expected count once a colony is large enough to guarantee people. */
+function formatGrowthChance(value) {
+  const x = Math.max(0, Number(value) || 0);
+  if (x <= 0) return "0%";
+  if (x >= 1) return formatGrowthAmount(x) + " / TURN";
+  return (Math.round(x * 1000) / 10) + "% / TURN";
+}

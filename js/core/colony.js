@@ -2,8 +2,8 @@
    COLONY RULES — planet size, workforce, slots and colonization
    Everything that answers 'what can this colony support right now?'.
    The economic formulas (maintenance, housing, happiness, growth) live in
-   core/colony-economy.js; this file decides which facilities can operate and
-   which workers are assigned to them.
+   core/colony-economy.js; this file decides which facilities can operate,
+   which workers are assigned to them and which specialists a building holds.
    ============================================================ */
 
 /* A planet's size is rolled with the galaxy (25 / 50 / 25). Standard slots
@@ -77,6 +77,246 @@ function getSlotUnlockBlockReason(system, index) {
   return null;
 }
 
+/* ---------- population specializations ----------
+   A colony's people are split into generic workers and three specialist
+   pools. system.population stays the authoritative head count (tech gates,
+   upkeep and stability all read it); system.specializations records the mix.
+   Readers normalise the mix against the head count, so a hand-built fixture,
+   an older save or an event that moves one person without naming a pool can
+   never desynchronise the two. */
+
+function getPopulationBagSize() {
+  const cfg = CONFIG && CONFIG.economy && CONFIG.economy.population;
+  const size = cfg && typeof cfg.samplingBagSize === "number" ? Math.floor(cfg.samplingBagSize) : 100;
+  return Math.max(1, size);
+}
+
+function createPopulationBag() {
+  const bag = [];
+  const size = getPopulationBagSize();
+  for (let i = 0; i < size; i += 1) bag.push(i);
+  return bag;
+}
+
+/* A bag is drawn without replacement. Failed rolls remove the drawn unit;
+   a success refills the bag, and an emptied bag refills itself so the block
+   can never get stuck. Invalid values rebuild the bag. */
+function ensurePopulationBag(block) {
+  const size = getPopulationBagSize();
+  if (!block) return [];
+  if (!Array.isArray(block.bag)) {
+    block.bag = createPopulationBag();
+    return block.bag;
+  }
+  const seen = {};
+  for (let i = 0; i < block.bag.length; i += 1) {
+    const value = block.bag[i];
+    if (typeof value !== "number" || !isFinite(value) || value < 0 || value >= size || seen[value]) {
+      block.bag = createPopulationBag();
+      return block.bag;
+    }
+    seen[value] = true;
+  }
+  if (!block.bag.length) block.bag = createPopulationBag();
+  return block.bag;
+}
+
+function emptySpecializationCounts() {
+  const counts = {};
+  SPECIALIZATION_ORDER.forEach(function (id) { counts[id] = 0; });
+  return counts;
+}
+
+/* The mix on the colony, always summing to getColonyPopulation(). A missing
+   or short mix falls back to generic workers; an overfull one is trimmed from
+   the specialists down, so a hand-edited save can never invent people. */
+function getColonySpecializations(system) {
+  if (!system || typeof system !== "object") return emptySpecializationCounts();
+  const total = getColonyPopulation(system);
+  const source = system.specializations && typeof system.specializations === "object"
+    ? system.specializations
+    : {};
+  const counts = emptySpecializationCounts();
+  let sum = 0;
+  SPECIALIZATION_ORDER.forEach(function (id) {
+    const raw = source[id];
+    const value = typeof raw === "number" && isFinite(raw) ? Math.max(0, Math.floor(raw)) : 0;
+    counts[id] = value;
+    sum += value;
+  });
+  if (sum < total) {
+    counts.worker += total - sum;
+  } else if (sum > total) {
+    let excess = sum - total;
+    ["bureaucrat", "engineer", "scientist", "worker"].forEach(function (id) {
+      if (excess <= 0) return;
+      const cut = Math.min(counts[id], excess);
+      counts[id] -= cut;
+      excess -= cut;
+    });
+  }
+  system.specializations = counts;
+  return counts;
+}
+
+function getColonySpecialistCount(system, specializationId) {
+  const counts = getColonySpecializations(system);
+  return counts[specializationId] || 0;
+}
+
+/* Used when a colony is founded or a save has no mix yet. */
+function initializeColonySpecializations(system) {
+  if (!system || typeof system !== "object") return emptySpecializationCounts();
+  if (system.specializations && typeof system.specializations === "object") {
+    return getColonySpecializations(system);
+  }
+  const counts = emptySpecializationCounts();
+  counts.worker = getColonyPopulation(system);
+  system.specializations = counts;
+  return counts;
+}
+
+/* Add people of one specialization. A growth roll calls this with the
+   building's specialization; an event that grants people uses the worker
+   default. */
+function addColonyPopulation(system, specializationId, amount) {
+  if (!system || typeof system !== "object") return 0;
+  const add = Math.max(0, Math.floor(Number(amount) || 0));
+  if (!add) return 0;
+  const id = SPECIALIZATIONS[specializationId] ? specializationId : "worker";
+  const before = getColonyPopulation(system);
+  const counts = getColonySpecializations(system);
+  counts[id] += add;
+  system.specializations = counts;
+  system.population = before + add;
+  return add;
+}
+
+/* Remove people, generic workers first. Specialists are the colony's trained
+   core, so an emigration wave or an event loss sheds labour before expertise. */
+function removeColonyPopulation(system, amount) {
+  if (!system || typeof system !== "object") return 0;
+  const before = getColonyPopulation(system);
+  if (before <= 0) return 0;
+  const wanted = Math.max(0, Math.floor(Number(amount) || 0));
+  if (!wanted) return 0;
+  const counts = getColonySpecializations(system);
+  let left = Math.min(wanted, before);
+  const removalOrder = ["worker", "bureaucrat", "engineer", "scientist"];
+  removalOrder.forEach(function (id) {
+    if (left <= 0) return;
+    const cut = Math.min(counts[id], left);
+    counts[id] -= cut;
+    left -= cut;
+  });
+  const removed = Math.min(wanted, before) - left;
+  system.specializations = counts;
+  system.population = before - removed;
+  return removed;
+}
+
+/* ---------- population blocks ----------
+   The population menu shows one block per open production building slot, so
+   the two grids always mirror each other. A block holds one population
+   building and the sampling bag that decides when it grows a person. A
+   starting colony is founded with the buildings in
+   CONFIG.economy.startingPopulationBuildings already standing. */
+
+function getPopulationBlockCount(system) {
+  if (system && Array.isArray(system.populationBlocks) && system.populationBlocks.length) {
+    return Math.max(system.populationBlocks.length, getMaxSlots(system));
+  }
+  return getMaxSlots(system);
+}
+
+function createPopulationBlocks(system) {
+  const blocks = [];
+  const count = Math.max(0, getMaxSlots(system));
+  for (let i = 0; i < count; i += 1) blocks.push(null);
+  return blocks;
+}
+
+/* The live block array: grown when a bonus slot opens, normalized so every
+   stored building is a known population building with a valid bag. */
+function getPopulationBlocks(system) {
+  if (!system || typeof system !== "object") return [];
+  if (!system.colonized) return [];
+  const count = Math.max(0, getMaxSlots(system));
+  if (!Array.isArray(system.populationBlocks)) system.populationBlocks = createPopulationBlocks(system);
+  const blocks = system.populationBlocks;
+  while (blocks.length < count) blocks.push(null);
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i];
+    if (!block || typeof block !== "object") {
+      blocks[i] = null;
+      continue;
+    }
+    const def = getPopulationBuildingDef(block.type);
+    if (!def) {
+      blocks[i] = null;
+      continue;
+    }
+    block.underConstruction = !!block.underConstruction;
+    if (!block.underConstruction) ensurePopulationBag(block);
+  }
+  return blocks;
+}
+
+function getPopulationBlock(system, index) {
+  const blocks = getPopulationBlocks(system);
+  return index >= 0 && index < blocks.length ? blocks[index] : null;
+}
+
+function isPopulationBlockBuildable(system, index) {
+  if (!system || !system.colonized) return false;
+  const blocks = getPopulationBlocks(system);
+  return index >= 0 && index < blocks.length && !blocks[index];
+}
+
+/* Place the configured starting buildings in the first blocks. */
+function createStartingPopulationBlocks(system) {
+  const blocks = createPopulationBlocks(system);
+  const starting = CONFIG.economy && Array.isArray(CONFIG.economy.startingPopulationBuildings)
+    ? CONFIG.economy.startingPopulationBuildings
+    : ["housing"];
+  starting.forEach(function (type, index) {
+    if (index >= blocks.length) return;
+    if (!getPopulationBuildingDef(type)) return;
+    blocks[index] = { type: type, underConstruction: false, bag: createPopulationBag() };
+  });
+  system.populationBlocks = blocks;
+  return blocks;
+}
+
+/* Housing and happiness are building outputs now. Only completed blocks
+   count, so a construction site houses nobody until the turn resolves. */
+function getColonyHousingCapacity(system) {
+  let capacity = 0;
+  getPopulationBlocks(system).forEach(function (block) {
+    if (!block || block.underConstruction) return;
+    capacity += getBuildingHousing(block.type);
+  });
+  return capacity;
+}
+
+function getColonyHappinessBonus(system) {
+  let bonus = 0;
+  getPopulationBlocks(system).forEach(function (block) {
+    if (!block || block.underConstruction) return;
+    bonus += getBuildingHappiness(block.type);
+  });
+  return bonus;
+}
+
+function getColonyPopulationBuildingCounts(system) {
+  const counts = {};
+  getPopulationBlocks(system).forEach(function (block) {
+    if (!block) return;
+    counts[block.type] = (counts[block.type] || 0) + 1;
+  });
+  return counts;
+}
+
 /* ---------- workforce allocation ---------- */
 
 /* Explicit orders live on the colony as { slotIndex: workers }. An absent
@@ -98,6 +338,61 @@ function hasWorkerOrders(system) {
 function clearWorkerOrders(system) {
   if (!system) return false;
   system.workerOrders = {};
+  return true;
+}
+
+/* Per-facility crew composition. A system.facilityCrews entry is
+   { counts: { worker, scientist, engineer, bureaucrat }, auto: boolean }.
+   The counts are the player's explicit posts; the plan honours them first and
+   then fills any remaining posts with the automatic rule. 'auto' controls
+   whether idle matching specialists may replace generic workers in this
+   building. Absent entries mean "no explicit composition, auto substitution
+   on", which is the pre-existing behaviour. */
+function getFacilityCrewOrders(system) {
+  if (!system || typeof system !== "object") return {};
+  if (!system.facilityCrews || typeof system.facilityCrews !== "object" || Array.isArray(system.facilityCrews)) {
+    system.facilityCrews = {};
+  }
+  return system.facilityCrews;
+}
+
+function normalizeFacilityCrewCounts(raw) {
+  const counts = emptySpecializationCounts();
+  if (!raw || typeof raw !== "object") return counts;
+  SPECIALIZATION_ORDER.forEach(function (id) {
+    const value = Math.floor(Number(raw[id]));
+    if (isFinite(value) && value > 0) counts[id] = value;
+  });
+  return counts;
+}
+
+function getFacilityCrewOrder(system, index) {
+  const orders = getFacilityCrewOrders(system);
+  const raw = orders[index];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  return {
+    counts: normalizeFacilityCrewCounts(raw.counts || raw),
+    auto: raw.auto !== false
+  };
+}
+
+function getFacilityAutoSubstitute(system, index) {
+  const order = getFacilityCrewOrder(system, index);
+  return order ? order.auto : true;
+}
+
+function setFacilityCrewOrder(system, index, counts, auto) {
+  const orders = getFacilityCrewOrders(system);
+  orders[index] = {
+    counts: normalizeFacilityCrewCounts(counts),
+    auto: auto !== false
+  };
+  return orders[index];
+}
+
+function clearFacilityCrewOrders(system) {
+  if (!system) return false;
+  system.facilityCrews = {};
   return true;
 }
 
@@ -123,12 +418,24 @@ function getWorkerStrategyLabel(strategy) {
    are locked below their minimum colony population; support buildings are
    always available. Automatic workers follow the colony's strategy and can
    never exceed the population; explicit orders are applied first and are
-   always capped by the remaining people. */
+   always capped by the remaining people.
+
+   Quotas are decided first, exactly as before. The population mix is then
+   poured into those quotas: matching specialists fill their own building
+   type first (a scientist in a Lab, an engineer in a Mine or Power Plant, a
+   bureaucrat in an Embassy), generic workers fill the rest, and any leftover
+   specialists take the remaining posts without a bonus. This keeps the crew
+   stepper deterministic while making specialization visibly worthwhile. */
 function getWorkforcePlan(system) {
   const strategy = getWorkerStrategy(system);
+  const specializations = getColonySpecializations(system);
   const plan = {
     population: getColonyPopulation(system),
     strategy: strategy,
+    specializations: specializations,
+    specializationAssigned: emptySpecializationCounts(),
+    idleSpecializations: emptySpecializationCounts(),
+    specialistBonus: 0,
     jobsTotal: 0,
     jobsStaffed: 0,
     idleJobs: 0,
@@ -145,7 +452,8 @@ function getWorkforcePlan(system) {
   if (!system || !system.colonized) return plan;
 
   const orders = getWorkerOrders(system);
-  plan.hasOrders = Object.keys(orders).length > 0;
+  const crewOrders = getFacilityCrewOrders(system);
+  plan.hasOrders = Object.keys(orders).length > 0 || Object.keys(crewOrders).length > 0;
   let available = plan.population;
   const entries = [];
 
@@ -154,6 +462,7 @@ function getWorkforcePlan(system) {
     const level = getBuildingLevel(slot);
     const required = getBuildingWorkers(slot.type, level);
     const minPopulation = getBuildingMinPopulation(slot.type, level);
+    const storedCrew = getFacilityCrewOrder(system, index);
     const entry = {
       index: index,
       type: slot.type,
@@ -165,8 +474,15 @@ function getWorkforcePlan(system) {
       minPopulation: minPopulation,
       workersRequired: required,
       workersAssigned: 0,
+      quota: 0,
+      specialistsAssigned: 0,
+      generalAssigned: 0,
+      specialistCounts: emptySpecializationCounts(),
+      specialistMultiplier: 1,
       staffedRatio: 0,
-      explicit: Object.prototype.hasOwnProperty.call(orders, index)
+      explicit: Object.prototype.hasOwnProperty.call(orders, index),
+      crewOrder: storedCrew,
+      autoSubstitute: storedCrew ? storedCrew.auto : true
     };
 
     if (slot.underConstruction) {
@@ -182,7 +498,7 @@ function getWorkforcePlan(system) {
       const desired = entry.eligible ? clamped : 0;
       const assigned = Math.min(desired, Math.max(0, available));
       available -= assigned;
-      entry.workersAssigned = assigned;
+      entry.quota = assigned;
     }
     entries.push(entry);
   });
@@ -195,7 +511,7 @@ function getWorkforcePlan(system) {
   if (strategy === "greedy") {
     automatic.forEach(function (entry) {
       const assigned = Math.min(entry.workersRequired, Math.max(0, available));
-      entry.workersAssigned = assigned;
+      entry.quota = assigned;
       available -= assigned;
     });
   } else {
@@ -204,23 +520,105 @@ function getWorkforcePlan(system) {
       progress = false;
       automatic.forEach(function (entry) {
         if (available <= 0) return;
-        if (entry.workersAssigned >= entry.workersRequired) return;
-        entry.workersAssigned += 1;
+        if (entry.quota >= entry.workersRequired) return;
+        entry.quota += 1;
         available -= 1;
         progress = true;
       });
     }
   }
 
+  /* Pour the population mix into the quotas. Explicit posts come first, then
+     automatic matching specialists, then generic workers. A facility with
+     auto substitution off only receives its explicit posts and generic
+     workers; specialists must be placed on it by hand. */
+  const pool = Object.assign({}, specializations);
+  const fillPost = function (entry, specializationId, take) {
+    entry.workersAssigned += take;
+    entry.specialistCounts[specializationId] += take;
+    pool[specializationId] -= take;
+    if (specializationId === getBuildingSpecialization(entry.type)) {
+      entry.specialistsAssigned += take;
+    }
+  };
+
+  /* 1. The player's explicit specialist posts, then explicit generic posts
+     when auto substitution is off. With auto substitution on, generic posts
+     are not reserved: they are exactly what the matching specialist is allowed
+     to replace. */
+  entries.forEach(function (entry) {
+    if (entry.underConstruction || !entry.crewOrder) return;
+    const counts = entry.crewOrder.counts;
+    SPECIALIZATION_ORDER.forEach(function (id) {
+      if (id === "worker") return;
+      const wanted = counts[id] || 0;
+      if (wanted <= 0) return;
+      const remaining = entry.quota - entry.workersAssigned;
+      if (remaining <= 0 || pool[id] <= 0) return;
+      fillPost(entry, id, Math.min(wanted, remaining, pool[id]));
+    });
+    if (!entry.autoSubstitute) {
+      const wanted = counts.worker || 0;
+      const remaining = entry.quota - entry.workersAssigned;
+      if (wanted > 0 && remaining > 0 && pool.worker > 0) {
+        const take = Math.min(wanted, remaining, pool.worker);
+        entry.workersAssigned += take;
+        entry.generalAssigned += take;
+        entry.specialistCounts.worker += take;
+        pool.worker -= take;
+      }
+    }
+  });
+
+  /* 2. Automatic matching specialists. This is the "substitution" half of the
+     auto flag: an idle scientist replaces a generic post in a Lab. */
+  entries.forEach(function (entry) {
+    if (entry.underConstruction || !entry.autoSubstitute) return;
+    const specializationId = getBuildingSpecialization(entry.type);
+    if (!specializationId || specializationId === "worker") return;
+    const remaining = entry.quota - entry.workersAssigned;
+    if (remaining <= 0 || pool[specializationId] <= 0) return;
+    fillPost(entry, specializationId, Math.min(remaining, pool[specializationId]));
+  });
+
+  /* 3. Generic workers take every remaining post. */
+  entries.forEach(function (entry) {
+    if (entry.underConstruction) return;
+    const remaining = entry.quota - entry.workersAssigned;
+    if (remaining <= 0 || pool.worker <= 0) return;
+    const take = Math.min(remaining, pool.worker);
+    entry.workersAssigned += take;
+    entry.generalAssigned += take;
+    entry.specialistCounts.worker += take;
+    pool.worker -= take;
+  });
+
+  /* 4. Specialists left over after their own buildings are full still work
+     on auto-substitution facilities; they simply earn no bonus there. */
+  entries.forEach(function (entry) {
+    if (entry.underConstruction || !entry.autoSubstitute) return;
+    SPECIALIZATION_ORDER.forEach(function (id) {
+      if (id === "worker") return;
+      const remaining = entry.quota - entry.workersAssigned;
+      if (remaining <= 0 || pool[id] <= 0) return;
+      fillPost(entry, id, Math.min(remaining, pool[id]));
+    });
+  });
+
   entries.forEach(function (entry) {
     if (entry.underConstruction) return;
     const assigned = entry.workersAssigned;
+    entry.specialistMultiplier = 1 + getBuildingSpecialistBonus(entry.type) * entry.specialistsAssigned;
     entry.staffedRatio = entry.workersRequired > 0 ? assigned / entry.workersRequired : 1;
     entry.active = entry.eligible && (entry.workersRequired === 0 || assigned > 0);
 
     plan.jobsTotal += entry.workersRequired;
     plan.jobsStaffed += assigned;
     plan.assignedWorkers += assigned;
+    plan.specialistBonus += entry.specialistMultiplier - 1;
+    SPECIALIZATION_ORDER.forEach(function (id) {
+      plan.specializationAssigned[id] += entry.specialistCounts[id] || 0;
+    });
     if (!entry.eligible) {
       plan.blockedBuildings += 1;
       plan.blockedJobs += entry.workersRequired;
@@ -231,8 +629,11 @@ function getWorkforcePlan(system) {
     }
   });
 
+  SPECIALIZATION_ORDER.forEach(function (id) {
+    plan.idleSpecializations[id] = Math.max(0, specializations[id] - plan.specializationAssigned[id]);
+  });
   plan.entries = entries;
-  plan.availableWorkers = Math.max(0, available);
+  plan.availableWorkers = Math.max(0, plan.population - plan.assignedWorkers);
   plan.freeWorkers = plan.availableWorkers;
   plan.idleJobs = Math.max(0, plan.jobsTotal - plan.jobsStaffed);
   return plan;
@@ -266,23 +667,133 @@ function getFacilityWorkerChangeReason(system, index, delta) {
   return null;
 }
 
+/* Pin the crews the player can see. A blocked or unfinished facility stays on
+   automatic staffing so it can fill itself once the colony reaches its
+   population gate. If any order already exists the rest of the colony is
+   deliberately left alone: the player's earlier choices win. */
+function pinVisibleFacilityCrews(system, plan) {
+  const orders = getWorkerOrders(system);
+  if (Object.keys(orders).length > 0) return orders;
+  plan.entries.forEach(function (other) {
+    if (!other.underConstruction && other.eligible) orders[other.index] = other.workersAssigned;
+  });
+  return orders;
+}
+
 function adjustFacilityWorkersOrder(system, index, delta) {
   const reason = getFacilityWorkerChangeReason(system, index, delta);
   if (reason) return { ok: false, reason: reason };
   const plan = getWorkforcePlan(system);
   const entry = findWorkforceEntry(plan, index);
-  const orders = getWorkerOrders(system);
-  if (!plan.hasOrders) {
-    /* Pin the crews the player can see. A blocked or unfinished facility
-       stays on automatic staffing so it can fill itself once the colony
-       reaches its population gate. */
-    plan.entries.forEach(function (other) {
-      if (!other.underConstruction && other.eligible) orders[other.index] = other.workersAssigned;
-    });
-  }
+  const orders = pinVisibleFacilityCrews(system, plan);
   const next = clamp(entry.workersAssigned + (delta < 0 ? -1 : 1), 0, entry.workersRequired);
   orders[index] = next;
   return { ok: true, reason: null, workers: next, plan: getWorkforcePlan(system) };
+}
+
+/* ---------- specialist assignment on one production building ---------- */
+
+function isSpecialistId(specializationId) {
+  return specializationId !== "worker" && SPECIALIZATION_ORDER.indexOf(specializationId) !== -1;
+}
+
+/* Why the + or − specialist button on a building is unavailable. Kept next to
+   the plan so the renderer and the action enforce exactly the same rule. */
+function getFacilitySpecialistChangeReason(system, index, specializationId, delta) {
+  if (!system || !system.colonized) return "Only a colony assigns specialists.";
+  if (!isSpecialistId(specializationId)) return "Only scientists, engineers and bureaucrats can be assigned.";
+  const plan = getWorkforcePlan(system);
+  const entry = findWorkforceEntry(plan, index);
+  if (!entry || entry.underConstruction) return "This facility is not online yet.";
+  if (!entry.eligible) return "Needs " + entry.minPopulation + " population to operate.";
+  if (entry.workersRequired <= 0) return "This building needs no crew.";
+  const specialization = getSpecializationDef(specializationId);
+
+  if (delta > 0) {
+    if ((plan.idleSpecializations[specializationId] || 0) <= 0) {
+      return "No idle " + specialization.plural + ". Free one from another building first.";
+    }
+    if (entry.workersAssigned >= entry.workersRequired && entry.specialistCounts.worker <= 0) {
+      return "No common worker here to swap. Remove a specialist first.";
+    }
+    return null;
+  }
+
+  if ((entry.specialistCounts[specializationId] || 0) <= 0) {
+    return "No " + specialization.plural + " assigned here.";
+  }
+  if (entry.autoSubstitute && getBuildingSpecialization(entry.type) === specializationId) {
+    return "Auto substitution is on. Turn it off before removing matching specialists.";
+  }
+  return null;
+}
+
+/* Place or remove one specialist. Placing a specialist on a full crew swaps out
+   one generic worker in that building; on an understaffed crew it opens one
+   more post. Removing one frees the post for the automatic pool. The facility
+   becomes explicitly pinned so the change does not wash out on the next plan. */
+function changeFacilitySpecialistOrder(system, index, specializationId, delta) {
+  const reason = getFacilitySpecialistChangeReason(system, index, specializationId, delta);
+  if (reason) return { ok: false, reason: reason };
+  const plan = getWorkforcePlan(system);
+  const entry = findWorkforceEntry(plan, index);
+  const orders = pinVisibleFacilityCrews(system, plan);
+  if (!Object.prototype.hasOwnProperty.call(orders, index)) {
+    orders[index] = entry.workersAssigned;
+  }
+  const counts = Object.assign(emptySpecializationCounts(), entry.specialistCounts);
+  const auto = entry.autoSubstitute;
+  const swapped = delta > 0 && entry.workersAssigned >= entry.workersRequired;
+
+  if (delta > 0) {
+    if (swapped) {
+      counts.worker -= 1;
+    } else {
+      orders[index] = clamp(entry.workersAssigned + 1, 0, entry.workersRequired);
+    }
+    counts[specializationId] += 1;
+  } else {
+    counts[specializationId] = Math.max(0, counts[specializationId] - 1);
+  }
+
+  setFacilityCrewOrder(system, index, counts, auto);
+  const nextPlan = getWorkforcePlan(system);
+  return {
+    ok: true,
+    reason: null,
+    plan: nextPlan,
+    entry: findWorkforceEntry(nextPlan, index),
+    specialization: getSpecializationDef(specializationId),
+    swapped: swapped
+  };
+}
+
+/* The per-building auto-substitution switch. Toggling it snapshots the crew
+   the player sees, so turning it off freezes the current specialists instead
+   of letting the next plan pull them out. */
+function setFacilityAutoSubstituteOrder(system, index, enabled) {
+  if (!system || !system.colonized) return { ok: false, reason: "Only a colony assigns specialists." };
+  const plan = getWorkforcePlan(system);
+  const entry = findWorkforceEntry(plan, index);
+  if (!entry || entry.underConstruction) return { ok: false, reason: "This facility is not online yet." };
+  if (!entry.eligible) return { ok: false, reason: "Needs " + entry.minPopulation + " population to operate." };
+  const orders = pinVisibleFacilityCrews(system, plan);
+  if (!Object.prototype.hasOwnProperty.call(orders, index)) {
+    orders[index] = entry.workersAssigned;
+  }
+  setFacilityCrewOrder(system, index, entry.specialistCounts, !!enabled);
+  return { ok: true, reason: null, plan: getWorkforcePlan(system), enabled: !!enabled };
+}
+
+/* Hand this building back to the automatic strategy: forget both its pinned
+   posts and its explicit specialist mix. Other buildings keep their orders. */
+function resetFacilityCrewOrder(system, index) {
+  if (!system || !system.colonized) return { ok: false, reason: "Only a colony assigns specialists." };
+  const orders = getWorkerOrders(system);
+  delete orders[index];
+  const crewOrders = getFacilityCrewOrders(system);
+  delete crewOrders[index];
+  return { ok: true, reason: null };
 }
 
 /* ---------- building refits ---------- */

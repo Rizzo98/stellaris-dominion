@@ -23,7 +23,7 @@ const STRUCTURE_TYPES = {
     name: "Gate",
     emoji: "🌀",
     desc: "A stable intersector corridor. Fleets can jump to nearby sectors.",
-    effect: "Allows gate jumps from this hex.",
+    effect: "Allows gate jumps from this sector.",
     cost: { minerals: 6 },
     buildTime: 1
   },

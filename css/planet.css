@@ -344,6 +344,25 @@
 }
 .fleet-stat b{font-size:9px;color:var(--text)}
 .fleet-stat.hull{color:var(--green);border-color:rgba(142,230,163,.2)}
+.fleet-coverage-row{
+  grid-column:1 / -1;display:flex;align-items:center;gap:6px;
+  border-top:1px dashed rgba(78,105,135,.25);padding-top:8px;
+}
+.fleet-coverage-chip{
+  display:inline-flex;align-items:center;gap:4px;
+  border:1px solid rgba(103,232,213,.25);border-radius:6px;padding:3px 6px;
+  font-family:var(--mono);font-size:6.8px;font-weight:700;letter-spacing:.05em;
+  color:var(--cyan);background:rgba(14,35,38,.55);white-space:nowrap;
+}
+.fleet-coverage-chip b{font-size:9px;color:var(--text)}
+.fleet-coverage-chip.empty{color:var(--faint);border-color:var(--line);background:rgba(13,22,35,.5)}
+.fleet-coverage-info{
+  width:20px;height:20px;flex:0 0 auto;display:grid;place-items:center;
+  border-radius:50%;border:1px solid var(--line-bright);
+  font-family:var(--mono);font-size:8px;font-style:normal;font-weight:750;
+  color:var(--muted);background:rgba(16,28,43,.8);
+}
+.fleet-coverage-info:active{transform:scale(.94);color:var(--cyan);border-color:rgba(103,232,213,.4)}
 .fleet-section{margin-top:14px;display:flex;flex-direction:column;gap:7px}
 .fleet-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .fleet-section-head h3{font-family:var(--mono);font-size:8px;font-weight:750;letter-spacing:.1em;color:var(--faint)}
@@ -376,63 +395,87 @@
   border:1px solid var(--line-bright);font-size:11px;color:transparent;background:rgba(8,15,25,.4);
 }
 .ship-row.selected .ship-check{border-color:rgba(124,184,255,.65);background:rgba(42,91,123,.8);color:#d8f1ff}
-.fleet-actions{display:grid;grid-template-columns:minmax(0,.75fr) minmax(0,1.25fr);gap:7px;margin-top:12px}
-.fleet-actions .secondary-btn,.fleet-actions .primary-btn{min-height:46px}
-.fleet-actions .secondary-btn{padding:8px;font-size:8px}
+.ship-card{
+  border:1px solid var(--line);border-radius:12px;overflow:hidden;
+  background:rgba(14,24,38,.82);
+  transition:background .15s ease,border-color .15s ease,transform .1s ease;
+}
+.ship-card .ship-row{border:0;border-radius:0;background:transparent}
+.ship-card .ship-row:active{transform:none}
+.ship-card.selected{
+  border-color:rgba(124,184,255,.54);
+  background:linear-gradient(135deg,rgba(30,58,82,.8),rgba(13,25,39,.9));
+}
+.ship-card.patrolling{
+  border-color:rgba(103,232,213,.34);
+  background:linear-gradient(135deg,rgba(17,47,48,.72),rgba(12,24,36,.9));
+}
+.ship-card.patrolling.selected{border-color:rgba(124,184,255,.6)}
+.ship-card.selected .ship-check{border-color:rgba(124,184,255,.65);background:rgba(42,91,123,.8);color:#d8f1ff}
+.ship-yard-actions{
+  display:grid;grid-template-columns:1fr 1fr;gap:5px;
+  padding:0 9px 8px;
+}
+.ship-yard-btn{
+  min-height:31px;display:flex;align-items:center;justify-content:space-between;gap:5px;
+  border:1px solid var(--line-bright);border-radius:7px;padding:4px 7px;
+  font-family:var(--mono);font-size:6.8px;font-weight:750;letter-spacing:.04em;
+  color:var(--text);background:rgba(22,38,57,.82);
+}
+.ship-yard-btn small{font-size:6px;font-weight:700;color:var(--faint);white-space:nowrap}
+.ship-yard-btn.repair{border-color:rgba(142,230,163,.3);color:var(--green);background:rgba(17,40,32,.55)}
+.ship-yard-btn.refit{border-color:rgba(103,232,213,.32);color:var(--cyan);background:rgba(15,38,38,.55)}
+.ship-yard-btn.repair small{color:rgba(142,230,163,.72)}
+.ship-yard-btn.refit small{color:rgba(103,232,213,.72)}
+.ship-yard-btn:disabled{opacity:.42;color:var(--faint);border-color:var(--line);background:rgba(16,26,40,.5)}
+.ship-yard-btn:disabled small{color:var(--faint)}
+.ship-yard-btn:active{transform:scale(.985)}
+.fleet-roster-head{align-items:center}
+.fleet-roster-side{display:flex;align-items:center;gap:6px;min-width:0}
+.fleet-select-all{
+  flex:0 0 auto;min-height:30px;border:1px solid var(--line-bright);border-radius:7px;
+  padding:4px 7px;font-family:var(--mono);font-size:6.2px;font-weight:750;
+  letter-spacing:.04em;color:var(--cyan);background:rgba(13,35,38,.55);
+}
+.fleet-select-all:active{transform:scale(.96)}
 .fleet-empty{
   border:1px dashed rgba(78,105,135,.3);border-radius:12px;padding:18px 14px;
   font-family:var(--mono);font-size:8px;line-height:1.6;color:var(--faint);text-align:center;
 }
-.fleet-note{font-family:var(--mono);font-size:7.5px;line-height:1.6;color:var(--faint);border-top:1px dashed rgba(78,105,135,.25);margin-top:12px;padding-top:9px}
+/* Anchored fleet actions. The dock is a flex child below the scroller, so
+   the roster scrolls freely while these four buttons stay put. */
+.fleet-action-dock{
+  position:relative;z-index:3;flex:0 0 auto;
+  padding:8px 12px calc(8px + env(safe-area-inset-bottom));
+  border-top:1px solid var(--line);
+  background:rgba(7,13,22,.97);
+  box-shadow:0 -10px 24px rgba(0,0,0,.35);
+}
+.fleet-dock-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.fleet-action-btn{
+  width:100%;min-height:46px;border-radius:10px;
+  display:flex;align-items:center;justify-content:center;
+  border:1px solid var(--line-bright);
+  font-family:var(--mono);font-size:8px;font-weight:750;letter-spacing:.06em;
+  color:var(--text);background:rgba(20,34,51,.85);
+}
+.fleet-action-btn.primary{
+  border-color:rgba(103,232,213,.4);
+  background:linear-gradient(135deg,rgba(115,236,219,.92),rgba(58,202,187,.92));
+  color:#041411;
+}
+.fleet-action-btn.gate{border-color:rgba(198,168,255,.3);color:#d9c3ff;background:rgba(37,30,55,.8)}
+.fleet-action-btn.patrol{border-color:rgba(103,232,213,.28);color:var(--cyan);background:rgba(13,36,39,.7)}
+.fleet-action-btn.stand-down{border-color:rgba(244,201,107,.25);color:var(--gold);background:rgba(44,37,22,.65)}
+.fleet-action-btn:active{transform:scale(.985)}
+.fleet-action-btn:disabled{
+  opacity:.42;color:var(--faint);border-color:var(--line);
+  background:rgba(16,26,39,.65);
+}
 .ship-stat.builder-stat{color:var(--gold);border-color:rgba(244,201,107,.24);background:rgba(52,44,24,.3)}
 .ship-stat.speed{color:var(--cyan);border-color:rgba(103,232,213,.2)}
 .ship-stat.power{color:var(--gold);border-color:rgba(244,201,107,.2)}
 .ship-stat.refit{color:var(--cyan);border-color:rgba(103,232,213,.3);background:rgba(15,38,38,.5)}
-
-/* ---------- drydock: spaceport refits and repairs ---------- */
-.drydock-section{
-  border:1px solid rgba(103,232,213,.24);border-radius:13px;
-  padding:10px;background:rgba(12,26,30,.45);margin-top:14px;
-  display:flex;flex-direction:column;gap:7px;
-}
-.drydock-section .fleet-section-head h3,
-.drydock-section .planet-section-head h3{color:var(--cyan)}
-.drydock-list{display:flex;flex-direction:column;gap:6px}
-.drydock-row{
-  display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:8px;align-items:center;
-  border:1px solid var(--line);border-radius:10px;padding:7px 8px;
-  background:rgba(11,20,33,.72);
-}
-.drydock-row.damaged{border-color:rgba(255,122,122,.26)}
-.drydock-icon{
-  width:32px;height:32px;border-radius:8px;display:grid;place-items:center;
-  border:1px solid var(--line-bright);font-size:16px;
-  background:radial-gradient(circle at 30% 25%,rgba(105,148,174,.3),rgba(9,17,28,.95) 75%);
-}
-.drydock-main{min-width:0;display:flex;flex-direction:column;gap:2px}
-.drydock-name{
-  display:flex;align-items:center;gap:5px;flex-wrap:wrap;
-  font-size:11px;font-weight:750;line-height:1.2;
-}
-.drydock-levels{
-  font-family:var(--mono);font-size:6.2px;font-weight:700;letter-spacing:.05em;
-  color:var(--cyan);border:1px solid rgba(103,232,213,.26);border-radius:4px;padding:1px 4px;
-  background:rgba(15,38,38,.5);
-}
-.drydock-meta{font-family:var(--mono);font-size:6.9px;line-height:1.4;color:var(--muted)}
-.drydock-pending{font-family:var(--mono);font-size:6.4px;line-height:1.4;color:var(--gold)}
-.drydock-actions{display:flex;flex-direction:column;gap:4px;align-items:stretch}
-.drydock-btn{
-  min-height:32px;min-width:96px;
-  border:1px solid var(--line-bright);border-radius:8px;
-  padding:5px 7px;background:rgba(33,51,75,.8);
-  font-family:var(--mono);font-size:6.6px;font-weight:750;letter-spacing:.04em;
-  color:var(--text);white-space:nowrap;
-}
-.drydock-btn:active{transform:scale(.97)}
-.drydock-btn.refit{border-color:rgba(103,232,213,.4);color:var(--cyan);background:rgba(15,38,38,.75)}
-.drydock-btn.repair{border-color:rgba(142,230,163,.32);color:var(--green);background:rgba(17,40,32,.6)}
-.drydock-btn:disabled{opacity:.42;color:var(--faint);border-color:var(--line);background:rgba(16,26,40,.6)}
 
 /* ---------- trade route slots ---------- */
 .trade-route-card{
@@ -625,26 +668,6 @@ button.structure-card[aria-expanded="true"] .structure-card-chevron{
 .anomaly-section .planet-actions{margin-top:10px}
 
 /* ---------- patrol controls and tactical readout ---------- */
-.fleet-patrol-actions{
-  display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:7px;
-}
-.fleet-patrol-actions .secondary-btn{
-  min-height:42px;padding:6px 8px;font-size:8px;
-  border-color:rgba(103,232,213,.28);color:var(--cyan);
-  background:rgba(13,36,39,.55);
-}
-.fleet-patrol-actions .patrol-stand-down{
-  border-color:rgba(244,201,107,.25);color:var(--gold);
-  background:rgba(44,37,22,.4);
-}
-.fleet-patrol-actions .secondary-btn:disabled{
-  color:var(--faint);border-color:var(--line);background:rgba(16,26,39,.6);
-}
-.ship-row.patrolling{
-  border-color:rgba(103,232,213,.34);
-  background:linear-gradient(135deg,rgba(17,47,48,.72),rgba(12,24,36,.9));
-}
-.ship-row.patrolling.selected{border-color:rgba(124,184,255,.6)}
 .ship-stat.damaged{color:var(--red);border-color:rgba(255,122,122,.26);background:rgba(60,25,29,.32)}
 .ship-order-chip.patrol-chip{
   border-color:rgba(103,232,213,.3);background:rgba(16,47,46,.55);color:var(--cyan);
@@ -652,8 +675,6 @@ button.structure-card[aria-expanded="true"] .structure-card-chevron{
 .ship-order-chip.patrol-away-chip{
   border-color:rgba(255,122,122,.34);background:rgba(58,25,28,.55);color:#ffb9b9;
 }
-.patrol-away{color:#ffb9b9;font-weight:750}
-.patrol-section .fleet-section-head h3{color:var(--cyan)}
 .patrol-list{display:flex;flex-direction:column;gap:6px}
 .patrol-row{
   display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:8px;align-items:center;
@@ -671,27 +692,6 @@ button.structure-card[aria-expanded="true"] .structure-card-chevron{
   font-family:var(--mono);font-size:6.4px;font-weight:750;color:var(--cyan);
   border:1px solid rgba(103,232,213,.22);border-radius:5px;padding:2px 5px;white-space:nowrap;
 }
-.contacts-head{margin-top:9px}
-.contacts-head h3{color:var(--red)}
-.contact-list{display:flex;flex-direction:column;gap:6px}
-.contact-row{
-  display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:8px;align-items:center;
-  border:1px solid rgba(255,122,122,.25);border-radius:10px;padding:7px 9px;
-  background:linear-gradient(135deg,rgba(47,24,30,.62),rgba(13,20,30,.88));
-}
-.contact-emoji{
-  width:32px;height:32px;border-radius:8px;display:grid;place-items:center;
-  font-size:16px;border:1px solid var(--rival-color,var(--red));background:rgba(20,10,16,.7);
-}
-.contact-main{min-width:0;display:flex;flex-direction:column;gap:1px}
-.contact-name{font-size:10.5px;font-weight:750;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.contact-meta{font-family:var(--mono);font-size:6.7px;line-height:1.4;color:var(--muted)}
-.contact-tag{
-  font-family:var(--mono);font-size:6.2px;font-weight:750;letter-spacing:.05em;
-  color:var(--rival-color,var(--red));border:1px solid rgba(255,122,122,.28);border-radius:5px;
-  padding:2px 4px;white-space:nowrap;
-}
-
 /* ---------- strongholds and hostile installations ---------- */
 .structure-card.stronghold{
   border-color:rgba(103,232,213,.3);
@@ -957,30 +957,40 @@ button.structure-card[aria-expanded="true"] .structure-card-chevron{
 .trade-clear{flex:1 1 auto}
 .trade-clear:disabled{opacity:.45}
 
-/* ---------- sector ledger card on the colony screen ---------- */
-.sector-ledger-section{
-  border:1px solid rgba(103,232,213,.2);border-radius:13px;
-  padding:10px;background:rgba(12,26,30,.42);
+/* ---------- world tab management cards ---------- */
+.section-head-side{display:flex;align-items:center;gap:6px;min-width:0}
+.section-head-side .slot-count{white-space:nowrap}
+.production-card{
+  width:100%;text-align:left;cursor:pointer;
+  display:flex;flex-direction:column;gap:7px;
+  border:1px solid var(--line);border-radius:13px;padding:11px;
+  background:linear-gradient(145deg,rgba(18,33,50,.9),rgba(9,16,27,.85));
+  transition:border-color .15s ease,background .15s ease,transform .1s ease;
 }
-.sector-ledger-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px}
-.sector-ledger-cell{
-  display:flex;flex-direction:column;gap:2px;
-  border:1px solid rgba(103,232,213,.18);border-radius:9px;
-  padding:7px 8px;background:rgba(8,20,24,.6);
-  min-width:0;
+.production-card:active{transform:scale(.995);background:linear-gradient(145deg,rgba(22,40,60,.92),rgba(10,18,30,.9))}
+.production-card:hover{border-color:rgba(103,232,213,.28)}
+.production-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.production-title{
+  display:flex;align-items:center;gap:6px;
+  font-family:var(--mono);font-size:8px;font-weight:750;letter-spacing:.1em;color:var(--faint);
 }
-.sector-ledger-label{
-  font-family:var(--mono);font-size:6px;font-weight:750;letter-spacing:.07em;color:var(--faint);
-  white-space:nowrap;
+.production-title span{font-size:14px;line-height:1}
+.production-value{font-family:var(--mono);font-size:14px;font-weight:750;line-height:1;color:var(--text)}
+.production-value small{font-size:8px;font-weight:600;color:var(--faint)}
+.production-icons{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.production-icon{
+  width:23px;height:23px;border-radius:6px;display:grid;place-items:center;
+  font-size:12px;border:1px solid var(--line);
+  background:rgba(8,15,25,.55);
 }
-.sector-ledger-value{
-  font-family:var(--mono);font-size:16px;font-weight:750;line-height:1.15;color:var(--text);
-  letter-spacing:-.03em;
+.production-icon.empty{color:var(--cyan);border-style:dashed}
+.production-icon.construction{opacity:.7}
+.production-icon.locked{opacity:.55;border-style:dashed}
+.production-track{display:block;height:5px;border-radius:99px;overflow:hidden;background:#18283a}
+.production-fill{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--gold),var(--cyan));transition:width .3s ease}
+.production-open{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  border-top:1px dashed rgba(78,105,135,.28);padding-top:7px;
+  font-family:var(--mono);font-size:6.8px;font-weight:750;letter-spacing:.07em;color:var(--cyan);
 }
-.sector-ledger-net{
-  font-family:var(--mono);font-size:6.6px;font-weight:700;letter-spacing:.02em;color:var(--faint);
-  white-space:nowrap;
-}
-.sector-ledger-trade{
-  font-family:var(--mono);font-size:6.5px;line-height:1.5;color:var(--violet);
-}
+.production-open b{font-size:14px;line-height:.8;color:var(--cyan)}

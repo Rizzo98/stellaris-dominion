@@ -144,7 +144,7 @@ function createContext() {
     function addColony(id, sectorId, opts) {
       const options = opts || {};
       const population = options.population == null ? 5 : options.population;
-      const maintenance = options.maintenance || { energy: 0, minerals: 0 };
+      const maintenance = options.maintenance || { energy: 0 };
       const system = {
         id: id,
         sectorId: sectorId,
@@ -156,12 +156,10 @@ function createContext() {
         unlockedBonusSlots: 0,
         population: population,
         maintenance: {
-          energy: maintenance.energy,
-          minerals: maintenance.minerals
+          energy: maintenance.energy == null ? 0 : maintenance.energy
         },
         workerOrders: {},
         economyReport: null,
-        growthProgress: 0,
         foundedTurn: 1,
         emoji: "🪐",
         color: "#7cb8ff",
@@ -175,6 +173,25 @@ function createContext() {
         if (!type) return;
         system.slots[index] = { type: type, level: 1, underConstruction: false };
       });
+      /* Fixtures get enough Housing Blocks to house their people, unless the
+         test supplies its own population grid. */
+      if (Array.isArray(options.populationBlocks)) {
+        system.populationBlocks = options.populationBlocks;
+      } else {
+        const blocks = createPopulationBlocks(system);
+        let capacity = 0;
+        for (let index = 0; index < blocks.length && capacity < population; index += 1) {
+          blocks[index] = { type: "housing", underConstruction: false, bag: createPopulationBag() };
+          capacity += getBuildingHousing("housing");
+        }
+        system.populationBlocks = blocks;
+      }
+      system.specializations = {
+        worker: population,
+        scientist: 0,
+        engineer: 0,
+        bureaucrat: 0
+      };
       state.systems.push(system);
       return system;
     }
@@ -507,27 +524,27 @@ function testTurnPipeline() {
 
 function testMaintenanceTurnOrder() {
   run("resetEconomy()");
-  const system = run("addColony('maint-colony', 'sec-core', { population: 10, maintenance: { energy: 100, minerals: 100 } })");
+  run("addColony('maint-colony', 'sec-core', { population: 10, maintenance: { energy: 100 } })");
   run("setSectorStock('sec-core', 'energy', 20); setSectorStock('sec-core', 'minerals', 20);");
   run("state.phase = 'actions'; state.currentEvent = null; state.turn = 1;");
+  /* A high roll fails a 50% block; the first turn must add nobody. */
+  run("state.growthRng = function () { return 0.999; };");
   run("endTurn()");
 
   const energyRequired = Math.pow(10, 1.1);
-  const mineralsRequired = Math.pow(10, 1 / 0.9);
   eq(run("state.turn"), 2, "the maintenance turn advances");
   near(run("getSectorStock('sec-core', 'energy')"), 20 - energyRequired - 1, 1e-6,
     "population energy is paid first, then the colony overhead");
-  near(run("getSectorStock('sec-core', 'minerals')"), 20 - mineralsRequired, 1e-6,
-    "housing is paid from the mineral ledger");
+  near(run("getSectorStock('sec-core', 'minerals')"), 20, 1e-6,
+    "population maintenance draws no minerals");
   eq(run("state.lastMaintenance.colonies"), 1, "the turn records the resolved maintenance");
   near(run("state.lastMaintenance.energySpent"), energyRequired, 1e-6,
     "the resolved energy spend matches the formula");
-  near(run("state.lastMaintenance.mineralsSpent"), mineralsRequired, 1e-6,
-    "the resolved housing spend matches the formula");
+  eq(run("state.lastMaintenance.mineralsSpent"), 0, "the resolved housing spend is gone");
   eq(run("getColonyPopulation(getSystem('maint-colony'))"), 10,
-    "no whole person arrives on the first 0.5-growth tick");
-  near(run("getSystem('maint-colony').growthProgress"), 0.5, 1e-9,
-    "the growth fraction is banked after maintenance");
+    "a failed 50% roll adds nobody");
+  eq(run("getSystem('maint-colony').growthProgress"), undefined,
+    "the old growth bank is gone");
   eq(run("Math.round(state.lastMaintenance.happiness)"), 100,
     "full maintenance resolves to full happiness");
   ok(run("getSectorStock('sec-core', 'energy') >= 0 && getSectorStock('sec-core', 'minerals') >= 0"),
@@ -535,11 +552,14 @@ function testMaintenanceTurnOrder() {
 
   run("state.phase = 'actions'; state.currentEvent = null;");
   run("setSectorStock('sec-core', 'energy', 20); setSectorStock('sec-core', 'minerals', 20);");
+  /* The fixture has two Housing Blocks. Fail the first and succeed the
+     second, so exactly one person arrives this turn. */
+  run("state.growthRng = (function () { var n = 0; return function () { n += 1; return n === 1 ? 0.999 : 0; }; })();");
   run("endTurn()");
   eq(run("getColonyPopulation(getSystem('maint-colony'))"), 11,
-    "the second 0.5 tick completes the population");
-  eq(run("getSystem('maint-colony').growthProgress"), 0,
-    "the banked fraction is consumed");
+    "one successful block adds a person");
+  eq(run("getSystem('maint-colony').specializations.worker"), 11,
+    "the Housing Block grew a generic worker");
 }
 
 /* ---------- deficit penalty ---------- */

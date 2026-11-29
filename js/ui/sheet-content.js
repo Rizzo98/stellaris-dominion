@@ -1,8 +1,9 @@
 /* ============================================================
    SHEET CONTENT — HTML bodies for the bottom sheet
-   Resource details, stability, building picker, the population menu (energy
-   maintenance and housing investment steppers), planet details, the event
-   deck, the quick-move ship picker and the rival dossier.
+   Resource details, stability, the build picker, the three population
+   subtabs (pools/energy, housing/blocks, workforce), the production slot list
+   and building detail, planet details, the event deck, the quick-move ship
+   picker and the rival dossier.
    ============================================================ */
 
 /* Quick-move picker: the ships stationed in the hex the player held. Each row
@@ -395,7 +396,7 @@ function resourceSheetHTML(type) {
       '. Population maintenance is paid first and can never overdraw the ledger: the colony buys what the stock covers and loses fulfillment instead. Infrastructure upkeep (colony overhead, completed buildings, online orbitals, the research directorate) is paid from what remains; a sector that cannot cover that bill loses 2 stability that turn. Production happens at the start of each new turn.</p>');
   } else if (isMinerals) {
     parts.push('<p class="sheet-note">Minerals are local to ' + (sector ? sector.name : "this sector") +
-      '. Population housing investment is paid first, proportional to the stock, and never overdraws the ledger. Building, ship, structure and colonisation costs are paid from the sector where the work happens. A colony that cannot fund its housing loses happiness and growth, not stability. A frontier world must be supplied by a trading center. Raids loot and battles salvage in the sector they happen in.</p>');
+      '. Population no longer draws a housing investment from this ledger: housing is built in the population menu and costs minerals only when a block is ordered. Building, ship, structure and colonisation costs are paid from the sector where the work happens. A frontier world must be supplied by a trading center. Raids loot and battles salvage in the sector they happen in.</p>');
   } else if (isResearch) {
     if (state.tech.active) {
       parts.push('<p class="sheet-note">Research is empire-wide: every Lab in every sector feeds this stockpile. It is automatically invested in ' + TECHS[state.tech.active].name + '. The project draws ' + getTechEnergyUpkeep(state.tech.active) + ' energy upkeep from the capital sector each turn. The stockpile above is overflow waiting for the next project.</p>');
@@ -500,18 +501,15 @@ function buildSheetHTML(system, slotIndex) {
   const workforce = getWorkforcePlan(system);
   const parts = [];
   parts.push(
-    '<div class="slot-lock-note"><span>⚡</span><span>Construction is paid from <b>' +
-      (sector ? sector.name : "this sector") + "'s</b> ledger: " + formatAmount(currentMinerals) +
-      ' ⛏ held. Minerals are local to the sector; move them with a trading center.</span></div>'
-  );
-  parts.push(
-    '<div class="slot-lock-note"><span>👥</span><span>Population ' + workforce.population +
-    ' · ' + workforce.jobsStaffed + ' / ' + workforce.jobsTotal + ' posts staffed · ' + workforce.availableWorkers +
-    ' free ' + (workforce.availableWorkers === 1 ? "worker" : "workers") +
-    '. Facilities need a minimum colony population before they can operate; automatic crews use the selected strategy (round robin by default) until you pin them with the − / + buttons.</span></div>'
-  );
-  parts.push(
-    '<div class="slot-lock-note"><span>🏗</span><span>Construction completes when you end the turn. You can build without free workers: the building produces nothing until staffed.</span></div>'
+    '<div class="sheet-section-head"><h3>CONSTRUCTION</h3>' +
+      infoDisclosureHTML("Construction", infoConstructionText()) +
+    "</div>" +
+    '<div class="buildings-summary">' +
+      '<span class="population-chip">⛏ ' + formatAmount(currentMinerals) + "</span>" +
+      '<span class="population-chip">👥 ' + workforce.population + "</span>" +
+      '<span class="population-chip">👷 ' + workforce.jobsStaffed + "/" + workforce.jobsTotal + "</span>" +
+      '<span class="population-chip">👤 ' + workforce.availableWorkers + "</span>" +
+    "</div>"
   );
   parts.push('<div class="build-list">');
   BUILDING_ORDER.forEach(function (type) {
@@ -549,40 +547,41 @@ function buildSheetHTML(system, slotIndex) {
     );
   });
   parts.push("</div>");
-  parts.push('<p class="sheet-note">You can construct in every open slot this turn, with or without free workers. Completed buildings always pay energy upkeep. Output scales with staffing: a half crew produces half the facility output. Workers follow the selected automatic strategy until you pin a crew on the colony screen; a pinned crew stays exactly where you put it. A new building is laid down at the level your Building category techs have unlocked; a building that was already standing keeps its old level until the colony can support the minimum population of the new level and you refit it from its slot for half its build cost. Housing is not a building: open the population card to fund energy maintenance and housing investment as percentages of the full requirement.</p>');
+  parts.push(
+    '<p class="sheet-note">Paid from ' + (sector ? sector.name : "this sector") +
+    " and completed when the turn ends. Minerals are local; move them with a trading center.</p>"
+  );
+  parts.push(
+    '<div class="sheet-action-row">' +
+      '<button class="secondary-btn" type="button" data-build-back>BACK TO BUILDINGS</button>' +
+    "</div>"
+  );
   return parts.join("");
 }
 
 /* ---------- population / maintenance menu ---------- */
 
-/* One policy stepper. The value is a percentage of the full requirement;
-   the sub-line reports the actual energy or housing that share buys at this
-   colony's population. */
+/* The one standing policy stepper. The value is a percentage of the full
+   energy requirement; the sub-line reports the actual energy that share buys
+   at this colony's population. Housing is not a percentage any more. */
 function maintenanceRow(system, axis, report) {
-  const cfg = getEconomyConfig();
-  const isEnergy = axis === "energy";
-  const percent = isEnergy ? report.request.energyPercent : report.request.mineralsPercent;
-  const required = isEnergy ? report.energyRequired : report.mineralsRequired;
-  const spent = isEnergy ? report.energySpent : report.mineralsSpent;
+  const percent = report.request.energyPercent;
+  const required = report.energyRequired;
+  const spent = report.energySpent;
   const minusReason = getColonyMaintenanceChangeReason(system, axis, -1);
   const plusReason = getColonyMaintenanceChangeReason(system, axis, 1);
-  const icon = isEnergy ? "⚡" : "⛏";
-  const label = isEnergy ? "Energy maintenance" : "Housing investment";
-  const sub = isEnergy
-    ? percent + "% · " + formatEconomic(spent) + "/" + formatEconomic(required) + " ⚡ supplied"
-    : percent + "% · " + formatEconomic(spent) + "/" + formatEconomic(required) +
-      " ⛏ · H " + formatEconomic(report.housingCapacity);
+  const sub = percent + "% · " + formatEconomic(spent) + "/" + formatEconomic(required) + " ⚡ supplied";
   return (
     '<div class="upkeep-row">' +
-      '<span class="upkeep-icon" aria-hidden="true">' + icon + "</span>" +
-      '<span class="upkeep-label">' + label.toUpperCase() + "<small>" + sub + "</small></span>" +
+      '<span class="upkeep-icon" aria-hidden="true">⚡</span>' +
+      '<span class="upkeep-label">MAINTENANCE<small>' + sub + "</small></span>" +
       '<span class="upkeep-stepper">' +
         '<button type="button" class="upkeep-step" data-pop-upkeep="' + axis + ':-1"' +
-          (minusReason ? ' disabled title="' + minusReason + '" aria-label="Decrease ' + label + '"' : ' aria-label="Decrease ' + label + '"') +
+          (minusReason ? ' disabled title="' + minusReason + '" aria-label="Decrease energy maintenance"' : ' aria-label="Decrease energy maintenance"') +
           ">−</button>" +
         '<b class="upkeep-step-value">' + percent + "%</b>" +
         '<button type="button" class="upkeep-step" data-pop-upkeep="' + axis + ':1"' +
-          (plusReason ? ' disabled title="' + plusReason + '" aria-label="Increase ' + label + '"' : ' aria-label="Increase ' + label + '"') +
+          (plusReason ? ' disabled title="' + plusReason + '" aria-label="Increase energy maintenance"' : ' aria-label="Increase energy maintenance"') +
           ">+</button>" +
       "</span>" +
     "</div>"
@@ -601,211 +600,702 @@ function workerStrategyHTML(workforce, cfg) {
       '" data-worker-strategy="' + entry.id + '" aria-pressed="' + (selected ? "true" : "false") + '">' +
       entry.label + "</button>";
   }).join("");
-  const note = workforce.hasOrders
-    ? "Explicit orders are pinned. RESET CREWS TO AUTO applies this strategy."
-    : (current && current.description ? current.description : "Choose how automatic workers are shared.");
   return '<div class="worker-strategy">' +
     '<div class="worker-strategy-head"><span class="worker-strategy-title">AUTO CREW ORDER</span>' +
       '<span class="worker-strategy-value">' + (current ? current.label : String(active || "")) + "</span></div>" +
     '<div class="worker-strategy-options">' + buttons + "</div>" +
-    '<p class="strategy-note">' + note + "</p>" +
+    (workforce.hasOrders ? '<span class="strategy-note">CREW POSTS ARE PINNED</span>' : "") +
   "</div>";
 }
 
-/* The population menu. It explains the whole chain: energy supplied and
-   minerals invested produce happiness, happiness produces growth, and the
-   workforce decides what the colony produces before that bill is paid. */
-function populationSheetHTML(system) {
-  const planet = getPlanetBreakdown(system);
-  const report = planet.populationMaintenance;
-  const wf = planet.workforce;
-  const sector = getSector(system.sectorId);
-  const sectorEcon = sector ? getSectorEconomy(sector.id) : null;
+/* ---------- population buildings in the menu ---------- */
+
+/* One tile in the population grid. The grid mirrors the open production
+   slots: an empty block opens the population build sheet, a completed block
+   reports its housing, its specialization and its own growth chance, and a
+   site shows the construction stripe. */
+function populationBlockTileHTML(system, block, index, growthEntry) {
+  if (!block) {
+    return (
+      '<button class="housing-block empty" type="button" data-housing-slot="' + index + '"' +
+        ' aria-label="Build in population block ' + (index + 1) + '">' +
+        '<span class="hb-emoji" aria-hidden="true">＋</span>' +
+        '<span class="hb-main">' +
+          '<span class="hb-name">Empty block</span>' +
+          '<span class="hb-meta">Housing or specialists</span>' +
+          '<span class="hb-state">TAP TO BUILD</span>' +
+        '</span>' +
+        '<span class="hb-chevron" aria-hidden="true">›</span>' +
+      '</button>'
+    );
+  }
+  const def = getPopulationBuildingDef(block.type);
+  if (!def) return "";
+  if (block.underConstruction) {
+    return (
+      '<div class="housing-block construction">' +
+        '<span class="hb-emoji" aria-hidden="true">' + def.emoji + '</span>' +
+        '<span class="hb-main">' +
+          '<span class="hb-name">' + def.name + '</span>' +
+          '<span class="hb-meta">' + populationBuildingYieldText(block.type) + '</span>' +
+          '<span class="hb-state">UNDER CONSTRUCTION</span>' +
+          '<span class="construction-stripes"><span></span></span>' +
+        '</span>' +
+        '<span class="hb-chevron" aria-hidden="true">◌</span>' +
+      '</div>'
+    );
+  }
+  const housing = getBuildingHousing(block.type);
+  const happiness = getBuildingHappiness(block.type);
+  const growthText = growthEntry && housing ? populationBlockGrowthText(growthEntry) : "";
+  const state = ["ONLINE"];
+  if (happiness) state.push("+" + happiness + " HAPPY");
+  if (growthText) state.push(growthText);
+  return (
+    '<div class="housing-block">' +
+      '<span class="hb-emoji" aria-hidden="true">' + def.emoji + '</span>' +
+      '<span class="hb-main">' +
+        '<span class="hb-name">' + def.name + '</span>' +
+        '<span class="hb-meta">' + populationBuildingYieldText(block.type) + '</span>' +
+        '<span class="hb-state">' + state.join(" · ") + '</span>' +
+      '</span>' +
+      '<span class="hb-chevron" aria-hidden="true">·</span>' +
+    '</div>'
+  );
+}
+
+function populationBlockGridHTML(system, report) {
+  const blocks = getPopulationBlocks(system);
+  const byIndex = {};
+  (report.populationBlocks || []).forEach(function (entry) { byIndex[entry.index] = entry; });
+  return '<div class="housing-grid">' +
+    blocks.map(function (block, index) {
+      return populationBlockTileHTML(system, block, index, byIndex[index]);
+    }).join("") +
+  '</div>';
+}
+
+/* The reason a colony cannot grow, in one short phrase. */
+function populationGrowthBlockedText(report) {
+  if (report.population <= 0) return "No population lives here.";
+  if (report.growthBlockedBy === "blocks") return "No completed population building supplies housing, so no block can roll.";
+  if (report.growthBlockedBy === "unfunded") return "No energy and too little housing: happiness is zero.";
+  if (report.growthBlockedBy === "energy") return "The energy requirement is unfunded, so happiness is zero.";
+  if (report.growthBlockedBy === "housing") return "Nobody is housed, so happiness is zero.";
+  if (report.growthBlockedBy === "happiness") return "Happiness is zero, so growth is zero.";
+  return "No expected growth this turn.";
+}
+
+/* ---------- population sheet: compact subtabs ---------- */
+
+/* A section heading with the small info button on the right. The copy and the
+   formulas live inside the disclosure, never as a paragraph on the sheet. */
+function sheetSectionHeadingHTML(title, infoTitle, infoBody, extra) {
+  return '<div class="sheet-section-head"><h3>' + title +
+    (extra ? " " + extra : "") + "</h3>" +
+    (infoTitle ? infoDisclosureHTML(infoTitle, infoBody) : "") +
+  "</div>";
+}
+
+function infoDistributionText() {
+  return "Every person can fill any post at the base output. A matching specialist adds its building bonus on top: Lab " +
+    specialistBonusLabel("lab") + " per scientist, Mine or Power Plant " + specialistBonusLabel("mine") +
+    " per engineer, Embassy " + specialistBonusLabel("embassy") + " per bureaucrat. " +
+    "Population buildings grow each pool, and a specialist working outside its matching building fills the post without the bonus.";
+}
+
+function infoEnergyMaintenanceText() {
   const cfg = getEconomyConfig();
+  return "The maintenance percentage is charged against the colony's full energy requirement, E = P^" + cfg.energyExponent +
+    ". 100% satisfies happiness; energy above 100% adds a growth multiplier up to ×" + cfg.maxGrowthMultiplier +
+    " at " + cfg.maxPercent + "%. The sector ledger caps the actual spend: an underfunded colony loses fulfillment and bonus instead of running a negative balance. " +
+    "Housing no longer draws minerals.";
+}
+
+function infoHousingText() {
+  return "Housing capacity is the sum of completed population buildings. The unhoused fraction is h = max(0, population − housing) / population, and the housing happiness factor is max(0, 1 − h). " +
+    "Overall happiness is F = F_max × min(1, G) × max(0, 1 − h) + theaterBonus, capped at F_max. A Theater adds flat happiness after the energy and housing factors.";
+}
+
+function infoBlocksText() {
+  return "One block per open production building slot. Housing Block +5 housing and generic workers; Academia +1 housing and scientists; Engineering School +2 housing and engineers; Schola Iuris +1 housing and bureaucrats; Theater +10 happiness and no housing. " +
+    "Construction takes one turn and is paid in the sector's minerals.";
+}
+
+function infoGrowthText() {
+  const cfg = getEconomyConfig();
+  return "Expected growth is X = P × " + (cfg.growthRate * 100).toFixed(0) + "% × happiness × energy multiplier. " +
+    "Each completed population building rolls its housing share of X against its own bag of " + getPopulationBagSize() +
+    " units, drawn without replacement and refilled when it adds a person. Whole expected people above 1 are guaranteed before the bag roll.";
+}
+
+function infoWorkforceText() {
+  return "AUTO CREW ORDER. Round robin: share workers across every eligible facility, one at a time. Greedy: fill the earliest facility slots first. " +
+    "A pinned crew (the − / + stepper on a building) always wins. Reset crews to auto to return the colony to its selected strategy. " +
+    "Specialists are placed per building from the production sheet; automatic matching specialists replace common workers when auto substitution is on.";
+}
+
+function infoSpecialistsText() {
+  return "A matching specialist fills its own building type first. Place a specialist on a full crew to swap out one common worker; on an understaffed crew it opens one more post. " +
+    "A specialist left without a matching post can still work, but earns no bonus.";
+}
+
+function infoAutoSubstituteText() {
+  return "While this building's auto substitution is on, an idle matching specialist replaces a common worker automatically. Turn it off to freeze the current crew and place specialists only by hand.";
+}
+
+function infoOutputText() {
+  return "Output scales with the fraction of the crew that is staffed, then the matching-specialist multiplier applies. " +
+    "Completed buildings pay their energy upkeep even when they have no workers or are understaffed.";
+}
+
+function infoConstructionText() {
+  return "Construction is paid from the sector ledger and completes when the turn ends. A building can be laid down without free workers; it produces nothing until staffed. " +
+    "New construction starts at the level your Building techs unlocked. A standing building keeps its old level until you refit it for half its build cost, once the colony meets the new level's population gate. " +
+    "Minerals are local; move them with a trading center.";
+}
+
+/* Four compact pool cards. The count is the whole pool, not the assigned part;
+   the workforce subtab shows the assigned/idle split. */
+function specializationCardsHTML(groups, idle) {
+  const bonus = {
+    worker: "ANY POST",
+    scientist: specialistBonusLabel("lab") + " LAB",
+    engineer: specialistBonusLabel("mine") + " MINE",
+    bureaucrat: specialistBonusLabel("embassy") + " EMBASSY"
+  };
+  return '<div class="spec-grid">' +
+    SPECIALIZATION_ORDER.map(function (id) {
+      const def = getSpecializationDef(id);
+      const count = groups[id] || 0;
+      const idleCount = (idle && idle[id]) || 0;
+      return '<div class="spec-card spec-' + id + '" title="' + def.description + '">' +
+        '<span class="spec-icon" aria-hidden="true">' + def.emoji + "</span>" +
+        '<span class="spec-count">' + count + "</span>" +
+        '<span class="spec-name">' + def.label + "</span>" +
+        '<span class="spec-bonus">' + bonus[id] + "</span>" +
+        (idleCount > 0 ? '<span class="spec-idle">⚠ ' + idleCount + " IDLE</span>" : "") +
+      "</div>";
+    }).join("") +
+  "</div>";
+}
+
+/* Assigned and idle per pool for the workforce subtab. */
+function specializationAssignmentHTML(groups, workforce) {
+  return '<div class="crew-assignment-list">' +
+    SPECIALIZATION_ORDER.map(function (id) {
+      const def = getSpecializationDef(id);
+      const assigned = workforce.specializationAssigned[id] || 0;
+      const total = groups[id] || 0;
+      const idle = workforce.idleSpecializations[id] || 0;
+      return '<div class="crew-assignment-row">' +
+        '<span class="cc-icon" aria-hidden="true">' + def.emoji + "</span>" +
+        '<span class="cc-main">' +
+          '<span class="cc-name">' + def.label + "</span>" +
+          '<span class="cc-meta">' + assigned + " assigned · " + idle + " idle</span>" +
+        "</span>" +
+        '<span class="cc-count">' + assigned + "/" + total + "</span>" +
+      "</div>";
+    }).join("") +
+  "</div>";
+}
+
+function workforceStatGridHTML(workforce) {
+  const cells = [
+    { icon: "👷", value: workforce.jobsStaffed + "/" + workforce.jobsTotal, label: "POSTS", cls: workforce.idleJobs ? " warn" : "" },
+    { icon: "👤", value: String(workforce.availableWorkers), label: "FREE", cls: workforce.availableWorkers ? " good" : "" },
+    { icon: "⚠", value: String(workforce.idleBuildings), label: "IDLE", cls: workforce.idleBuildings ? " bad" : "" },
+    { icon: "⛔", value: String(workforce.blockedBuildings), label: "BLOCKED", cls: workforce.blockedBuildings ? " bad" : "" },
+    { icon: "◐", value: String(workforce.partialBuildings), label: "PARTIAL", cls: workforce.partialBuildings ? " warn" : "" },
+    { icon: "📌", value: workforce.hasOrders ? "PINNED" : "AUTO", label: "ORDERS", cls: workforce.hasOrders ? " warn" : " good" }
+  ];
+  return '<div class="stat-grid">' +
+    cells.map(function (cell) {
+      return '<div class="stat-cell' + cell.cls + '">' +
+        '<span class="stat-icon" aria-hidden="true">' + cell.icon + "</span>" +
+        '<b class="stat-value">' + cell.value + "</b>" +
+        '<span class="stat-label">' + cell.label + "</span>" +
+      "</div>";
+    }).join("") +
+  "</div>";
+}
+
+function populationHeroHTML(report) {
   const happiness = Math.round(report.happiness);
-  const energyPercent = Math.round(report.energyFulfillment * 100);
-  const housingPercent = report.population > 0
-    ? clamp((report.housingCapacity / report.population) * 100, 0, 100)
-    : 100;
-  const tier = report.tier || { id: "miserable", label: "MISERABLE" };
-  const growthValue = report.canGrow ? "+" + formatGrowthAmount(report.growthAmount) : "0";
-  const growthClass = report.canGrow ? "text-good" : report.population <= 0 ? "text-bad" : "text-gold";
+  const housed = Math.min(report.housingCapacity, report.population);
+  const happyClass = happiness >= 70 ? " good" : happiness >= 40 ? " warn" : " bad";
+  const growthText = report.population <= 0
+    ? "EMPTY"
+    : report.canGrow
+      ? formatGrowthChance(report.growthAmount)
+      : "PAUSED";
+  const growthClass = report.canGrow ? " good" : " warn";
+  return '<div class="population-hero">' +
+    '<div class="ph-main">' +
+      '<span class="ph-icon" aria-hidden="true">👥</span>' +
+      '<span class="ph-count">' + report.population + "</span>" +
+      '<span class="ph-label">PEOPLE</span>' +
+    "</div>" +
+    '<div class="ph-chips">' +
+      '<span class="population-chip' + happyClass + '">😊 ' + happiness + "%</span>" +
+      '<span class="population-chip' + growthClass + '">📈 ' + growthText + "</span>" +
+      '<span class="population-chip' + (report.housingDeficit > 0 ? " warn" : "") + '">🏠 ' +
+        formatAmount(housed) + "/" + report.population + "</span>" +
+    "</div>" +
+    infoDisclosureHTML("Population", populationInfoText()) +
+  "</div>";
+}
+
+function populationTabsHTML(active) {
+  const tabs = [
+    { id: "population", label: "Distribution" },
+    { id: "housing", label: "Blocks" },
+    { id: "workforce", label: "Workforce" }
+  ];
+  return '<div class="sheet-tabs" role="tablist" aria-label="Population sections">' +
+    tabs.map(function (tab) {
+      const selected = tab.id === active;
+      return '<button class="sheet-tab' + (selected ? " active" : "") + '" type="button" role="tab"' +
+        ' data-pop-subtab="' + tab.id + '" aria-selected="' + (selected ? "true" : "false") + '">' +
+        tab.label + "</button>";
+    }).join("") +
+  "</div>";
+}
+
+function populationTabHTML(system, planet) {
+  const report = planet.populationMaintenance;
+  const workforce = planet.workforce;
+  const groups = report.populationGroups || getColonySpecializations(system);
+  const happiness = Math.round(report.happiness);
+  const growthClass = report.canGrow ? "text-good" : "text-bad";
   const parts = [];
 
   parts.push(
-    '<div class="sheet-summary population-summary">' +
-      '<span class="big-icon" aria-hidden="true">👥</span>' +
-      '<span class="big-value">' + report.population + "</span>" +
-      '<span class="big-delta ' + growthClass + '">' + growthValue + " / TURN</span>" +
+    '<div class="sheet-section">' +
+      sheetSectionHeadingHTML("DISTRIBUTION", "Distribution", infoDistributionText()) +
+      specializationCardsHTML(groups, workforce.idleSpecializations) +
     "</div>"
   );
-  parts.push('<p class="sheet-scope">' + system.name.toUpperCase() +
-    " · E_required = P^" + cfg.energyExponent + " · H = M_spent^" + cfg.housingExponent +
-    " · HAPPINESS DRIVES GROWTH</p>");
 
-  /* MAINTENANCE */
   parts.push(
-    '<div class="sheet-section"><h3>MAINTENANCE · PAID FROM ' +
-      (sector ? sector.name.toUpperCase() : "THIS SECTOR") + "</h3>"
-  );
-  parts.push(maintenanceRow(system, "energy", report));
-  parts.push(maintenanceRow(system, "minerals", report));
-  parts.push(
-    '<p class="upkeep-status">Maintenance is a share of the full requirement, charged every turn. ' +
-    "100% satisfies happiness; extra energy and housing up to " + cfg.maxPercent + "% adds a growth multiplier (up to ×" +
-    cfg.maxGrowthMultiplier + " at " + cfg.maxPercent + "% on both lines). The sector ledger caps the actual spend: " +
-    "a colony that cannot pay loses fulfillment and bonus, never falls into a negative balance. " + cfg.stepPercent + "% per press.</p>"
-  );
-  parts.push("</div>");
-
-  /* ENERGY */
-  parts.push('<div class="sheet-section"><h3>ENERGY <span class="colony-tier tier-' + tier.id + '">' +
-    energyPercent + "% SUPPLIED</span></h3>");
-  parts.push(
-    '<div class="colony-meter" role="img" aria-label="Energy ' + energyPercent + ' percent">' +
-      '<span class="colony-fill energy tier-' + tier.id + '" style="width:' + energyPercent + '%"></span>' +
+    '<div class="sheet-section">' +
+      sheetSectionHeadingHTML("ENERGY MAINTENANCE", "Energy maintenance", infoEnergyMaintenanceText()) +
+      maintenanceRow(system, "energy", report) +
+      '<div class="colony-meter" role="img" aria-label="Energy ' + Math.round(report.energyFulfillment * 100) + ' percent">' +
+        '<span class="colony-fill energy" style="width:' + Math.round(report.energyFulfillment * 100) + '%"></span>' +
+      "</div>" +
     "</div>"
   );
-  parts.push(breakdownRow("E_required = P^" + cfg.energyExponent,
-    formatAmount(report.energyRequired) + " ⚡", {
-      sub: "P = " + report.population,
-      amountClass: "text-faint"
+
+  parts.push(
+    '<div class="sheet-section">' +
+      sheetSectionHeadingHTML("GROWTH", "Growth", infoGrowthText()) +
+      breakdownRow("Expected", report.canGrow ? formatGrowthChance(report.growthAmount) : "PAUSED", {
+        amountClass: growthClass
+      }) +
+      (report.growthMultiplier > 1.001
+        ? breakdownRow("Energy bonus", "×" + report.growthMultiplier.toFixed(2), {
+            sub: "Extra maintenance above 100%",
+            amountClass: "text-good"
+          })
+        : "") +
+      (!report.canGrow
+        ? breakdownRow("Status", "PAUSED", {
+            sub: populationGrowthBlockedText(report),
+            amountClass: "text-bad"
+          })
+        : "") +
+    "</div>"
+  );
+
+  /* Happiness is shown once, in the hero chip; the tier name is kept in the
+     tooltip of that chip instead of being a long label. */
+  return parts.join("");
+}
+
+function populationHousingTabHTML(system, planet) {
+  const report = planet.populationMaintenance;
+  const blocks = getPopulationBlocks(system);
+  const usedBlocks = blocks.filter(Boolean).length;
+  const housingPercent = report.population > 0
+    ? clamp((report.housingCapacity / report.population) * 100, 0, 100)
+    : 100;
+  const growthRows = summarizePopulationBlockGrowth(report.populationBlocks);
+  const parts = [];
+
+  parts.push(
+    '<div class="sheet-section">' +
+      sheetSectionHeadingHTML("HOUSING", "Housing", infoHousingText(),
+        '<span class="slot-count">' + Math.round(housingPercent) + "% HOUSED</span>") +
+      '<div class="colony-meter" role="img" aria-label="Housing ' + Math.round(housingPercent) + ' percent">' +
+        '<span class="colony-fill housing" style="width:' + housingPercent.toFixed(1) + '%"></span>' +
+      "</div>" +
+      breakdownRow("Capacity", formatEconomic(report.housingCapacity) + " / " + report.population, {
+        amountClass: report.housingDeficit > 0 ? "text-bad" : "text-good"
+      }) +
+      (report.housingDeficit > 0
+        ? breakdownRow("Unhoused", formatEconomic(report.housingDeficit), { amountClass: "text-bad" })
+        : "") +
+      (report.theaterBonus > 0
+        ? breakdownRow("Theater", "+" + formatAmount(report.theaterBonus) + " happiness", { amountClass: "text-good" })
+        : "") +
+    "</div>"
+  );
+
+  parts.push(
+    '<div class="sheet-section">' +
+      sheetSectionHeadingHTML("POPULATION BOX", "Population box", infoBlocksText(),
+        '<span class="slot-count">' + usedBlocks + " / " + blocks.length + " USED</span>") +
+      populationBlockGridHTML(system, report) +
+    "</div>"
+  );
+
+  parts.push(
+    '<div class="sheet-section">' +
+      sheetSectionHeadingHTML("GROWTH BY BLOCK", "Growth by block", infoGrowthText())
+  );
+  if (growthRows.length) {
+    growthRows.forEach(function (row) {
+      const perBlock = row.blocks > 1
+        ? " · " + formatGrowthChance(row.expected / row.blocks).replace(" / TURN", "") + " per block"
+        : "";
+      parts.push(breakdownRow(row.emoji + " " + row.name + (row.blocks > 1 ? " ×" + row.blocks : ""),
+        formatGrowthChance(row.expected), {
+          sub: Math.round(row.share * 100) + "% of growth · " + row.blocks +
+            (row.blocks === 1 ? " bag" : " bags") + perBlock,
+          amountClass: row.expected > 0 ? "text-good" : ""
+        }));
+    });
+  } else {
+    parts.push(breakdownRow("Housing blocks", "0", {
+      sub: "Raise a Housing Block, Academia, Engineering School or Schola Iuris.",
+      amountClass: "text-bad"
     }));
-  parts.push(breakdownRow("E_spent", formatEconomic(report.energySpent) + " ⚡", {
-    sub: "of " + formatEconomic(report.energyRequested) + " requested · " +
-      formatEconomic(Math.max(0, report.energyRequired - report.energySpent)) + " short",
-    amountClass: energyPercent >= 100 ? "text-good" : energyPercent > 0 ? "text-gold" : "text-bad"
-  }));
-  parts.push(breakdownRow("Fulfillment G = E_spent / E_required", energyPercent + "%", {
-    sub: "Happiness caps at 100%; extra supply adds growth",
-    amountClass: energyPercent >= 100 ? "text-good" : energyPercent > 0 ? "text-gold" : "text-bad"
-  }));
+  }
   parts.push("</div>");
+  return parts.join("");
+}
 
-  /* HOUSING */
-  parts.push('<div class="sheet-section"><h3>HOUSING <span class="colony-tier tier-' + tier.id + '">' +
-    Math.round(housingPercent) + "% HOUSED</span></h3>");
+function populationWorkforceTabHTML(system, planet) {
+  const workforce = planet.workforce;
+  const cfg = getEconomyConfig();
+  const groups = planet.populationMaintenance.populationGroups || getColonySpecializations(system);
+  const parts = [];
+
   parts.push(
-    '<div class="colony-meter" role="img" aria-label="Housing ' + Math.round(housingPercent) + ' percent">' +
-      '<span class="colony-fill housing tier-' + tier.id + '" style="width:' + housingPercent.toFixed(1) + '%"></span>' +
+    '<div class="sheet-section">' +
+      sheetSectionHeadingHTML("CREW STRATEGY", "Auto crew order", infoWorkforceText()) +
+      workerStrategyHTML(workforce, cfg) +
     "</div>"
   );
-  parts.push(breakdownRow("M_required for H = P", formatEconomic(report.mineralsRequired) + " ⛏", {
-    sub: "P^(1/" + cfg.housingExponent + ") · 100% buys full housing; extra adds growth",
-    amountClass: "text-faint"
-  }));
-  parts.push(breakdownRow("H = M_spent^" + cfg.housingExponent, formatEconomic(report.housingCapacity), {
-    sub: formatEconomic(report.mineralsSpent) + " ⛏ invested",
-    amountClass: report.housingDeficit > 0 ? "text-bad" : "text-good"
-  }));
-  parts.push(breakdownRow("Housing deficit", formatEconomic(report.housingDeficit), {
-    sub: "h = deficit / P = " + (report.normalizedHousingDeficit * 100).toFixed(1) + "%",
-    amountClass: report.housingDeficit > 0 ? "text-bad" : "text-good"
-  }));
-  parts.push("</div>");
 
-  /* HAPPINESS */
-  parts.push('<div class="sheet-section"><h3>HAPPINESS <span class="colony-tier tier-' + tier.id + '">' +
-    tier.label + "</span></h3>");
-  parts.push(breakdownRow("F = 100 × min(1, G) × max(0, 1 − h)", happiness + "%", {
-    className: "total",
-    amountClass: happiness >= 70 ? "text-good" : happiness >= 40 ? "text-gold" : "text-bad"
-  }));
-  parts.push(breakdownRow("Energy factor", Math.round(report.energyFulfillment * 100) + "%", {
-    sub: "min(1, G) stops at 100%"
-  }));
-  parts.push(breakdownRow("Housing factor", Math.round((1 - report.normalizedHousingDeficit) * 100) + "%", {
-    sub: "max(0, 1 − h)"
-  }));
-  parts.push("</div>");
+  parts.push(
+    '<div class="sheet-section">' +
+      sheetSectionHeadingHTML("CREWS", "Crews", infoWorkforceText()) +
+      workforceStatGridHTML(workforce) +
+    "</div>"
+  );
 
-  /* GROWTH */
-  const nextPopText = report.canGrow
-    ? report.turnsToNextPop + (report.turnsToNextPop === 1 ? " turn" : " turns")
-    : report.growthBlockedBy === "unfunded"
-      ? "Unfunded"
-      : report.growthBlockedBy === "energy"
-        ? "No energy"
-        : report.growthBlockedBy === "housing"
-          ? "No housing"
-          : report.population <= 0
-            ? "No population"
-            : "No happiness";
-  parts.push('<div class="sheet-section"><h3>GROWTH</h3>');
-  parts.push(breakdownRow("Base growth at 100% happiness",
-    "+" + formatAmount(report.population * cfg.growthRate) + " / turn", {
-      sub: "P × " + (cfg.growthRate * 100).toFixed(0) + "%"
-    }));
-  parts.push(breakdownRow("Maintenance growth multiplier", "×" + report.growthMultiplier.toFixed(2), {
-    sub: "Overfunding above 100% · max ×" + cfg.maxGrowthMultiplier,
-    amountClass: report.growthMultiplier > 1.001 ? "text-good" : "text-faint"
-  }));
-  parts.push(breakdownRow("Growth at current happiness", growthValue + " / turn", {
-    sub: "P × " + (cfg.growthRate * 100).toFixed(0) + "% × " + (report.happiness / cfg.happinessMax).toFixed(2) +
-      " × " + report.growthMultiplier.toFixed(2),
-    amountClass: growthClass
-  }));
-  parts.push(breakdownRow("Next population", nextPopText, {
-    sub: report.growthProgress > 0 ? Math.round(report.growthProgress * 100) + "% banked" : "No growth banked"
-  }));
-  parts.push("</div>");
+  parts.push(
+    '<div class="sheet-section">' +
+      sheetSectionHeadingHTML("SPECIALISTS", "Specialists", infoSpecialistsText()) +
+      specializationAssignmentHTML(groups, workforce) +
+    "</div>"
+  );
 
-  /* WORKFORCE */
-  const idleNames = wf.entries.filter(function (entry) {
-    return !entry.underConstruction && entry.eligible && entry.workersRequired > 0 && entry.workersAssigned === 0;
-  }).map(function (entry) { return BUILDINGS[entry.type] ? BUILDINGS[entry.type].name : entry.type; });
-  const blockedNames = wf.entries.filter(function (entry) {
-    return !entry.underConstruction && !entry.eligible;
-  }).map(function (entry) { return BUILDINGS[entry.type] ? BUILDINGS[entry.type].name : entry.type; });
-  parts.push('<div class="sheet-section"><h3>WORKFORCE</h3>');
-  parts.push(workerStrategyHTML(wf, cfg));
-  parts.push(breakdownRow("Posts staffed", wf.jobsStaffed + " / " + wf.jobsTotal, {
-    sub: wf.availableWorkers + " free " + (wf.availableWorkers === 1 ? "worker" : "workers") +
-      (wf.hasOrders ? " · explicit orders" : " · auto " + getWorkerStrategyLabel(wf.strategy)),
-    amountClass: wf.idleJobs ? "text-gold" : "text-good"
-  }));
-  parts.push(breakdownRow("Idle facilities", String(wf.idleBuildings), {
-    sub: idleNames.length ? idleNames.join(", ") + " — no workers, no output" : "Every eligible facility has a crew",
-    amountClass: wf.idleBuildings ? "text-bad" : "text-good"
-  }));
-  parts.push(breakdownRow("Blocked by population", String(wf.blockedBuildings), {
-    sub: blockedNames.length ? blockedNames.join(", ") + " — below the minimum colony population" : "Every facility meets its population gate",
-    amountClass: wf.blockedBuildings ? "text-bad" : "text-good"
-  }));
-  parts.push(breakdownRow("Understaffed", String(wf.partialBuildings), {
-    sub: wf.partialBuildings ? "Partial output until the crew is filled" : "Every crew is full",
-    amountClass: wf.partialBuildings ? "text-gold" : "text-good"
-  }));
-  if (wf.hasOrders) {
+  if (workforce.hasOrders) {
     parts.push(
-      '<button class="secondary-btn" type="button" data-worker-auto="' + system.id + '">RESET CREWS TO AUTO</button>'
+      '<div class="sheet-action-row">' +
+        '<button class="secondary-btn" type="button" data-worker-auto="' + system.id + '">RESET CREWS TO AUTO</button>' +
+      "</div>"
     );
   }
-  parts.push("</div>");
+  return parts.join("");
+}
 
-  /* SECTOR BILL */
-  parts.push('<div class="sheet-section"><h3>SECTOR BILL</h3>');
-  parts.push(signedBreakdownRow("⚡ Energy maintenance (actual)", -report.energySpent,
-    formatEconomic(report.energySpent) + " of " + formatEconomic(report.energyRequested) + " requested"));
-  parts.push(signedBreakdownRow("⛏ Housing investment (actual)", -report.mineralsSpent,
-    formatEconomic(report.mineralsSpent) + " of " + formatEconomic(report.mineralsRequested) + " requested"));
-  if (sectorEcon) {
-    parts.push(breakdownRow("Sector energy after upkeep", "⚡ " + formatSigned(sectorEcon.net.energy), {
-      sub: "Net per turn in " + sector.name,
-      amountClass: sectorEcon.net.energy < 0 ? "text-bad" : "text-good"
+/* The population menu, now split into three short subtabs. The header keeps
+   the headline numbers; formulas and long explanations are one tap away. */
+function populationSheetHTML(system, subtab) {
+  const planet = getPlanetBreakdown(system);
+  const report = planet.populationMaintenance;
+  const active = subtab === "housing" || subtab === "workforce" ? subtab : "population";
+  const parts = [];
+  parts.push(populationHeroHTML(report));
+  parts.push(populationTabsHTML(active));
+  if (active === "housing") {
+    parts.push(populationHousingTabHTML(system, planet));
+  } else if (active === "workforce") {
+    parts.push(populationWorkforceTabHTML(system, planet));
+  } else {
+    parts.push(populationTabHTML(system, planet));
+  }
+  return parts.join("");
+}
+
+/* ---------- production building sheet ---------- */
+
+function productionSummaryHTML(summary) {
+  return '<div class="buildings-summary">' +
+    '<span class="population-chip">🏭 ' + summary.online + "/" + summary.slots + " ONLINE</span>" +
+    '<span class="population-chip">👷 ' + summary.staffed + "/" + summary.posts + " CREW</span>" +
+    '<span class="population-chip">⚡ ' + formatSigned(summary.netEnergy) + "</span>" +
+    '<span class="population-chip">⛏ ' + formatSigned(summary.output.minerals) + "</span>" +
+    '<span class="population-chip">🔬 ' + formatSigned(summary.output.research) + "</span>" +
+    (summary.output.influence > 0
+      ? '<span class="population-chip">🏛 ' + formatSigned(summary.output.influence) + "</span>"
+      : "") +
+    (summary.specialists > 0
+      ? '<span class="population-chip">⬆ ' + summary.specialists + " SPECIALISTS</span>"
+      : "") +
+    (summary.construction > 0
+      ? '<span class="population-chip warn">🚧 ' + summary.construction + "</span>"
+      : "") +
+    (summary.warnings > 0
+      ? '<span class="population-chip warn">⚠ ' + summary.warnings + "</span>"
+      : "") +
+  "</div>";
+}
+
+/* The list of every production slot. Locked slots can be opened here, empty
+   slots open the normal build picker, and completed buildings open their own
+   detail sheet. */
+function productionBuildingsSheetHTML(system) {
+  const planet = getPlanetBreakdown(system);
+  const summary = getProductionBuildingSummary(system, planet);
+  const totalSlots = getTotalSlots(system);
+  const parts = [];
+  parts.push(productionSummaryHTML(summary));
+  parts.push('<div class="sheet-section">' +
+    sheetSectionHeadingHTML("SLOTS", "Production buildings", productionBuildingsInfoText()) +
+    '<div class="production-slot-grid">');
+  for (let index = 0; index < totalSlots; index += 1) {
+    parts.push(productionSlotTileHTML(system, index, planet.workforce));
+  }
+  parts.push("</div></div>");
+  if (summary.locked > 0) {
+    const cost = getSlotUnlockCost(system);
+    parts.push('<p class="sheet-note">Locked bonus slots open in order for ' + cost.energy +
+      " ⚡ + " + cost.minerals + " ⛏ each.</p>");
+  }
+  parts.push(
+    '<p class="sheet-note">Tap a completed building to pin its posts, swap in specialists, refit it or change its auto-substitution flag.</p>' +
+    '<div class="sheet-action-row">' +
+      '<button class="secondary-btn" type="button" data-buildings-close>BACK TO PLANET</button>' +
+    "</div>"
+  );
+  return parts.join("");
+}
+
+function crewStepperRowHTML(system, index, entry) {
+  if (!entry || entry.workersRequired <= 0) return "";
+  return '<div class="upkeep-row crew-stepper-row">' +
+    '<span class="upkeep-icon" aria-hidden="true">👷</span>' +
+    '<span class="upkeep-label">POSTS<small>' + entry.workersAssigned + "/" + entry.workersRequired + " STAFFED</small></span>" +
+    facilityCrewHTML(system, index, entry) +
+  "</div>";
+}
+
+/* Crew mix on one building. Worker posts are read-only; specialists get a
+   place/remove pair. Placing on a full crew swaps out a common worker, which
+   is exactly the move the sheet's copy promises. */
+function crewCompositionHTML(system, index, entry, plan) {
+  const matching = getBuildingSpecialization(entry.type);
+  const bonus = Math.round(getBuildingSpecialistBonus(entry.type) * 100);
+  const parts = [];
+  const worker = getSpecializationDef("worker");
+  const workerCount = entry.specialistCounts.worker || 0;
+  parts.push(
+    '<div class="crew-comp-row worker">' +
+      '<span class="cc-icon" aria-hidden="true">' + worker.emoji + "</span>" +
+      '<span class="cc-main">' +
+        '<span class="cc-name">' + worker.label + "</span>" +
+        '<span class="cc-meta">Common posts · filled automatically</span>' +
+      "</span>" +
+      '<span class="cc-count">' + workerCount + "</span>" +
+    "</div>"
+  );
+  SPECIALIZATION_ORDER.forEach(function (id) {
+    if (id === "worker") return;
+    const def = getSpecializationDef(id);
+    const assigned = entry.specialistCounts[id] || 0;
+    const idle = plan.idleSpecializations[id] || 0;
+    const isMatching = matching === id;
+    const addReason = getFacilitySpecialistChangeReason(system, index, id, 1);
+    const removeReason = getFacilitySpecialistChangeReason(system, index, id, -1);
+    const addTitle = addReason || "Place a " + def.name + " here";
+    const removeTitle = removeReason || "Remove a " + def.name + " from here";
+    const bonusText = isMatching ? " · +" + bonus + "% each" : " · no bonus here";
+    parts.push(
+      '<div class="crew-comp-row' + (isMatching ? " matching" : "") + '">' +
+        '<span class="cc-icon" aria-hidden="true">' + def.emoji + "</span>" +
+        '<span class="cc-main">' +
+          '<span class="cc-name">' + def.label + "</span>" +
+          '<span class="cc-meta">' + assigned + " here · " + idle + " idle" + bonusText + "</span>" +
+        "</span>" +
+        '<span class="cc-actions">' +
+          '<button class="cc-btn add" type="button" data-building-specialist="' + index + ":" + id + ':1"' +
+            (addReason ? " disabled" : "") + ' title="' + addTitle + '" aria-label="' + addTitle + '">+</button>' +
+          '<button class="cc-btn remove" type="button" data-building-specialist="' + index + ":" + id + ':-1"' +
+            (removeReason ? " disabled" : "") + ' title="' + removeTitle + '" aria-label="' + removeTitle + '">−</button>' +
+        "</span>" +
+      "</div>"
+    );
+  });
+  return '<div class="crew-comp-list">' + parts.join("") + "</div>";
+}
+
+function autoToggleHTML(system, index, entry) {
+  const enabled = entry.autoSubstitute !== false;
+  const next = enabled ? 0 : 1;
+  return '<button class="auto-toggle ' + (enabled ? "on" : "off") + '" type="button"' +
+    ' data-building-auto="' + index + ":" + next + '" aria-pressed="' + (enabled ? "true" : "false") + '">' +
+    '<span class="auto-switch" aria-hidden="true"><span></span></span>' +
+    '<span class="auto-copy">' +
+      '<b>AUTO SUBSTITUTION</b>' +
+      '<small>' + (enabled ? "Matching specialists replace common workers" : "Crew changes only when you assign it") + "</small>" +
+    "</span>" +
+    '<span class="auto-state">' + (enabled ? "ON" : "OFF") + "</span>" +
+  "</button>";
+}
+
+/* One production building: current output, crew mix, auto-substitution flag
+   and the refit control. This is the sheet reached by tapping a slot. */
+function buildingDetailSheetHTML(system, index) {
+  const slot = system.slots[index];
+  if (!slot || slot.underConstruction) return "";
+  const def = BUILDINGS[slot.type];
+  if (!def) return "";
+  const planet = getPlanetBreakdown(system);
+  const entry = findWorkforceEntry(planet.workforce, index);
+  if (!entry) return "";
+  const level = getBuildingLevel(slot);
+  const levelName = getBuildingLevelName(slot.type, level);
+  const ratio = entry.staffedRatio || 0;
+  const multiplier = entry.specialistMultiplier || 1;
+  const output = getBuildingOutput(slot.type, level);
+  const status = !entry.eligible
+    ? "BLOCKED"
+    : entry.workersRequired > 0 && entry.workersAssigned === 0
+      ? "IDLE"
+      : entry.workersRequired > 0 && entry.workersAssigned < entry.workersRequired
+        ? "UNDERSTAFFED"
+        : "ONLINE";
+  const statusClass = status === "ONLINE" ? " online" : status === "BLOCKED" ? " blocked" : " warn";
+  const parts = [];
+
+  parts.push(
+    '<div class="building-hero">' +
+      '<span class="bh-emoji" aria-hidden="true">' + def.emoji + "</span>" +
+      '<div class="bh-main">' +
+        '<span class="kicker">SLOT ' + (index + 1) + " · LVL " + level +
+          (levelName ? " · " + levelName.toUpperCase() : "") + "</span>" +
+        "<h2>" + def.name + "</h2>" +
+        '<span class="bh-meta">' + def.desc + "</span>" +
+      "</div>" +
+      '<span class="bh-status' + statusClass + '">' + status + "</span>" +
+    "</div>"
+  );
+
+  parts.push('<div class="sheet-section">' +
+    sheetSectionHeadingHTML("OUTPUT", "Output", infoOutputText()));
+  parts.push('<div class="output-chips">' +
+    '<span class="population-chip">👷 ' + Math.round(ratio * 100) + "% CREW</span>" +
+    (multiplier > 1.0001
+      ? '<span class="population-chip good">⬆ +' + Math.round((multiplier - 1) * 100) + "% SPECIALISTS</span>"
+      : "") +
+  "</div>");
+  ["energy", "minerals", "research", "influence"].forEach(function (key) {
+    const value = (output[key] || 0) * ratio * multiplier;
+    if (!value) return;
+    const meta = RESOURCE_META[key];
+    parts.push(breakdownRow(meta.icon + " " + meta.name, "+" + formatAmount(value), {
+      amountClass: "text-good"
     }));
-    parts.push(breakdownRow("Sector minerals after upkeep", "⛏ " + formatSigned(sectorEcon.net.minerals), {
-      sub: "Net per turn in " + sector.name,
-      amountClass: sectorEcon.net.minerals < 0 ? "text-bad" : "text-good"
-    }));
+  });
+  const upkeep = getBuildingUpkeep(slot.type);
+  if (upkeep) {
+    parts.push(breakdownRow("⚡ Upkeep", "−" + formatAmount(upkeep), { amountClass: "text-bad" }));
+  }
+  if (!entry.eligible) {
+    parts.push(breakdownRow("Population gate", String(entry.minPopulation), { amountClass: "text-bad" }));
   }
   parts.push("</div>");
 
+  parts.push('<div class="sheet-section">' +
+    sheetSectionHeadingHTML("CREW", "Crew", infoWorkforceText(),
+      '<span class="slot-count">' + entry.workersAssigned + "/" + entry.workersRequired + " POSTS</span>") +
+    crewStepperRowHTML(system, index, entry) +
+    crewCompositionHTML(system, index, entry, planet.workforce) +
+  "</div>");
+
+  parts.push('<div class="sheet-section">' +
+    sheetSectionHeadingHTML("AUTO SUBSTITUTION", "Auto substitution", infoAutoSubstituteText()) +
+    autoToggleHTML(system, index, entry) +
+  "</div>");
+
+  if (level < getBuildingUnlockedLevel(slot.type)) {
+    parts.push('<div class="sheet-section">' +
+      sheetSectionHeadingHTML("REFIT", "Refit",
+        "A completed Building tech raises the level this building may be refitted to. The refit costs half the build cost and is refused while the colony is below the new level's population gate.") +
+      buildingRefitHTML(system, index, slot) +
+    "</div>");
+  }
+
   parts.push(
-    '<p class="sheet-note">Energy maintenance and housing investment are standing orders: both are charged to this sector every turn when you end the turn. ' +
-    "Happiness is the product of energy fulfillment and housing fulfillment, and growth is population × " +
-    (cfg.growthRate * 100).toFixed(0) + "% × happiness × maintenance multiplier. Population growth is applied after the maintenance bill, so a colony that cannot pay this turn grows more slowly and loses its surplus bonus. " +
-    "Facilities need a minimum colony population; automatic crews follow the selected strategy until you pin them with the − / + buttons on the colony screen.</p>"
+    '<div class="sheet-action-row">' +
+      '<button class="secondary-btn" type="button" data-building-reset>RESET CREW TO AUTO</button>' +
+      '<button class="secondary-btn" type="button" data-buildings-back>BACK TO BUILDINGS</button>' +
+    "</div>"
+  );
+  return parts.join("");
+}
+
+/* The five population building choices for one empty block. */
+function housingBuildSheetHTML(system, blockIndex) {
+  const currentMinerals = getSectorStock(system.sectorId, "minerals");
+  const sector = getSector(system.sectorId);
+  const blocks = getPopulationBlocks(system);
+  const parts = [];
+  parts.push(
+    '<div class="sheet-section-head"><h3>BLOCK ' + (blockIndex + 1) + " / " + blocks.length + "</h3>" +
+      infoDisclosureHTML("Population building", infoBlocksText()) +
+    "</div>" +
+    '<div class="buildings-summary">' +
+      '<span class="population-chip">👥 ' + getColonyPopulation(system) + "</span>" +
+      '<span class="population-chip">🏠 ' + formatAmount(getColonyHousingCapacity(system)) + "</span>" +
+      '<span class="population-chip">⛏ ' + formatAmount(currentMinerals) + "</span>" +
+    "</div>"
+  );
+  parts.push(
+    '<p class="sheet-note">Paid from ' + (sector ? sector.name : "this sector") +
+    "; completes when the turn ends.</p>"
+  );
+  parts.push('<div class="build-list">');
+  POPULATION_BUILDING_ORDER.forEach(function (type) {
+    const def = getPopulationBuildingDef(type);
+    const cost = def.cost.minerals || 0;
+    const canAfford = currentMinerals >= cost;
+    const short = Math.max(0, cost - currentMinerals);
+    parts.push(
+      '<button class="build-option population-build-option' + (canAfford ? "" : " short") + '" data-build-housing="' + type + '"' +
+        (canAfford ? "" : " disabled") + ">" +
+        '<span class="b-emoji" aria-hidden="true">' + def.emoji + "</span>" +
+        '<span class="b-main">' +
+          '<span class="b-name">' + def.name + "</span>" +
+          '<span class="b-yield">' + populationBuildingYieldText(type) + "</span>" +
+          '<span class="b-yield">' + def.desc + " · 1 turn</span>" +
+        "</span>" +
+        '<span class="b-cost">' + cost + " ⛏" +
+          "<small>" + (canAfford ? "CONSTRUCT" : "NEED " + short + " MORE") + "</small>" +
+        "</span>" +
+      "</button>"
+    );
+  });
+  parts.push("</div>");
+  parts.push(
+    '<div class="sheet-action-row">' +
+      '<button class="secondary-btn" type="button" data-housing-back>BACK TO POPULATION</button>' +
+    "</div>"
   );
   return parts.join("");
 }
@@ -834,28 +1324,11 @@ function planetDetailsHTML(system) {
     return !entry.underConstruction && !entry.eligible;
   }).map(function (entry) { return BUILDINGS[entry.type].name + " (" + entry.minPopulation + "+)"; });
   const happiness = Math.round(report.happiness);
-  const growthLabel = report.canGrow
-    ? "+" + formatGrowthAmount(report.growthAmount) + " / turn"
-    : report.growthBlockedBy === "unfunded"
-      ? "Unfunded"
-      : report.growthBlockedBy === "energy"
-        ? "No energy"
-        : report.growthBlockedBy === "housing"
-          ? "No housing"
-          : report.population <= 0
-            ? "No population"
-            : "No happiness";
+  const groups = report.populationGroups || getColonySpecializations(system);
+  const growthLabel = report.canGrow ? formatGrowthChance(report.growthAmount) : "PAUSED";
   const growthSub = report.canGrow
-    ? (report.turnsToNextPop === 1
-        ? "Next population next turn"
-        : "Next population in " + report.turnsToNextPop + " turns")
-    : report.growthBlockedBy === "unfunded"
-      ? "Fund energy and housing in the population menu"
-      : report.growthBlockedBy === "energy"
-        ? "Fund energy maintenance in the population menu"
-        : report.growthBlockedBy === "housing"
-          ? "Invest more minerals in housing"
-          : "Happiness is zero";
+    ? "Each population block rolls its housing share"
+    : populationGrowthBlockedText(report);
   const parts = [];
 
   parts.push(
@@ -878,10 +1351,21 @@ function planetDetailsHTML(system) {
   }));
   parts.push(breakdownRow("Housing", formatEconomic(report.housingCapacity) + " / " + report.population, {
     sub: report.housingDeficit > 0
-      ? formatEconomic(report.housingDeficit) + " people without a roof"
-      : "Everyone is housed",
+      ? formatEconomic(report.housingDeficit) + " people without a roof · " +
+        (report.theaterBonus > 0 ? "+" + formatAmount(report.theaterBonus) + " theater happiness" : "population buildings supply housing")
+      : "Everyone is housed" + (report.theaterBonus > 0 ? " · +" + formatAmount(report.theaterBonus) + " theater happiness" : ""),
     amountClass: report.housingDeficit > 0 ? "text-bad" : "text-good"
   }));
+  SPECIALIZATION_ORDER.forEach(function (id) {
+    const def = getSpecializationDef(id);
+    const count = groups[id] || 0;
+    parts.push(breakdownRow(def.emoji + " " + (count === 1 ? def.name.toUpperCase() : def.label), String(count), {
+      sub: id === "worker"
+        ? "Generic pool"
+        : "Matching bonus in " + (id === "scientist" ? "Labs" : id === "engineer" ? "Mines and Power Plants" : "Embassies"),
+      amountClass: id !== "worker" && groups[id] > 0 ? "text-good" : ""
+    }));
+  });
   parts.push(breakdownRow("Jobs staffed", workforce.jobsStaffed + " / " + workforce.jobsTotal, {
     sub: workforce.jobsTotal
       ? workforce.availableWorkers + " free workers · " + (workforce.hasOrders ? "explicit orders" : "auto " + getWorkerStrategyLabel(workforce.strategy))
@@ -978,6 +1462,6 @@ function planetDetailsHTML(system) {
   }
   parts.push("</div>");
 
-  parts.push('<p class="sheet-note">Local production above is before empire modifiers and only includes staffed work. Completed buildings pay their energy upkeep even without workers, and that upkeep is charged to this sector. Population maintenance is resolved first: the colony gets the energy and housing its percentage share can buy from this ledger, then infrastructure upkeep is paid from what is left. Energy and minerals stay local; research and influence go to the empire stockpile. Open the population card on the colony screen to change maintenance and to pin facility crews.</p>');
+  parts.push('<p class="sheet-note">Local production above is before empire modifiers and only includes staffed work. Completed buildings pay their energy upkeep even without workers, and that upkeep is charged to this sector. Population maintenance is resolved first: the colony buys the energy its percentage share covers from this ledger, while housing comes from completed population buildings. Infrastructure upkeep is paid from what is left. Energy and minerals stay local; research and influence go to the empire stockpile. Open the population card on the colony screen to change energy maintenance and build population blocks; open the production card to pin crews, place specialists and change auto substitution.</p>');
   return parts.join("");
 }

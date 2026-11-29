@@ -103,6 +103,7 @@ const els = {
   planetDetails: byId("planet-details"),
   planetScroll: byId("planet-scroll"),
   planetContent: byId("planet-content"),
+  fleetActionDock: byId("fleet-action-dock"),
   sectorTabs: byId("sector-tabs"),
   fleetTabCount: byId("fleet-tab-count"),
   sheetLayer: byId("sheet-layer"),

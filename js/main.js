@@ -208,6 +208,11 @@ function bindEvents() {
       openPopulationSheet(populationCard.getAttribute("data-population-menu"));
       return;
     }
+    const productionCard = event.target.closest("[data-production-menu]");
+    if (productionCard) {
+      openProductionBuildingsSheet(productionCard.getAttribute("data-production-menu"));
+      return;
+    }
     if (event.target.closest("[data-study-site]")) {
       startStudyAtSelectedHex();
       return;
@@ -224,6 +229,15 @@ function bindEvents() {
     if (battleButton) {
       const battlePos = parseHexKey(battleButton.getAttribute("data-open-battle"));
       openBattleSheet(battlePos.row, battlePos.col);
+      return;
+    }
+    const coverageButton = event.target.closest("[data-fleet-coverage]");
+    if (coverageButton) {
+      const sector = getCurrentSector();
+      if (sector && state.ui.selectedHex) {
+        const pos = parseHexKey(state.ui.selectedHex);
+        openPatrolCoverageSheet(sector.id, pos.row, pos.col);
+      }
       return;
     }
     const shipButton = event.target.closest("[data-ship-id]");
@@ -325,6 +339,29 @@ function bindEvents() {
     }
   });
 
+  /* The fleet dock lives outside the scrolling content so its four actions
+     stay anchored. It has its own delegate because it is not inside
+     #planet-content. */
+  if (els.fleetActionDock) {
+    els.fleetActionDock.addEventListener("click", function (event) {
+      if (event.target.closest("[data-fleet-move]")) {
+        beginFleetMove();
+        return;
+      }
+      if (event.target.closest("[data-fleet-jump-menu]")) {
+        openGateJumpSheet();
+        return;
+      }
+      if (event.target.closest("[data-fleet-patrol]")) {
+        setSelectedShipsPatrol(true);
+        return;
+      }
+      if (event.target.closest("[data-fleet-stand-down]")) {
+        setSelectedShipsPatrol(false);
+      }
+    });
+  }
+
   // Trading center destination selector.
   els.planetContent.addEventListener("change", function (event) {
     const select = event.target.closest("[data-trade-target]");
@@ -337,6 +374,15 @@ function bindEvents() {
 
   // Build sheet actions.
   els.sheetBody.addEventListener("click", function (event) {
+    const jumpButton = event.target.closest("[data-jump-sector]");
+    if (jumpButton && state.ui.sheet && state.ui.sheet.kind === "gate-jump") {
+      if (!jumpButton.disabled) {
+        const targetId = jumpButton.getAttribute("data-jump-sector");
+        closeSheet();
+        jumpFleetToSector(targetId);
+      }
+      return;
+    }
     const quickMoveShip = event.target.closest("[data-quick-move-ship]");
     if (quickMoveShip && state.ui.sheet && state.ui.sheet.kind === "quick-move") {
       selectQuickMoveShip(quickMoveShip.getAttribute("data-quick-move-ship"));
@@ -352,6 +398,107 @@ function bindEvents() {
       const pos = parseHexKey(battleButton.getAttribute("data-battle-open"));
       closeSheet();
       openHex(pos.row, pos.col, "fleet");
+      return;
+    }
+    const popSubtab = event.target.closest("[data-pop-subtab]");
+    if (popSubtab && state.ui.sheet && state.ui.sheet.kind === "population") {
+      const nextTab = popSubtab.getAttribute("data-pop-subtab");
+      if (state.ui.sheet.subtab === nextTab) return;
+      state.ui.sheet.subtab = nextTab;
+      refreshOpenSheet({ resetScroll: true });
+      return;
+    }
+    const housingSlot = event.target.closest("[data-housing-slot]");
+    if (housingSlot && state.ui.sheet && state.ui.sheet.kind === "population") {
+      if (housingSlot.disabled) return;
+      openHousingBuildSheet(state.ui.sheet.systemId, Number(housingSlot.getAttribute("data-housing-slot")));
+      return;
+    }
+    const housingBack = event.target.closest("[data-housing-back]");
+    if (housingBack && state.ui.sheet && state.ui.sheet.kind === "housing-build") {
+      openPopulationSheet(state.ui.sheet.systemId, "housing");
+      return;
+    }
+    const housingBuild = event.target.closest("[data-build-housing]");
+    if (housingBuild && state.ui.sheet && state.ui.sheet.kind === "housing-build") {
+      if (housingBuild.disabled) return;
+      buildPopulationBuilding(state.ui.sheet.systemId, state.ui.sheet.slotIndex,
+        housingBuild.getAttribute("data-build-housing"));
+      return;
+    }
+    const buildingsClose = event.target.closest("[data-buildings-close]");
+    if (buildingsClose && state.ui.sheet && state.ui.sheet.kind === "buildings") {
+      closeSheet();
+      return;
+    }
+    const buildingsBack = event.target.closest("[data-buildings-back]");
+    if (buildingsBack && state.ui.sheet && state.ui.sheet.kind === "building") {
+      openProductionBuildingsSheet(state.ui.sheet.systemId);
+      return;
+    }
+    const buildingDetail = event.target.closest("[data-building-detail]");
+    if (buildingDetail && state.ui.sheet && state.ui.sheet.kind === "buildings") {
+      openProductionBuildingSheet(state.ui.sheet.systemId, Number(buildingDetail.getAttribute("data-building-detail")));
+      return;
+    }
+    const buildBack = event.target.closest("[data-build-back]");
+    if (buildBack && state.ui.sheet && state.ui.sheet.kind === "build") {
+      openProductionBuildingsSheet(state.ui.sheet.systemId);
+      return;
+    }
+    const specialistButton = event.target.closest("[data-building-specialist]");
+    if (specialistButton && state.ui.sheet && state.ui.sheet.kind === "building") {
+      if (specialistButton.disabled) return;
+      const spec = String(specialistButton.getAttribute("data-building-specialist") || "").split(":");
+      if (spec.length === 3) {
+        const slotIndex = Number(spec[0]);
+        const specializationId = spec[1];
+        if (Number(spec[2]) > 0) {
+          assignFacilitySpecialist(state.ui.sheet.systemId, slotIndex, specializationId);
+        } else {
+          removeFacilitySpecialist(state.ui.sheet.systemId, slotIndex, specializationId);
+        }
+      }
+      return;
+    }
+    const autoButton = event.target.closest("[data-building-auto]");
+    if (autoButton && state.ui.sheet && state.ui.sheet.kind === "building") {
+      const spec = String(autoButton.getAttribute("data-building-auto") || "").split(":");
+      if (spec.length === 2) {
+        setFacilityAutoSubstitution(state.ui.sheet.systemId, Number(spec[0]), Number(spec[1]) === 1);
+      }
+      return;
+    }
+    const crewReset = event.target.closest("[data-building-reset]");
+    if (crewReset && state.ui.sheet && state.ui.sheet.kind === "building") {
+      resetFacilityCrew(state.ui.sheet.systemId, state.ui.sheet.slotIndex);
+      return;
+    }
+    const sheetCrew = event.target.closest("[data-facility-workers]");
+    if (sheetCrew && state.ui.sheet &&
+        (state.ui.sheet.kind === "building" || state.ui.sheet.kind === "buildings")) {
+      if (sheetCrew.disabled) return;
+      const crewSpec = String(sheetCrew.getAttribute("data-facility-workers") || "").split(":");
+      if (crewSpec.length === 2) {
+        adjustFacilityWorkers(state.ui.sheet.systemId, Number(crewSpec[0]), Number(crewSpec[1]));
+      }
+      return;
+    }
+    const sheetRefit = event.target.closest("[data-upgrade-building]");
+    if (sheetRefit && state.ui.sheet && state.ui.sheet.kind === "building") {
+      if (sheetRefit.disabled) return;
+      upgradeBuilding(state.ui.sheet.systemId, Number(sheetRefit.getAttribute("data-upgrade-building")));
+      return;
+    }
+    const sheetBuildSlot = event.target.closest("[data-build-slot]");
+    if (sheetBuildSlot && state.ui.sheet && state.ui.sheet.kind === "buildings") {
+      openBuildSheet(state.ui.sheet.systemId, Number(sheetBuildSlot.getAttribute("data-build-slot")));
+      return;
+    }
+    const sheetUnlockSlot = event.target.closest("[data-unlock-slot]");
+    if (sheetUnlockSlot && state.ui.sheet && state.ui.sheet.kind === "buildings") {
+      if (sheetUnlockSlot.disabled) return;
+      unlockPlanetSlot(state.ui.sheet.systemId, Number(sheetUnlockSlot.getAttribute("data-unlock-slot")));
       return;
     }
     const upkeepButton = event.target.closest("[data-pop-upkeep]");
@@ -386,6 +533,42 @@ function bindEvents() {
   document.addEventListener("pointerup", endSheetDrag);
   document.addEventListener("pointercancel", endSheetDrag);
 
+  /* Only one info disclosure stays open at a time, and a click outside closes
+     it. The summary's own toggle still runs after this listener. */
+  document.addEventListener("click", function (event) {
+    const summary = event.target.closest ? event.target.closest("summary.info-btn") : null;
+    const openPanels = document.querySelectorAll("details.info-disclosure[open]");
+    if (summary) {
+      const clicked = summary.parentElement;
+      openPanels.forEach(function (details) {
+        if (details !== clicked) details.open = false;
+      });
+      /* The summary's native toggle runs after this listener, so measure the
+         panel on the next task, once it has opened. */
+      setTimeout(function () { placeInfoPanel(clicked); }, 0);
+      return;
+    }
+    if (!openPanels.length) return;
+    if (event.target.closest && event.target.closest("details.info-disclosure")) return;
+    openPanels.forEach(function (details) { details.open = false; });
+  });
+
+  /* A panel near the bottom of the viewport opens upward instead of being
+     clipped by the fold. */
+  function placeInfoPanel(details) {
+    if (!details || !details.open || !document.body.contains(details)) return;
+    const panel = details.querySelector(".info-panel");
+    if (!panel) return;
+    const rect = details.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const spaceAbove = rect.top;
+    details.classList.toggle("up", spaceBelow < panel.offsetHeight + 12 && spaceAbove > spaceBelow);
+  }
+
+  window.addEventListener("resize", function () {
+    document.querySelectorAll("details.info-disclosure[open]").forEach(placeInfoPanel);
+  });
+
   // Event buttons + swipe gestures.
   els.eventButtons.addEventListener("click", function (event) {
     const button = event.target.closest("[data-choice]");
@@ -403,6 +586,11 @@ function bindEvents() {
   // Escape closes the layer menu first, then the debug sandbox, then sheets.
   document.addEventListener("keydown", function (event) {
     if (event.key !== "Escape") return;
+    const openInfo = document.querySelectorAll("details.info-disclosure[open]");
+    if (openInfo.length) {
+      openInfo.forEach(function (details) { details.open = false; });
+      return;
+    }
     if (typeof isGithubModalOpen === "function" && isGithubModalOpen()) {
       if (!isGithubModalPending()) closeGithubModal();
       return;

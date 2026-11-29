@@ -834,26 +834,38 @@ function testColonyRefitUI() {
   ok(tile.indexOf("Need 3 minerals") !== -1, "the disabled button explains the ledger in its title");
 }
 
-function testDrydockUI() {
+function testShipYardUI() {
   run("freshTech()");
   run("addShip('sec-core', '2,2', 'corvette', 'cv-ui')");
   run("state.ui.selectedHex = '2,2'");
   run("grantTech('corvettePower1')");
   let html = run("fleetTabHTML(2, 2)");
-  ok(html.indexOf("DRYDOCK") !== -1, "the fleet tab has a drydock section");
-  ok(html.indexOf("NO SPACEPORT IN SECTOR") !== -1, "a sector without a spaceport is called out");
+  ok(html.indexOf("DRYDOCK") === -1, "the fleet tab no longer has a drydock box");
   ok(html.indexOf("data-ship-upgrade") === -1, "no refit button without a spaceport");
+  ok(html.indexOf("LOCAL FLEET") !== -1, "the local fleet summary stays at the top");
+  ok(html.indexOf("PWR COVERAGE") !== -1, "the summary carries the coverage power number");
+  ok(html.indexOf("data-fleet-coverage") !== -1, "the coverage number has its detail button");
+  ok(html.indexOf("PATROL COVERAGE") === -1, "the old patrol coverage box is gone");
 
   run("addStructure('sec-core', '0,5', 'spaceport', true)");
   run("setSectorStock('sec-core', 'minerals', 10)");
   html = run("fleetTabHTML(2, 2)");
-  ok(html.indexOf('data-ship-upgrade="cv-ui"') !== -1, "the refit button appears with a spaceport in the sector");
+  ok(html.indexOf("ship-yard-actions") !== -1, "a spaceport puts the yard actions under the hull");
+  ok(html.indexOf('data-ship-upgrade="cv-ui"') !== -1, "the upgrade button appears with a spaceport in the sector");
   ok(html.indexOf('data-ship-repair="cv-ui"') !== -1, "the repair button appears with a spaceport in the sector");
-  ok(html.indexOf("SPACEPORT IN SECTOR") !== -1, "the drydock names the spaceport service");
+  ok(html.indexOf("SPACEPORT IN SECTOR") === -1, "the standalone drydock label is gone");
+  ok(html.indexOf(">UPGRADE<") !== -1, "the refit action is labelled UPGRADE");
+  ok(html.indexOf(">REPAIR<") !== -1, "the repair action is labelled REPAIR");
 
   run("findShipLocation('cv-ui').ship.hull = 1");
   html = run("fleetTabHTML(2, 2)");
-  ok(html.indexOf("REPAIR +") !== -1, "a damaged hull offers a priced repair");
+  ok(html.indexOf("ship-yard-btn repair") !== -1, "a damaged hull keeps the inline repair action");
+  ok(html.indexOf("Restore ") !== -1, "a damaged hull explains the repair in its title");
+
+  html = run("patrolCoverageSheetHTML('sec-core', 2, 2)");
+  ok(html.indexOf("SHIPS IN COVERAGE") !== -1, "the coverage popup lists the patrolling ships");
+  ok(html.indexOf("Corvette") !== -1, "the coverage popup names the ship type");
+  ok(html.indexOf("PWR") !== -1, "the coverage popup repeats the power total");
 }
 
 function testGateOpsUI() {
@@ -861,20 +873,27 @@ function testGateOpsUI() {
   run("addStructure('sec-core', '0,0', 'gate', true)");
   run("addShip('sec-core', '0,0', 'corvette', 'gate-ui')");
   run("state.ui.selectedHex = '0,0'");
-  let html = run("fleetTabHTML(0, 0)");
-  ok(html.indexOf("OPS LEFT") !== -1, "the jump section reports the ops left");
+  run("state.ui.shipSelection = ['gate-ui']");
+  let html = run("gateJumpSheetHTML('sec-core', 0, 0)");
+  ok(html.indexOf("OPS") !== -1, "the jump sheet reports the ops left");
   ok(html.indexOf("1 / 1") !== -1 || html.indexOf("1 / 2") !== -1, "the ops counter shows used and cap");
+  ok(html.indexOf("DESTINATIONS") !== -1, "the jump sheet lists destinations");
 
   run("consumeGateOp('sec-core')");
-  html = run("fleetTabHTML(0, 0)");
-  ok(html.indexOf("NO JUMP OPS LEFT") !== -1, "a spent gate says so");
-  ok(html.indexOf("Every operational gate in this sector allows") !== -1 ||
-    html.indexOf("spent every jump op") !== -1, "the spent gate explains the limit");
+  html = run("gateJumpSheetHTML('sec-core', 0, 0)");
+  ok(html.indexOf("0 / 1") !== -1 || html.indexOf("0 / 2") !== -1, "a spent gate shows zero ops");
+  ok(html.indexOf("spent every jump op") !== -1, "the spent gate explains the limit");
 
   run("grantTech('gateTech1')");
-  html = run("fleetTabHTML(0, 0)");
-  ok(html.indexOf("2 fleet jumps") !== -1 || html.indexOf("2 / 2") !== -1,
-    "the jump section reports the researched rate");
+  html = run("gateJumpSheetHTML('sec-core', 0, 0)");
+  ok(html.indexOf("/ 2 OPS") !== -1, "the jump sheet reports the researched cap");
+
+  const dock = run("fleetActionDockHTML(0, 0)");
+  ok(dock.indexOf("data-fleet-jump-menu") !== -1, "GATE JUMP is one of the anchored fleet actions");
+  ok((dock.match(/class="fleet-action-btn/g) || []).length === 4,
+    "the dock has four equal action buttons");
+  ok(dock.indexOf("data-fleet-move") !== -1 && dock.indexOf("data-fleet-patrol") !== -1 &&
+    dock.indexOf("data-fleet-stand-down") !== -1, "move, patrol and stand-down share the dock");
 }
 
 function testTradeEditorUI() {
@@ -896,6 +915,31 @@ function testTradeEditorUI() {
     "the editor explains the new capacity");
 }
 
+function testSectorGateJump() {
+  /* The gate is a sector service: the fleet may stand on a different hex. */
+  run("freshTech()");
+  run("addStructure('sec-core', '0,0', 'gate', true)");
+  run("addShip('sec-core', '2,2', 'corvette', 'far-jump')");
+  run("setSectorStock('sec-core', 'energy', 20)");
+  run("state.ui.activeSector = 'sec-core'; state.ui.selectedHex = '2,2'; state.ui.shipSelection = ['far-jump'];");
+  const sheet = run("gateJumpSheetHTML('sec-core', 2, 2)");
+  ok(sheet.indexOf("GATE JUMP") !== -1, "a gate in the sector unlocks the jump sheet from another hex");
+  ok(sheet.indexOf("GATE 1:1") !== -1, "the jump sheet names the sector's gate hex");
+  const neighbour = run("getSector('sec-core').neighbors[0]");
+  run("jumpFleetToSector(" + JSON.stringify(neighbour) + ")");
+  eq(run("findShipLocation('far-jump').sectorId"), neighbour,
+    "the fleet jumps from a hex that does not hold the gate");
+
+  /* A gate that is still being built stays locked, with a concrete reason. */
+  run("freshTech()");
+  run("addStructure('sec-core', '0,0', 'gate', false)");
+  run("addShip('sec-core', '2,2', 'corvette', 'building-jump')");
+  run("state.ui.activeSector = 'sec-core'; state.ui.selectedHex = '2,2'; state.ui.shipSelection = ['building-jump'];");
+  const locked = run("gateJumpSheetHTML('sec-core', 2, 2)");
+  ok(locked.indexOf("GATE LOCKED") !== -1, "an unfinished gate keeps the sheet locked");
+  ok(locked.indexOf("under construction") !== -1, "the locked sheet explains that the gate is still building");
+}
+
 /* ---------- run ---------- */
 
 testCatalogue();
@@ -908,8 +952,9 @@ testTradeRoutes();
 testTechGating();
 testTechViewUI();
 testColonyRefitUI();
-testDrydockUI();
+testShipYardUI();
 testGateOpsUI();
+testSectorGateJump();
 testTradeEditorUI();
 
 console.log("tech harness: " + checks + " checks passed");

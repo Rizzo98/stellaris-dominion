@@ -32,9 +32,13 @@ function shiftColonyPopulation(sectorId, amount) {
   });
   if (!target || !target.system) return null;
   const before = getColonyPopulation(target.system);
-  const after = Math.max(0, before + requested);
+  if (requested > 0) {
+    addColonyPopulation(target.system, "worker", requested);
+  } else {
+    removeColonyPopulation(target.system, -requested);
+  }
+  const after = getColonyPopulation(target.system);
   if (after === before) return null;
-  target.system.population = after;
   return {
     systemId: target.system.id,
     name: target.system.name,

@@ -1,9 +1,101 @@
 /* ============================================================
-   PLANET SCREEN — hex details, space structures, world tab and fleet tab
-   Contains the biggest set of HTML builders: the clickable population card,
-   slots, structure construction, ship construction, world actions and the
-   fleet manifest.
+   PLANET SCREEN — hex details, world management cards and the fleet tab
+   Contains the biggest set of HTML builders: the compact population and
+   production cards, the production slot tiles, the world actions, ship
+   construction and the fleet manifest. The population and building sheets
+   themselves are built in sheet-content.js.
    ============================================================ */
+
+/* A small circled "i" that expands the explanation in place. Long copy and
+   formulas live here instead of on the face of the card. Details/summary keeps
+   the disclosure accessible without adding state to the sheet. */
+function infoDisclosureHTML(title, body) {
+  return '<details class="info-disclosure">' +
+    '<summary class="info-btn" aria-label="Info: ' + title + '" title="' + title + '">i</summary>' +
+    '<div class="info-panel"><b>' + title + '</b><span>' + body + '</span></div>' +
+  '</details>';
+}
+
+/* One-line summary of every production building on a colony. Output is the
+   staffed, specialist-multiplied production of the production buildings only;
+   population maintenance and colony overhead stay out of this card. */
+function getProductionBuildingSummary(system, planet) {
+  const workforce = planet.workforce;
+  const summary = {
+    online: 0,
+    construction: 0,
+    empty: 0,
+    locked: 0,
+    output: { energy: 0, minerals: 0, research: 0, influence: 0 },
+    upkeep: 0,
+    staffed: 0,
+    posts: 0,
+    specialists: 0,
+    warnings: 0,
+    icons: []
+  };
+  const maxSlots = getMaxSlots(system);
+  const totalSlots = getTotalSlots(system);
+  (system.slots || []).forEach(function (slot, index) {
+    if (index >= totalSlots) return;
+    if (!slot) {
+      if (index < maxSlots) {
+        summary.empty += 1;
+        summary.icons.push({ emoji: "＋", kind: "empty" });
+      } else {
+        summary.locked += 1;
+        summary.icons.push({ emoji: "🔒", kind: "locked" });
+      }
+      return;
+    }
+    const def = BUILDINGS[slot.type];
+    if (slot.underConstruction) {
+      summary.construction += 1;
+      summary.icons.push({ emoji: "🚧", kind: "construction" });
+      return;
+    }
+    summary.online += 1;
+    summary.icons.push({ emoji: def ? def.emoji : "🏗", kind: "online" });
+    const entry = findWorkforceEntry(workforce, index);
+    const ratio = entry ? entry.staffedRatio : 0;
+    const multiplier = entry ? entry.specialistMultiplier || 1 : 1;
+    const output = getBuildingOutput(slot.type, getBuildingLevel(slot));
+    ["energy", "minerals", "research", "influence"].forEach(function (key) {
+      summary.output[key] += (output[key] || 0) * ratio * multiplier;
+    });
+    summary.upkeep += getBuildingUpkeep(slot.type);
+    summary.staffed += entry ? entry.workersAssigned : 0;
+    summary.posts += entry ? entry.workersRequired : 0;
+    summary.specialists += entry ? entry.specialistsAssigned || 0 : 0;
+    if (entry && (!entry.eligible || (entry.workersRequired > 0 && entry.workersAssigned < entry.workersRequired))) {
+      summary.warnings += 1;
+    }
+  });
+  summary.slots = maxSlots;
+  summary.totalSlots = totalSlots;
+  summary.netEnergy = summary.output.energy - summary.upkeep;
+  summary.staffedPercent = summary.posts ? clamp((summary.staffed / summary.posts) * 100, 0, 100) : 100;
+  return summary;
+}
+
+/* The live specialist multiplier, so copy follows a debug-rule edit. */
+function specialistBonusLabel(type) {
+  return "+" + Math.round(getBuildingSpecialistBonus(type) * 100) + "%";
+}
+
+/* The copy behind the production card's info button. The formulas are kept
+   here, not in the visible card. */
+function productionBuildingsInfoText() {
+  return "Production buildings occupy the planet's open building slots. Each one needs a crew and a minimum colony population; output scales with the fraction of its crew that is staffed. Completed buildings pay energy upkeep even while idle. " +
+    "A matching specialist on a crew multiplies that building: a Lab gains " + specialistBonusLabel("lab") + " per scientist, a Mine or Power Plant " +
+    specialistBonusLabel("mine") + " per engineer, an Embassy " + specialistBonusLabel("embassy") + " per bureaucrat. " +
+    "Every production slot is listed in the production sheet; tap a completed building to place specialists, pin its posts, refit it or turn auto substitution on or off.";
+}
+
+function populationInfoText() {
+  return "Population is split into generic workers, scientists, engineers and bureaucrats. Everyone can fill any post at the base output; a matching specialist adds its building bonus on top. " +
+    "Population buildings in the population box grow each pool. Energy maintenance buys happiness, and happiness decides the expected growth each completed population block rolls for.";
+}
 
 function buildingYieldText(type, level) {
   const lv = level == null ? 1 : level;
@@ -14,6 +106,11 @@ function buildingYieldText(type, level) {
   });
   const workers = getBuildingWorkers(type, lv);
   if (workers) parts.push(workers + (workers === 1 ? " worker" : " workers"));
+  const specialization = getBuildingSpecialization(type);
+  if (specialization) {
+    const spec = getSpecializationDef(specialization);
+    parts.push("+" + Math.round(getBuildingSpecialistBonus(type) * 100) + "% per " + spec.name.toLowerCase());
+  }
   const minPopulation = getBuildingMinPopulation(type, lv);
   if (minPopulation) parts.push("needs " + minPopulation + " pop");
   const upkeep = getBuildingUpkeep(type);
@@ -21,12 +118,88 @@ function buildingYieldText(type, level) {
   return parts.join(" · ");
 }
 
-/* A partial crew produces a fraction of the building's full yield. */
-function buildingScaledYieldText(type, ratio, level) {
+/* Population buildings describe housing, the specialization they grow and
+   the Theater's happiness instead of a resource yield and crew. */
+function populationBuildingYieldText(type) {
+  const def = getPopulationBuildingDef(type);
+  if (!def) return "";
+  const parts = [];
+  const housing = getBuildingHousing(type);
+  if (housing) parts.push("+" + housing + " housing");
+  if (def.specialization) {
+    const spec = getSpecializationDef(def.specialization);
+    parts.push("grows " + spec.plural);
+  } else if (housing) {
+    parts.push("grows workers");
+  }
+  const happiness = getBuildingHappiness(type);
+  if (happiness) parts.push("+" + happiness + " happiness");
+  parts.push("no workers");
+  return parts.join(" · ");
+}
+
+/* The per-block growth readout: expected whole people plus the rolled
+   fraction. A 15% block reads "15%"; a large colony can guarantee people. */
+function populationBlockGrowthText(entry) {
+  if (!entry || !(entry.housing > 0)) return "";
+  if (entry.whole > 0 && entry.chance > 0.0001) {
+    return entry.whole + " + " + Math.round(entry.chance * 100) + "% / TURN";
+  }
+  if (entry.whole > 0) return entry.whole + " / TURN";
+  return Math.round(entry.chance * 100) + "% / TURN";
+}
+
+/* The growth readout groups individual blocks by building type, so two
+   Academia blocks read "Academia ×2 · 6%" (3% each, one bag each) exactly like
+   the housing-share example in the design note. */
+function summarizePopulationBlockGrowth(entries) {
+  const byType = {};
+  (entries || []).forEach(function (entry) {
+    if (!entry || entry.underConstruction || !(entry.housing > 0)) return;
+    const row = byType[entry.type] || (byType[entry.type] = {
+      type: entry.type,
+      name: entry.name,
+      emoji: entry.emoji,
+      specialization: entry.specialization,
+      blocks: 0,
+      housing: 0,
+      share: 0,
+      expected: 0,
+      bags: []
+    });
+    row.blocks += 1;
+    row.housing += entry.housing;
+    row.share += entry.share;
+    row.expected += entry.expected;
+    row.bags.push(entry.bagSize);
+  });
+  return Object.keys(byType).map(function (type) { return byType[type]; });
+}
+
+/* "⚙ 2 engineers · +20% output" for one facility's crew line. */
+function crewSpecialistText(entry) {
+  if (!entry || !entry.specialistsAssigned) return "";
+  const ids = SPECIALIZATION_ORDER.filter(function (id) {
+    return id !== "worker" && entry.specialistCounts && entry.specialistCounts[id] > 0;
+  });
+  if (!ids.length) return "";
+  const names = ids.map(function (id) {
+    const def = getSpecializationDef(id);
+    const count = entry.specialistCounts[id];
+    return count + " " + (count === 1 ? def.name : def.plural);
+  }).join(" + ");
+  const bonus = Math.round((entry.specialistMultiplier - 1) * 100);
+  return names + (bonus > 0 ? " · +" + bonus + "% output" : "");
+}
+
+/* A partial crew produces a fraction of the building's full yield; matching
+   specialists then multiply that fraction. */
+function buildingScaledYieldText(type, ratio, level, multiplier) {
   const output = getBuildingOutput(type, level);
+  const scale = ratio * (typeof multiplier === "number" ? multiplier : 1);
   const parts = [];
   ["energy", "minerals", "research", "influence"].forEach(function (key) {
-    const value = (output[key] || 0) * ratio;
+    const value = (output[key] || 0) * scale;
     if (value) parts.push("+" + formatAmount(value) + " " + RESOURCE_META[key].icon);
   });
   const upkeep = getBuildingUpkeep(type);
@@ -47,8 +220,10 @@ function facilityCrewHTML(system, index, entry) {
   if (!entry || entry.underConstruction) return "";
   const minusReason = getFacilityWorkerChangeReason(system, index, -1);
   const plusReason = getFacilityWorkerChangeReason(system, index, 1);
+  const specialistText = crewSpecialistText(entry);
   return (
-    '<span class="slot-crew" role="group" aria-label="Assign workers to slot ' + (index + 1) + '">' +
+    '<span class="slot-crew" role="group" aria-label="Assign workers to slot ' + (index + 1) + '"' +
+      (specialistText ? ' title="' + specialistText + '"' : "") + ">" +
       '<button class="slot-crew-btn" type="button" data-facility-workers="' + index + ':-1"' +
         (minusReason ? ' disabled title="' + minusReason + '"' : "") +
         ' aria-label="Remove one worker from slot ' + (index + 1) + '">−</button>' +
@@ -114,104 +289,120 @@ function strongholdStatsText(structure) {
     " · −" + def.energyUpkeep + " ⚡";
 }
 
-function contactRowHTML(source, inHex) {
-  const empire = source.empire || getEmpire(source.owner);
-  const color = empire ? empire.color : "#ff7a7a";
-  const isStructure = source.kind === "structure";
-  const name = isStructure
-    ? (empire ? empire.name + " Stronghold" : "Stronghold")
-    : (source.ship ? source.ship.name : "Hostile ship");
-  const hull = isStructure
-    ? "🛡 " + getStructureHull(source.structure) + "/" + getStructureHullMax(source.structure)
-    : "🛡 " + getShipHull(source.ship) + "/" + getShipHullMax(source.ship);
-  const tag = isStructure
-    ? (source.structure.underConstruction ? "BUILDING" : "R" + getStructurePatrolRadius(source.structure))
-    : (source.radius > 0 ? "R" + source.radius : (inHex ? "IN HEX" : "GARRISON"));
-  const shipType = !isStructure && source.ship ? SHIP_TYPES[source.ship.type] : null;
-  const glyph = isStructure ? "🏰" : (shipType ? shipType.emoji : "🚀");
-  return '<div class="contact-row" style="--rival-color:' + color + '">' +
-    '<span class="contact-emoji" aria-hidden="true">' + glyph + '</span>' +
-    '<span class="contact-main">' +
-      '<span class="contact-name">' + name + '</span>' +
-      '<span class="contact-meta">' + (empire ? empire.name + ' · ' : '') + hull + '</span>' +
-    '</span>' +
-    '<span class="contact-tag">' + tag + '</span>' +
-  '</div>';
+/* What protects a hex, reduced to one power number on the fleet card and
+   a single detail sheet. Ships in the hex count even without a patrol zone;
+   strongholds add their printed power and keep their static radius. */
+function getCoverageSourcePower(source) {
+  if (!source) return 0;
+  if (source.kind === "structure") {
+    const def = source.structure ? STRUCTURE_TYPES[source.structure.type] : null;
+    return def && typeof def.power === "number" ? def.power : 0;
+  }
+  return source.ship ? getShipPower(source.ship) : 0;
 }
 
-/* The fleet tab's tactical readout: what protects this hex and what is
-   currently hostile in or around it. */
-function patrolStatusHTML(sector, row, col) {
-  if (!sector) return "";
-  const coverage = getPlayerDefenseCoverageAt(sector.id, row, col);
-  const contacts = getRivalFleetAt(row, col, sector.id);
-  const hostileSources = getRivalDefenseCoverageAt(sector.id, row, col).filter(function (source) {
-    if (source.kind === "structure") return true;
-    return source.radius > 0 || (source.row === row && source.col === col);
-  });
-  const contactsById = {};
-  contacts.forEach(function (ship) { contactsById["ship:" + ship.id] = true; });
-  const extraSources = hostileSources.filter(function (source) {
-    if (source.kind === "structure") return true;
-    return !contactsById["ship:" + source.ship.id];
-  });
-  const exposed = (contacts.length || hostileSources.length) && !coverage.length;
-  const parts = [];
+function getPatrolCoverage(sectorId, row, col) {
+  const sources = (sectorId ? getPlayerDefenseCoverageAt(sectorId, row, col) : [])
+    .filter(function (source) {
+      /* A stronghold still under construction is not a defending source. */
+      return source.kind !== "structure" || !source.structure.underConstruction;
+    });
+  const ships = sources.filter(function (source) { return source.kind === "ship"; });
+  const structures = sources.filter(function (source) { return source.kind === "structure"; });
+  const power = sources.reduce(function (total, source) {
+    return total + getCoverageSourcePower(source);
+  }, 0);
+  return { sources: sources, ships: ships, structures: structures, power: power };
+}
 
-  parts.push(
-    '<div class="fleet-section patrol-section">' +
-      '<div class="fleet-section-head"><h3>PATROL COVERAGE</h3>' +
-        '<span class="fleet-selected-count ' + (exposed ? "text-bad" : coverage.length ? "text-good" : "") + '">' +
-          (exposed ? "EXPOSED" : coverage.length ? "COVERED" : "NO COVERAGE") + '</span></div>'
+function patrolCoverageInfoHTML(sector, row, col) {
+  const coverage = getPatrolCoverage(sector ? sector.id : null, row, col);
+  const coord = (row + 1) + ":" + (col + 1);
+  return (
+    '<div class="fleet-coverage-row">' +
+      '<span class="fleet-coverage-chip' + (coverage.power > 0 ? "" : " empty") + '">' +
+        '<span aria-hidden="true">🛡</span> <b>' + coverage.power + '</b> PWR COVERAGE</span>' +
+      '<button type="button" class="fleet-coverage-info" data-fleet-coverage="' + coord + '"' +
+        ' aria-label="Show patrol coverage details for hex ' + coord + '"' +
+        ' title="Show patrol coverage details"><span aria-hidden="true">i</span></button>' +
+    '</div>'
   );
+}
 
-  if (coverage.length) {
-    parts.push('<div class="patrol-list">');
-    coverage.forEach(function (source) {
-      const isStructure = source.kind === "structure";
-      const label = isStructure ? "Stronghold" : source.ship.name;
-      const radius = isStructure ? getStructurePatrolRadius(source.structure) : source.radius;
-      const relation = radius > 0 ? "R" + radius + " ZONE" : "GARRISON";
-      const awayLabel = !isStructure && source.away
-        ? (source.status === "engaging" ? "ENGAGED"
-          : source.status === "intercepting" ? "INTERCEPTING"
-            : "RETURNING")
-        : "";
-      parts.push(
-        '<div class="patrol-row">' +
-          '<span class="patrol-row-icon" aria-hidden="true">' + (isStructure ? "🏰" : "🛡") + '</span>' +
-          '<span class="patrol-row-main">' +
-            '<span class="patrol-row-name">' + label + '</span>' +
-            '<span class="patrol-row-meta">' + (isStructure ? "Static defender" : "Patrol corvette") + ' · ' + relation +
-              (awayLabel ? ' · <b class="patrol-away">' + awayLabel + '</b>' : '') + '</span>' +
-          '</span>' +
-          '<span class="patrol-row-radius">' + (radius > 0 ? radius + " HEX" : "GARRISON") + '</span>' +
-        '</div>'
-      );
-    });
-    parts.push('</div>');
-  } else {
-    parts.push('<div class="slot-lock-note"><span>🛡</span><span>No friendly patrol covers this hex. A corvette in the hex still fights in place; SET PATROL gives it a 1-hex response zone and it flies at a hostile inside that zone. A stronghold fires across 2.</span></div>');
+function coverageSourceMetaText(source) {
+  if (source.kind === "structure") {
+    const radius = getStructurePatrolRadius(source.structure);
+    return "Stronghold" + (source.structure.underConstruction ? " · BUILDING" : "") +
+      " · " + (radius > 0 ? "R" + radius + " STATIC" : "GARRISON") +
+      " · 🛡 " + getStructureHull(source.structure) + "/" + getStructureHullMax(source.structure);
   }
-
-  if (hostileSources.length) {
-    parts.push('<div class="fleet-section-head contacts-head"><h3>HOSTILE CONTACTS</h3><span class="fleet-selected-count text-bad">' +
-      hostileSources.length + (hostileSources.length === 1 ? " CONTACT" : " CONTACTS") + '</span></div>');
-    parts.push('<div class="contact-list">');
-    hostileSources.forEach(function (source) {
-      parts.push(contactRowHTML(source, source.row === row && source.col === col));
-    });
-    parts.push('</div>');
-    parts.push('<p class="fleet-note">' + (exposed
-      ? "This hex is exposed. Hostile ships will fire when the turn resolves. Set a corvette to patrol or anchor a stronghold nearby."
-      : "Both sides fire in the same resolution. A patrolling corvette flies onto a hostile inside its zone and fights it in that hex; the station keeps the same coverage.") + '</p>');
-  } else if (coverage.length) {
-    parts.push('<p class="fleet-note">No hostile contact. A hostile that enters the zone is intercepted before the next resolution.</p>');
+  const type = source.ship ? SHIP_TYPES[source.ship.type] : null;
+  const radius = source.radius > 0 ? "R" + source.radius : "IN HEX";
+  let meta = (type ? type.name : "Ship") + " · " + radius +
+    (source.ship ? " · 🛡 " + getShipHull(source.ship) + "/" + getShipHullMax(source.ship) : "");
+  if (source.away) {
+    const status = source.status === "engaging" ? "ENGAGED"
+      : source.status === "intercepting" ? "INTERCEPTING" : "RETURNING";
+    meta += " · " + status;
+    if (typeof source.currentRow === "number" && typeof source.currentCol === "number") {
+      meta += " AT " + (source.currentRow + 1) + ":" + (source.currentCol + 1);
+    }
   }
+  return meta;
+}
 
-  parts.push("</div>");
+function coverageSourceRowHTML(source) {
+  const isStructure = source.kind === "structure";
+  const type = !isStructure && source.ship ? SHIP_TYPES[source.ship.type] : null;
+  const name = isStructure ? "Stronghold" : (source.ship ? source.ship.name : "Patrol ship");
+  const glyph = isStructure ? "🏰" : (type ? type.emoji : "🛡");
+  return (
+    '<div class="patrol-row coverage-row">' +
+      '<span class="patrol-row-icon" aria-hidden="true">' + glyph + '</span>' +
+      '<span class="patrol-row-main">' +
+        '<span class="patrol-row-name">' + name + '</span>' +
+        '<span class="patrol-row-meta">' + coverageSourceMetaText(source) + '</span>' +
+      '</span>' +
+      '<span class="patrol-row-radius">+' + getCoverageSourcePower(source) + ' PWR</span>' +
+    '</div>'
+  );
+}
+
+/* The small i on the LOCAL FLEET card opens this sheet. It is deliberately
+   just the coverage detail: no second copy of the full patrol rules. */
+function patrolCoverageSheetHTML(sectorId, row, col) {
+  const sector = getSector(sectorId);
+  const coverage = getPatrolCoverage(sectorId, row, col);
+  const coord = (row + 1) + ":" + (col + 1);
+  const parts = [];
+  parts.push(
+    '<div class="coverage-hero">' +
+      '<span class="coverage-hero-icon" aria-hidden="true">🛡</span>' +
+      '<span class="coverage-hero-main">' +
+        '<span class="coverage-hero-value">' + coverage.power + ' <small>PWR</small></span>' +
+        '<span class="coverage-hero-label">COVERAGE IN HEX ' + coord + '</span>' +
+      '</span>' +
+      '<span class="coverage-hero-count">' + coverage.sources.length +
+        (coverage.sources.length === 1 ? " SOURCE" : " SOURCES") + '</span>' +
+    '</div>'
+  );
+  if (!coverage.sources.length) {
+    parts.push('<div class="slot-lock-note"><span>🛡</span><span>No friendly ship or stronghold covers this hex. A ship stationed here still fights in place; set a corvette to patrol or anchor a stronghold nearby.</span></div>');
+    return parts.join("");
+  }
+  if (coverage.ships.length) {
+    parts.push('<div class="sheet-section"><h3>SHIPS IN COVERAGE</h3><div class="patrol-list">' +
+      coverage.ships.map(coverageSourceRowHTML).join("") + "</div></div>");
+  }
+  if (coverage.structures.length) {
+    parts.push('<div class="sheet-section"><h3>STATIC DEFENCES</h3><div class="patrol-list">' +
+      coverage.structures.map(coverageSourceRowHTML).join("") + "</div></div>");
+  }
+  parts.push('<p class="sheet-note">' + (sector ? sector.name.toUpperCase() + " · " : "") +
+    'Coverage power is the sum of the ships and strongholds guarding this hex. Patrol ships can intercept a hostile inside their zone; a ship without a zone still defends the hex it occupies.</p>');
   return parts.join("");
 }
+
 
 function hostileStructureCardHTML(structure) {
   const def = STRUCTURE_TYPES[structure.type];
@@ -253,60 +444,48 @@ function planetYieldChips(system, planet) {
   );
 }
 
-/* The population card is the door to the maintenance menu. It reports the
-   one relationship the system is built around: people need energy and
-   housing, and the happiness they produce is the growth rate. */
+/* The population card is a compact door to the population menu. The detailed
+   distribution, maintenance formula and growth math live behind the subtabs and
+   info buttons; the card only carries the numbers a player scans for. */
 function populationCardHTML(system, planet) {
   const wf = planet.workforce;
   const report = planet.populationMaintenance;
   const happiness = Math.round(report.happiness);
   const energyPercent = Math.round(report.energyFulfillment * 100);
-  const housingPercent = report.population > 0
-    ? clamp((report.housingCapacity / report.population) * 100, 0, 100)
-    : 100;
-  const idleClass = wf.idleJobs > 0 ? " warn" : "";
+  const housed = Math.min(report.housingCapacity, report.population);
   const happyClass = happiness >= 70 ? " good" : happiness >= 40 ? " warn" : " bad";
   const growthClass = report.canGrow ? " good" : " warn";
-  const tier = report.tier || { id: "miserable", label: "MISERABLE" };
+  const groups = report.populationGroups || getColonySpecializations(system);
+  const groupChips = SPECIALIZATION_ORDER.filter(function (id) {
+    return id !== "worker" && groups[id] > 0;
+  }).map(function (id) {
+    const def = getSpecializationDef(id);
+    return '<span class="population-chip spec-' + id + '" title="' + groups[id] + " " +
+      (groups[id] === 1 ? def.name.toLowerCase() : def.plural) +
+      '">' + def.emoji + " " + groups[id] + "</span>";
+  }).join("");
+  const issueCount = wf.blockedBuildings + wf.idleBuildings + wf.partialBuildings;
   let growthText = "PAUSED";
-  let note;
+  let growthTitle = "Happiness is zero, so no population block can roll growth.";
 
   if (report.population <= 0) {
     growthText = "EMPTY";
-    note = "No population lives here. Maintained colonies start with " +
-      getEconomyConfig().startingPopulation.colony + " people.";
+    growthTitle = "No population lives here.";
   } else if (report.canGrow) {
-    growthText = "+" + formatGrowthAmount(report.growthAmount) + " / TURN";
-    note = "Next population in " + report.turnsToNextPop +
-      (report.turnsToNextPop === 1 ? " turn." : " turns.") +
-      " Happiness " + happiness + "% · energy " + energyPercent + "% · housing " + housingPercent + "%.";
-    if (report.growthMultiplier > 1.001) {
-      note += " Maintenance surplus ×" + report.growthMultiplier.toFixed(2) + ".";
-    }
+    growthText = formatGrowthChance(report.growthAmount);
+    growthTitle = "Expected growth across every completed population block.";
+  } else if (report.growthBlockedBy === "blocks") {
+    growthText = "NO BLOCKS";
+    growthTitle = "No completed population building supplies housing, so no block can roll.";
   } else if (report.growthBlockedBy === "unfunded") {
     growthText = "UNFUNDED";
-    note = "The colony has no energy and is short on housing. Open the population menu and fund both maintenance lines.";
+    growthTitle = "No energy and too little housing, so happiness is zero.";
   } else if (report.growthBlockedBy === "energy") {
     growthText = "NO ENERGY";
-    note = "The colony cannot supply the energy its people need. Open the population menu and fund the energy maintenance.";
+    growthTitle = "The colony cannot fund the energy its people need.";
   } else if (report.growthBlockedBy === "housing") {
     growthText = "NO HOUSING";
-    note = "Minerals invested in housing are below what the population needs. Open the population menu and raise the housing investment.";
-  } else {
-    growthText = "NO GROWTH";
-    note = "Happiness is zero, so the population is stable. Fund energy and housing to restart growth.";
-  }
-
-  if (wf.blockedBuildings > 0) {
-    note += " " + wf.blockedBuildings +
-      (wf.blockedBuildings === 1 ? " facility is" : " facilities are") +
-      " below its minimum population.";
-  } else if (wf.idleBuildings > 0) {
-    note += " " + wf.idleBuildings + (wf.idleBuildings === 1 ? " building has" : " buildings have") +
-      " no workers: no output until crewed.";
-  } else if (wf.partialBuildings > 0) {
-    note += " " + wf.partialBuildings + (wf.partialBuildings === 1 ? " building is" : " buildings are") +
-      " understaffed, so output is reduced.";
+    growthTitle = "Nobody is housed, so happiness is zero.";
   }
 
   return (
@@ -314,28 +493,72 @@ function populationCardHTML(system, planet) {
       ' aria-haspopup="dialog" aria-controls="sheet"' +
       ' aria-label="Manage population on ' + system.name + ': ' + report.population +
       ' people, happiness ' + happiness + ' percent, energy ' + energyPercent +
-      ' percent, housing ' + housingPercent + ' percent">' +
+      ' percent">' +
       '<span class="population-head">' +
         '<span class="population-title"><span class="pop-glyph" aria-hidden="true">👥</span>POPULATION</span>' +
         '<span class="population-value">' + report.population + ' <small>PEOPLE</small></span>' +
       '</span>' +
       '<span class="population-track"><span class="population-fill" style="width:' + happiness.toFixed(1) + '%"></span></span>' +
       '<span class="population-meta">' +
-        '<span class="population-chip' + idleClass + '">👷 ' + wf.jobsStaffed + ' / ' + wf.jobsTotal + ' JOBS</span>' +
-        '<span class="population-chip">⚡ ' + energyPercent + '% ENERGY</span>' +
-        '<span class="population-chip' + (report.housingDeficit > 0 ? " warn" : "") + '">🏠 ' +
-          formatAmount(Math.min(report.housingCapacity, report.population)) + ' / ' + report.population + ' HOUSED</span>' +
-        '<span class="population-chip' + happyClass + '">😊 ' + happiness + '% ' + tier.label + '</span>' +
-        '<span class="population-chip' + growthClass + '">📈 ' + growthText + '</span>' +
-        (report.growthMultiplier > 1.001
-          ? '<span class="population-chip good">×' + report.growthMultiplier.toFixed(2) + ' GROWTH</span>'
+        '<span class="population-chip" title="Posts staffed">👷 ' + wf.jobsStaffed + "/" + wf.jobsTotal + '</span>' +
+        '<span class="population-chip" title="Energy maintenance supplied">⚡ ' + energyPercent + '%</span>' +
+        '<span class="population-chip' + (report.housingDeficit > 0 ? " warn" : "") + '" title="People housed">🏠 ' +
+          formatAmount(housed) + "/" + report.population + '</span>' +
+        '<span class="population-chip' + happyClass + '" title="Happiness">😊 ' + happiness + '%</span>' +
+        '<span class="population-chip' + growthClass + '" title="' + growthTitle + '">📈 ' + growthText + '</span>' +
+        groupChips +
+        (issueCount > 0
+          ? '<span class="population-chip warn" title="Buildings blocked, idle or understaffed">⚠ ' + issueCount + " CREW</span>"
           : "") +
-        (wf.blockedBuildings > 0 ? '<span class="population-chip warn">⚠ ' + wf.blockedBuildings + ' BLOCKED</span>' : "") +
-        (wf.idleBuildings > 0 ? '<span class="population-chip warn">⚠ ' + wf.idleBuildings + ' IDLE</span>' : "") +
-        (wf.partialBuildings > 0 ? '<span class="population-chip warn">⚠ ' + wf.partialBuildings + ' PARTIAL</span>' : "") +
       '</span>' +
-      '<span class="population-note">' + note + '</span>' +
-      '<span class="population-open"><span>MANAGE MAINTENANCE &amp; WORKFORCE</span><b aria-hidden="true">›</b></span>' +
+      '<span class="population-open"><span>OPEN POPULATION</span><b aria-hidden="true">›</b></span>' +
+    '</button>'
+  );
+}
+
+/* A compact production card. Tapping it opens the slot list; the detailed
+   controls, including specialist assignment and auto substitution, live one
+   level deeper on the building sheet. */
+function productionBuildingsCardHTML(system, planet) {
+  const summary = getProductionBuildingSummary(system, planet);
+  const icons = summary.icons.map(function (icon) {
+    return '<span class="production-icon ' + icon.kind + '" aria-hidden="true">' + icon.emoji + "</span>";
+  }).join("");
+  const outputChips =
+    '<span class="population-chip" title="Net energy from production buildings">⚡ ' + formatSigned(summary.netEnergy) + '</span>' +
+    '<span class="population-chip" title="Minerals per turn">⛏ ' + formatSigned(summary.output.minerals) + '</span>' +
+    '<span class="population-chip" title="Research per turn">🔬 ' + formatSigned(summary.output.research) + '</span>' +
+    (summary.output.influence > 0
+      ? '<span class="population-chip" title="Influence per turn">🏛 ' + formatSigned(summary.output.influence) + '</span>'
+      : "");
+  return (
+    '<button class="production-card" type="button" data-production-menu="' + system.id + '"' +
+      ' aria-haspopup="dialog" aria-controls="sheet"' +
+      ' aria-label="Manage production buildings on ' + system.name + ': ' + summary.online +
+      ' online, ' + summary.staffed + ' of ' + summary.posts + ' posts staffed">' +
+      '<span class="production-head">' +
+        '<span class="production-title"><span aria-hidden="true">🏭</span>PRODUCTION BUILDINGS</span>' +
+        '<span class="production-value">' + summary.online + "<small> / " + summary.slots + " ONLINE</small></span>" +
+      '</span>' +
+      '<span class="production-icons" aria-hidden="true">' + icons + '</span>' +
+      '<span class="production-track"><span class="production-fill" style="width:' + summary.staffedPercent.toFixed(1) + '%"></span></span>' +
+      '<span class="population-meta">' +
+        outputChips +
+        '<span class="population-chip" title="Posts staffed">👷 ' + summary.staffed + "/" + summary.posts + '</span>' +
+        (summary.specialists > 0
+          ? '<span class="population-chip" title="Matching specialists on staff">⬆ ' + summary.specialists + '</span>'
+          : "") +
+        (summary.construction > 0
+          ? '<span class="population-chip warn" title="Buildings under construction">🚧 ' + summary.construction + '</span>'
+          : "") +
+        (summary.warnings > 0
+          ? '<span class="population-chip warn" title="Blocked, idle or understaffed buildings">⚠ ' + summary.warnings + '</span>'
+          : "") +
+        (summary.locked > 0
+          ? '<span class="population-chip" title="Locked bonus slots">🔒 ' + summary.locked + '</span>'
+          : "") +
+      '</span>' +
+      '<span class="production-open"><span>OPEN BUILDINGS</span><b aria-hidden="true">›</b></span>' +
     '</button>'
   );
 }
@@ -389,6 +612,8 @@ function slotTileHTML(system, index, workforce) {
   const assigned = planEntry.workersAssigned || 0;
   const ratio = planEntry.staffedRatio || 0;
   const percent = Math.round(ratio * 100);
+  const multiplier = planEntry.specialistMultiplier || 1;
+  const specialistText = crewSpecialistText(planEntry);
   const eligible = planEntry.eligible !== false;
 
   if (building.underConstruction) {
@@ -423,7 +648,7 @@ function slotTileHTML(system, index, workforce) {
         '<span class="slot-main">' +
           '<span class="slot-name">' + def.name + levelChip + "</span>" +
           '<span class="slot-yield">Needs a colony of ' + minPopulation + " population · would produce " +
-            buildingScaledYieldText(building.type, 1, level) + " with " + required + " workers</span>" +
+            buildingScaledYieldText(building.type, 1, level, 1) + " with " + required + " workers</span>" +
           '<span class="slot-state">BLOCKED · NEEDS ' + minPopulation + " POPULATION</span>" +
         "</span>" +
         side +
@@ -451,9 +676,9 @@ function slotTileHTML(system, index, workforce) {
         '<span class="slot-emoji" aria-hidden="true">' + def.emoji + "</span>" +
         '<span class="slot-main">' +
           '<span class="slot-name">' + def.name + levelChip + "</span>" +
-          '<span class="slot-yield">' + buildingScaledYieldText(building.type, ratio, level) + "</span>" +
+          '<span class="slot-yield">' + buildingScaledYieldText(building.type, ratio, level, multiplier) + "</span>" +
           '<span class="slot-state">UNDERSTAFFED' + levelLine + " · " + assigned + "/" + required +
-            " WORKERS · " + percent + "% OUTPUT</span>" +
+            " WORKERS · " + percent + "% OUTPUT" + (specialistText ? " · " + specialistText.toUpperCase() : "") + "</span>" +
         "</span>" +
         side +
       "</div>"
@@ -461,16 +686,119 @@ function slotTileHTML(system, index, workforce) {
   }
 
   const crew = required > 0 ? assigned + "/" + required + " WORKERS" : "NO CREW NEEDED";
+  const fullYield = multiplier > 1.0001
+    ? buildingScaledYieldText(building.type, 1, level, multiplier)
+    : buildingYieldText(building.type, level);
   return (
     '<div class="slot-tile">' +
       '<span class="slot-emoji" aria-hidden="true">' + def.emoji + "</span>" +
       '<span class="slot-main">' +
         '<span class="slot-name">' + def.name + levelChip + "</span>" +
-        '<span class="slot-yield">' + buildingYieldText(building.type, level) + "</span>" +
-        '<span class="slot-state">ONLINE' + levelLine + " · " + crew + "</span>" +
+        '<span class="slot-yield">' + fullYield + "</span>" +
+        '<span class="slot-state">ONLINE' + levelLine + " · " + crew +
+          (specialistText ? " · " + specialistText.toUpperCase() : "") + "</span>" +
       "</span>" +
       side +
     "</div>"
+  );
+}
+
+/* One tile in the production building list. Completed buildings are a single
+   button that opens the building sheet: the crew steppers, refit and specialist
+   controls all live there so this list stays readable. */
+function productionSlotTileHTML(system, index, workforce) {
+  const maxSlots = getMaxSlots(system);
+  if (index >= maxSlots) {
+    const cost = getSlotUnlockCost(system);
+    const reason = getSlotUnlockBlockReason(system, index);
+    const canUnlock = !reason;
+    return (
+      '<button class="production-slot locked' + (canUnlock ? " unlockable" : "") + '" type="button" data-unlock-slot="' + index + '"' +
+        (canUnlock ? "" : " disabled") + ' aria-label="Unlock bonus building slot ' + (index + 1) + '">' +
+        '<span class="ps-badge" aria-hidden="true">🔒</span>' +
+        '<span class="ps-main">' +
+          '<span class="ps-name">Locked slot</span>' +
+          '<span class="ps-yield">' + cost.energy + " ⚡ + " + cost.minerals + " ⛏</span>" +
+          '<span class="ps-state">' + (canUnlock ? "TAP TO OPEN" : "LOCKED") + "</span>" +
+        "</span>" +
+        '<span class="ps-chevron" aria-hidden="true">›</span>' +
+      "</button>"
+    );
+  }
+
+  const slot = system.slots[index];
+  if (!slot) {
+    return (
+      '<button class="production-slot empty" type="button" data-build-slot="' + index + '"' +
+        ' aria-label="Build in production slot ' + (index + 1) + '">' +
+        '<span class="ps-badge" aria-hidden="true">＋</span>' +
+        '<span class="ps-main">' +
+          '<span class="ps-name">Empty slot</span>' +
+          '<span class="ps-yield">Choose a production building</span>' +
+          '<span class="ps-state">TAP TO BUILD</span>' +
+        "</span>" +
+        '<span class="ps-chevron" aria-hidden="true">›</span>' +
+      "</button>"
+    );
+  }
+
+  const def = BUILDINGS[slot.type];
+  if (!def) return "";
+  const level = getBuildingLevel(slot);
+  const levelChip = buildingLevelChip(level, slot.type);
+  if (slot.underConstruction) {
+    return (
+      '<div class="production-slot construction">' +
+        '<span class="ps-badge" aria-hidden="true">' + def.emoji + "</span>" +
+        '<span class="ps-main">' +
+          '<span class="ps-name">' + def.name + levelChip + "</span>" +
+          '<span class="ps-yield">Online next turn</span>' +
+          '<span class="ps-state">UNDER CONSTRUCTION</span>' +
+          '<span class="construction-stripes"><span></span></span>' +
+        "</span>" +
+        '<span class="ps-chevron" aria-hidden="true">◌</span>' +
+      "</div>"
+    );
+  }
+
+  const entry = findWorkforceEntry(workforce, index) || {
+    workersAssigned: 0,
+    workersRequired: getBuildingWorkers(slot.type, level),
+    staffedRatio: 0,
+    specialistMultiplier: 1,
+    specialistsAssigned: 0,
+    eligible: true,
+    active: false
+  };
+  const assigned = entry.workersAssigned || 0;
+  const required = entry.workersRequired || 0;
+  const specialistText = crewSpecialistText(entry);
+  let stateText = "ONLINE";
+  let stateClass = " online";
+  if (!entry.eligible) {
+    stateText = "BLOCKED";
+    stateClass = " blocked";
+  } else if (required > 0 && assigned === 0) {
+    stateText = "IDLE";
+    stateClass = " idle";
+  } else if (required > 0 && assigned < required) {
+    stateText = "UNDERSTAFFED";
+    stateClass = " partial";
+  }
+  const crewText = required > 0 ? assigned + "/" + required + " CREW" : "NO CREW";
+  return (
+    '<button class="production-slot' + stateClass + '" type="button" data-building-detail="' + index + '"' +
+      ' aria-label="Manage ' + def.name + ' in slot ' + (index + 1) + '">' +
+      '<span class="ps-badge" aria-hidden="true">' + def.emoji + "</span>" +
+      '<span class="ps-main">' +
+        '<span class="ps-name">' + def.name + levelChip + "</span>" +
+        '<span class="ps-yield">' + buildingScaledYieldText(slot.type, entry.staffedRatio || 0, level, entry.specialistMultiplier || 1) + "</span>" +
+        '<span class="ps-state">' + stateText + " · " + crewText +
+          (entry.specialistsAssigned ? " · ⬆ " + entry.specialistsAssigned : "") + "</span>" +
+        (specialistText ? '<span class="ps-spec">' + specialistText + "</span>" : "") +
+      "</span>" +
+      '<span class="ps-chevron" aria-hidden="true">›</span>' +
+    "</button>"
   );
 }
 
@@ -649,7 +977,7 @@ function spaceportShipBuildHTML(structure) {
       '<div class="planet-section-head"><h3>SHIP CONSTRUCTION</h3><span class="slot-count">' +
         formatAmount(localMinerals) + " ⛏ IN " + (sector ? sector.name.toUpperCase() : "SECTOR") + "</span></div>" +
       '<div class="build-list">' + SHIP_ORDER.map(shipBuildOptionHTML).join("") + "</div>" +
-      '<p class="planet-footnote">Ships are laid down now and launch when the next turn begins. A one-turn hull is available on your next turn and joins the fleet in this hex. Only a spaceport can build ships. A new hull launches with every refit level your Military category techs have unlocked; a hull built before the tech keeps its old stats until the FLEET tab DRYDOCK installs the refit for minerals, which needs an operational spaceport in the sector the ship sits in. Corvettes can be set to patrol from the FLEET tab.</p>' +
+      '<p class="planet-footnote">Ships are laid down now and launch when the next turn begins. A one-turn hull is available on your next turn and joins the fleet in this hex. Only a spaceport can build ships. A new hull launches with every refit level your Military category techs have unlocked; a hull built before the tech keeps its old stats until the UPGRADE button under that ship in the FLEET tab installs the refit for minerals, which needs an operational spaceport in the sector the ship sits in. Corvettes can be set to patrol from the FLEET tab.</p>' +
     "</div>" + shipQueueHTML(structure)
   );
 }
@@ -840,51 +1168,6 @@ function tradingCenterHTML(structure, sectorId, key) {
   parts.push(
     '<p class="planet-footnote">The center draws ' + STRUCTURE_TYPES.trading.energyUpkeep +
       " ⚡ upkeep from this sector each turn. Shipments leave after production, take no more than this sector holds and arrive in the target sector's own ledger. Research and influence are never traded: they are empire-wide.</p>" +
-    "</div>"
-  );
-  return parts.join("");
-}
-
-/* A compact ledger for the sector a colony belongs to. */
-function sectorLedgerCell(icon, label, stock, net) {
-  return (
-    '<div class="sector-ledger-cell">' +
-      '<span class="sector-ledger-label">' + icon + " " + label + "</span>" +
-      '<span class="sector-ledger-value">' + formatAmount(stock) + "</span>" +
-      '<span class="sector-ledger-net ' + signedClass(net) + '">' + formatSigned(net) + " / TURN</span>" +
-    "</div>"
-  );
-}
-
-function sectorLedgerHTML(sectorId) {
-  const sector = getSector(sectorId);
-  if (!sector) return "";
-  const sectorEcon = getSectorEconomy(sector.id);
-  const flow = sectorEcon.trade;
-  const parts = [];
-  parts.push(
-    '<div class="planet-section sector-ledger-section">' +
-      '<div class="planet-section-head"><h3>SECTOR LEDGER</h3><span class="slot-count">' +
-        sector.name.toUpperCase() + "</span></div>" +
-      '<div class="sector-ledger-grid">' +
-        sectorLedgerCell("⚡", "ENERGY", getSectorStock(sector.id, "energy"), sectorEcon.net.energy) +
-        sectorLedgerCell("⛏", "MINERALS", getSectorStock(sector.id, "minerals"), sectorEcon.net.minerals) +
-      "</div>"
-  );
-  if (flow.in.energy || flow.in.minerals || flow.out.energy || flow.out.minerals) {
-    const bits = [];
-    if (flow.in.energy || flow.in.minerals) {
-      bits.push("in ⚡" + flow.in.energy + " ⛏" + flow.in.minerals);
-    }
-    if (flow.out.energy || flow.out.minerals) {
-      bits.push("out ⚡" + flow.out.energy + " ⛏" + flow.out.minerals);
-    }
-    parts.push('<p class="sector-ledger-trade">Gate trade this turn · ' + bits.join(" · ") + " / turn</p>");
-  }
-  parts.push(
-    '<p class="planet-footnote">Energy and minerals are local to ' + sector.name +
-      ". Buildings, ships, structures and upkeep are paid from this sector's own stockpile. " +
-      "Net per turn is projected at the requested population maintenance. Research and influence are empire-wide.</p>" +
     "</div>"
   );
   return parts.join("");
@@ -1216,7 +1499,7 @@ function worldTabHTML(system, charted, row, col) {
         "</div>" +
         '<p class="planet-footnote">Each colonized system adds +1 energy overhead per turn. A new colony starts with ' +
           getEconomyConfig().startingPopulation.colony +
-          ' people. They need P^1.1 energy every turn and P^(1/0.9) minerals invested in housing; fund both from the population menu. A level-1 facility needs ' +
+          ' people and a starting Housing Block. They need energy every turn; housing, scientists, engineers and bureaucrats come from population buildings opened in the population menu. A level-1 facility needs ' +
           getBuildingMinPopulation("power", 1) + ' population and ' + getBuildingWorkers("power", 1) +
           ' workers. A frontier world will likely need energy and minerals shipped in by a trading center.</p>' +
       "</div>"
@@ -1226,15 +1509,6 @@ function worldTabHTML(system, charted, row, col) {
   }
 
   const planet = getPlanetBreakdown(system);
-  const size = getPlanetSizeDef(system.planetSize);
-  const totalSlots = getTotalSlots(system);
-  const unlockedSlots = getMaxSlots(system);
-  const lockedSlots = totalSlots - unlockedSlots;
-  const used = getUsedSlots(system);
-  const workforce = planet.workforce;
-  const slotHTML = (system.slots || []).map(function (slot, index) {
-    return slotTileHTML(system, index, workforce);
-  }).join("");
 
   parts.push(
     '<div class="planet-hero">' +
@@ -1250,215 +1524,95 @@ function worldTabHTML(system, charted, row, col) {
 
   if (structure) parts.push(structureSectionHTML(structure, sector ? sector.id : null, structureKey));
 
-  const workforceSummary = workforce.jobsTotal === 0
-    ? "NO JOBS YET"
-    : workforce.jobsStaffed + " / " + workforce.jobsTotal + " POSTS · " +
-      workforce.availableWorkers + " FREE" +
-      (workforce.blockedBuildings ? " · " + workforce.blockedBuildings + " BLOCKED" : "");
   parts.push(
     '<div class="planet-section">' +
-      '<div class="planet-section-head"><h3>POPULATION</h3><span class="slot-count">' + workforceSummary + "</span></div>" +
+      '<div class="planet-section-head">' +
+        '<h3>POPULATION</h3>' +
+        '<div class="section-head-side">' +
+          infoDisclosureHTML("Population", populationInfoText()) +
+        "</div>" +
+      "</div>" +
       populationCardHTML(system, planet) +
     "</div>"
   );
 
   parts.push(
     '<div class="planet-section">' +
-      '<div class="planet-section-head"><h3>BUILDING SLOTS</h3><span class="slot-count">' + used + " / " + unlockedSlots + " USED" +
-        (lockedSlots ? " · " + lockedSlots + " LOCKED" : "") + "</span></div>" +
-      '<div class="slots-list">' + slotHTML + "</div>" +
+      '<div class="planet-section-head">' +
+        '<h3>PRODUCTION BUILDINGS</h3>' +
+        '<div class="section-head-side">' +
+          infoDisclosureHTML("Production buildings", productionBuildingsInfoText()) +
+        "</div>" +
+      "</div>" +
+      productionBuildingsCardHTML(system, planet) +
     "</div>"
   );
 
-  if (lockedSlots > 0) {
-    const unlockCost = getSlotUnlockCost(system);
-    parts.push(
-      '<div class="slot-lock-note"><span>🔒</span><span>This ' + size.name.toLowerCase() + " planet rolled " + getBonusSlots(system) +
-      " bonus " + (getBonusSlots(system) === 1 ? "slot" : "slots") + ". Open them in order for " + unlockCost.energy +
-      " ⚡ + " + unlockCost.minerals + " ⛏ each.</span></div>"
-    );
-  }
-
-  parts.push(sectorLedgerHTML(system.sectorId));
   parts.push(builderPlanetNoteHTML(row, col));
-  parts.push(
-    '<p class="planet-footnote">Local yields are shown before empire modifiers. Power Plants and Mines have four levels: ' +
-      getBuildingMinPopulation("power", 1) + '/' + getBuildingMinPopulation("power", 2) + '/' +
-      getBuildingMinPopulation("power", 3) + '/' + getBuildingMinPopulation("power", 4) +
-      ' minimum population and ' + getBuildingWorkers("power", 1) + '/' + getBuildingWorkers("power", 2) + '/' +
-      getBuildingWorkers("power", 3) + '/' + getBuildingWorkers("power", 4) +
-      ' workers for ' + getBuildingOutput("power", 1).energy + '/' + getBuildingOutput("power", 2).energy + '/' +
-      getBuildingOutput("power", 3).energy + '/' + getBuildingOutput("power", 4).energy + ' output. ' +
-      'A refit is refused while the colony is below the minimum population of the level it would reach, so a working facility is never switched off by an upgrade. ' +
-      'Use the − / + crew buttons on a facility to pin its workers; without orders the colony follows its automatic crew strategy (round robin by default). ' +
-      'Tap the population card to fund energy maintenance and housing investment as percentages of the full requirement. ' +
-      'Population maintenance is paid first, then colony overhead and building upkeep. Colony overhead: ' +
-      CONFIG.colonyEnergyUpkeep + ' energy per turn.</p>'
-  );
   return parts.join("");
 }
 
-function gateLockMessage(structure) {
-  if (!structure) return "No gate in this hex. Builders can construct one in an empty space hex.";
-  if (!isPlayerStructure(structure)) {
-    return structure.type === "stronghold"
-      ? "A hostile stronghold occupies this hex. No gate can operate here until it is destroyed."
-      : "A hostile installation occupies this hex.";
+function gateLockMessage(sector) {
+  if (!sector) return "No sector is selected.";
+  const gates = Object.keys(sector.structures || {}).map(function (key) {
+    return sector.structures[key];
+  }).filter(function (structure) {
+    return structure && structure.type === "gate";
+  });
+  if (!gates.length) {
+    return "No gate in this sector. Builders can construct one in an empty space hex.";
   }
-  if (structure.type === "gate" && structure.underConstruction) return "Gate under construction — online next turn.";
-  if (structure.type === "spaceport") return "This spaceport can build ships, but intersector travel requires a gate.";
-  if (structure.type === "stronghold") return "This stronghold holds the hex, but intersector travel requires a gate.";
-  return "No operational gate in this hex.";
+  const playerGates = gates.filter(isPlayerStructure);
+  if (!playerGates.length) {
+    return "The gate in this sector is hostile. Destroy it or build your own to open a jump lane.";
+  }
+  if (playerGates.every(function (structure) { return !!structure.underConstruction; })) {
+    return "Gate under construction — it comes online next turn.";
+  }
+  return "No operational gate in this sector.";
 }
 
-/* ---------- drydock: spaceport refits and repairs ---------- */
+/* ---------- ship yard actions, fleet summary, jump sheet and action dock ---------- */
 
-/* One hull in the drydock list. The two orders mirror the core rules in
-   js/core/combat.js: a refit installs every researched level the hull is
-   missing, a repair tops the hull up now, and both need an operational
-   spaceport in this sector. */
-function drydockShipRowHTML(ship, sectorId) {
-  const type = SHIP_TYPES[ship.type];
-  if (!type) return "";
-  const hull = getShipHull(ship);
-  const hullMax = getShipHullMax(ship);
-  const installed = getShipInstalledTotalLevels(ship);
-  const totalLevels = getShipUpgradeTotalLevels(ship.type);
+/* A hull in the roster gets its two yard orders inline when the sector has an
+   operational spaceport. The selection button stays separate so these small
+   actions are not nested inside another button. */
+function shipYardActionsHTML(ship, sectorId) {
   const pending = getShipPendingUpgrades(ship);
   const refitCost = getShipRefitCost(ship);
-  const refitReason = getShipRefitBlockReason(ship, sectorId);
   const repairCost = getShipRepairCost(ship);
+  const refitReason = getShipRefitBlockReason(ship, sectorId);
   const repairReason = getShipRepairBlockReason(ship, sectorId);
-
-  let refitLabel;
-  if (pending.length) {
-    refitLabel = "REFIT +" + refitCost.steps + (refitCost.steps === 1 ? " LVL" : " LVLS") +
-      " · " + refitCost.minerals + " ⛏";
-  } else if (installed >= totalLevels) {
-    refitLabel = "FULLY REFITTED";
-  } else {
-    refitLabel = "NO REFIT WAITING";
-  }
-  const repairLabel = repairCost.minerals
-    ? "REPAIR +" + repairCost.hull + " · " + repairCost.minerals + " ⛏"
-    : "FULL HULL";
-
   const pendingText = pending.length
     ? pending.map(function (entry) {
         const meta = SHIP_UPGRADE_STAT_META[entry.stat];
         return meta.short + " " + entry.from + "→" + entry.to;
       }).join(" · ")
-    : "";
-
+    : "No researched refit is waiting for this hull.";
+  const refitMeta = pending.length
+    ? "+" + refitCost.steps + " · " + refitCost.minerals + "⛏"
+    : "FULL";
+  const repairMeta = repairCost.minerals
+    ? "+" + repairCost.hull + " · " + repairCost.minerals + "⛏"
+    : "FULL";
+  const repairTitle = repairReason || ("Restore " + repairCost.hull + " hull for " + repairCost.minerals + " minerals.");
   return (
-    '<div class="drydock-row' + (hull < hullMax ? " damaged" : "") + '">' +
-      '<span class="drydock-icon ship-icon-' + ship.type + '" aria-hidden="true">' + type.emoji + '</span>' +
-      '<span class="drydock-main">' +
-        '<span class="drydock-name">' + ship.name +
-          '<span class="drydock-levels">⬆ ' + installed + "/" + totalLevels + " REFITS</span></span>" +
-        '<span class="drydock-meta">🛡 ' + hull + "/" + hullMax + " · ✦ " + getShipPower(ship) +
-          " PWR · ➜ " + getShipSpeed(ship) + " SPD</span>" +
-        (pendingText ? '<span class="drydock-pending">WAITING · ' + pendingText + "</span>" : "") +
-      "</span>" +
-      '<span class="drydock-actions">' +
-        '<button type="button" class="drydock-btn refit" data-ship-upgrade="' + ship.id + '"' +
-          (refitReason ? " disabled" : "") + ' title="' + (refitReason || refitLabel) + '">' +
-          refitLabel + "</button>" +
-        '<button type="button" class="drydock-btn repair" data-ship-repair="' + ship.id + '"' +
-          (repairReason ? " disabled" : "") + ' title="' + (repairReason || repairLabel) + '">' +
-          repairLabel + "</button>" +
-      "</span>" +
-    "</div>"
+    '<div class="ship-yard-actions">' +
+      '<button type="button" class="ship-yard-btn repair" data-ship-repair="' + ship.id + '"' +
+        (repairReason ? " disabled" : "") + ' title="' + repairTitle + '">' +
+        '<span>REPAIR</span><small>' + repairMeta + '</small>' +
+      '</button>' +
+      '<button type="button" class="ship-yard-btn refit" data-ship-upgrade="' + ship.id + '"' +
+        (refitReason ? " disabled" : "") + ' title="' + (refitReason || pendingText) + '">' +
+        '<span>UPGRADE</span><small>' + refitMeta + '</small>' +
+      '</button>' +
+    '</div>'
   );
 }
 
-function drydockSectionHTML(sector, row, col) {
-  if (!sector) return "";
-  const fleet = getFleetAt(row, col, sector.id);
-  const ports = getSectorSpaceports(sector.id);
-  const parts = [];
-  parts.push(
-    '<div class="planet-section drydock-section">' +
-      '<div class="planet-section-head"><h3>DRYDOCK</h3><span class="slot-count">' +
-        (ports.length
-          ? ports.length + (ports.length === 1 ? " SPACEPORT" : " SPACEPORTS") + " IN SECTOR"
-          : "NO SPACEPORT IN SECTOR") +
-      "</span></div>"
-  );
-
-  if (!ports.length) {
-    parts.push(
-      '<div class="slot-lock-note"><span>🛰️</span><span>Refits and repairs need an operational spaceport anywhere in this sector. ' +
-      "Interesting: a researched hull tech leaves every standing ship at its old stats until it is refitted here, " +
-      "so a fleet without a nearby yard cannot take its upgrades.</span></div>"
-    );
-    parts.push("</div>");
-    return parts.join("");
-  }
-
-  if (!fleet.length) {
-    parts.push(
-      '<div class="slot-lock-note"><span>🛠️</span><span>No ships in this hex. Move a hull here to refit or repair it; ' +
-      "the spaceport serves the whole sector.</span></div>"
-    );
-    parts.push("</div>");
-    return parts.join("");
-  }
-
-  const portKeys = ports.map(function (port) {
-    const pos = parseHexKey(port.key);
-    return (pos.row + 1) + ":" + (pos.col + 1);
-  });
-  parts.push(
-    '<p class="fleet-note">Spaceport at hex ' + portKeys.join(", ") + " serves every hull in this sector. " +
-      "A refit installs every level the tech tree unlocked but the hull is still missing; a repair restores the full hull. " +
-      "Both are paid in this sector's minerals. The yard also repairs 2 hull per turn on its own.</p>"
-  );
-  parts.push('<div class="drydock-list">' +
-    fleet.map(function (ship) { return drydockShipRowHTML(ship, sector.id); }).join("") +
-    "</div>");
-  parts.push("</div>");
-  return parts.join("");
-}
-
-function fleetTabHTML(row, col) {
-  const sector = getCurrentSector();
-  const fleet = getFleetAt(row, col);
-  const anomaly = getAnomalyAt(row, col);
-  const anomalySection = anomaly && isAnomalyVisible(anomaly) ? anomalySectionHTML(anomaly) : "";
-  const patrolSection = patrolStatusHTML(sector, row, col);
-  /* The fleet tab of a defended hex has no local readout when its patrol is
-     firing into a neighbouring hostile hex; use the engagement lookup so the
-     forecast callout appears on both sides of a ranged fight. */
-  const battle = sector ? getBattleInvolvingHex(sector.id, row, col) : null;
-  const battleSection = battle ? battleCalloutHTML(battle, { row: row, col: col }) : "";
-  const drydockSection = drydockSectionHTML(sector, row, col);
-
-  if (!fleet.length) {
-    return (
-      anomalySection +
-      battleSection +
-      patrolSection +
-      '<div class="fleet-empty">No ships are stationed in this hex.</div>' +
-      '<p class="fleet-note">Open the Fleet tab of another hex, select ships, then preview a route on the sector map. Each ship advances up to its speed per turn. Any ship charts the hex it enters. Set a corvette to patrol a hex: when a hostile enters its zone it flies out, fights in the hostile hex and returns to the station.</p>'
-    );
-  }
-
+function fleetSummaryHTML(fleet, sector, row, col) {
   const stats = getFleetStats(fleet);
-  const selectedIds = state.ui.shipSelection.filter(function (id) {
-    return fleet.some(function (ship) { return ship.id === id; });
-  });
-  const selectedCount = selectedIds.length;
-  const allSelected = selectedCount === fleet.length;
-  const selectedShips = fleet.filter(function (ship) {
-    return selectedIds.indexOf(ship.id) !== -1;
-  });
-  const selectedCorvettes = selectedShips.filter(function (ship) {
-    const type = SHIP_TYPES[ship.type];
-    return !!type && !!type.military;
-  });
-  const canSetPatrol = selectedCorvettes.some(function (ship) { return !ship.patrol; });
-  const canStandDown = selectedCorvettes.some(function (ship) { return !!ship.patrol; });
+  const iconKey = getFleetIconKey(fleet);
   const patrolCount = fleet.filter(function (ship) {
     const type = SHIP_TYPES[ship.type];
     return !!type && !!type.military && ship.patrol;
@@ -1468,24 +1622,52 @@ function fleetTabHTML(row, col) {
     if (!count) return "";
     const type = SHIP_TYPES[typeId];
     return count + " " + type.name + (count === 1 ? "" : "s");
-  }).filter(Boolean).join(" · ") + (patrolCount ? " · " + patrolCount + " on patrol" : "");
-  const fleetIconKey = getFleetIconKey(fleet);
+  }).filter(Boolean).join(" · ");
+  const compositionText = composition
+    ? composition + (patrolCount ? " · " + patrolCount + " on patrol" : "")
+    : "NO HULLS IN THIS HEX";
+  return (
+    '<div class="fleet-summary-card">' +
+      '<div class="fleet-emblem fleet-emblem-' + iconKey + '" aria-hidden="true">' + getFleetIconEmoji(fleet) + '</div>' +
+      '<div class="fleet-summary-main">' +
+        '<span class="kicker">LOCAL FLEET</span>' +
+        '<h2>' + fleet.length + (fleet.length === 1 ? " SHIP" : " SHIPS") + '</h2>' +
+        '<span class="fleet-composition">' + compositionText + '</span>' +
+      '</div>' +
+      '<div class="fleet-stat-stack">' +
+        '<span class="fleet-stat">⚔ <b>' + stats.attack + '</b> ATK</span>' +
+        '<span class="fleet-stat hull">🛡 <b>' + stats.hull + '</b>/' + stats.hullMax + '</span>' +
+        '<span class="fleet-stat power">✦ <b>' + stats.power + '</b> PWR</span>' +
+      '</div>' +
+      patrolCoverageInfoHTML(sector, row, col) +
+    '</div>'
+  );
+}
 
-  const structure = getStructureAt(row, col);
-  const gateReady = !!structure && isPlayerStructure(structure) &&
-    structure.type === "gate" && !structure.underConstruction;
+/* The gate-jump sheet and the fleet tab read the same context so the button,
+   the ops counter and every destination row agree. */
+function fleetGateJumpContext(sector, row, col) {
+  /* Gates are a sector-wide service. A fleet can open the jump sheet from any
+     hex once one operational gate exists anywhere in its sector. */
+  const gates = sector ? getOperationalGates(sector.id) : [];
+  const gateReady = gates.length > 0;
   const jumpCost = CONFIG.galaxy.jumpEnergyCost || 0;
   const localJumpEnergy = sector ? getSectorStock(sector.id, "energy") : 0;
   const canAffordJump = localJumpEnergy >= jumpCost;
-  /* Gate operations: every operational gate in the sector allows
-     getGateOpsPerGate() fleet jumps per turn. */
   const gateOps = sector ? getSectorGateOps(sector.id) : { gates: 0, perGate: 1, cap: 0, used: 0, left: 0 };
   const canJumpOps = gateOps.left > 0;
-  const neighbors = gateReady ? getAdjacentSectors(sector) : [];
+  const fleet = sector ? getFleetAt(row, col, sector.id) : [];
+  const selectedCount = state.ui.shipSelection.filter(function (id) {
+    return fleet.some(function (ship) { return ship.id === id; });
+  }).length;
+  let disabledReason = "";
+  if (!selectedCount) disabledReason = "Select at least one ship first.";
+  else if (!canJumpOps) disabledReason = "No jump ops left this turn.";
+  else if (!canAffordJump) {
+    disabledReason = "Need " + jumpCost + " energy in " + (sector ? sector.name : "this sector") + " (" + formatAmount(localJumpEnergy) + " held).";
+  }
+  const neighbors = gateReady && sector ? getAdjacentSectors(sector) : [];
   const jumpRows = neighbors.map(function (target) {
-    /* A jump lane publishes the destination's name, but its charts and
-       colony count wait for a chart, and its hostile power waits for the
-       player to be active there. */
     const known = sectorHasCharts(target);
     const charted = known ? getSectorChartedCount(target.id) : 0;
     const targetColonies = known ? getSectorColonyCount(target.id) : 0;
@@ -1501,8 +1683,8 @@ function fleetTabHTML(row, col) {
       (targetColonies ? " · " + targetColonies + " COL" : "") +
       (rivalPower ? " · ⚔ " + rivalPower : "");
     return (
-      '<button class="jump-row" data-jump-sector="' + target.id + '"' + (selectedCount && canJumpOps ? "" : " disabled") +
-        ' title="Jump to ' + target.name + '; lands at hex ' + landingCoord + '"' +
+      '<button class="jump-row" data-jump-sector="' + target.id + '"' + (disabledReason ? " disabled" : "") +
+        ' title="' + (disabledReason || ("Jump to " + target.name + "; lands at hex " + landingCoord)) + '"' +
         ' aria-label="Jump to ' + target.name + ', lands at hex ' + landingCoord + '">' +
         '<span class="jump-dir" aria-hidden="true">' + direction + '</span>' +
         '<span class="jump-main">' +
@@ -1513,7 +1695,128 @@ function fleetTabHTML(row, col) {
       '</button>'
     );
   }).join("");
+  return {
+    gates: gates,
+    gateReady: gateReady,
+    jumpCost: jumpCost,
+    localJumpEnergy: localJumpEnergy,
+    canAffordJump: canAffordJump,
+    gateOps: gateOps,
+    canJumpOps: canJumpOps,
+    fleet: fleet,
+    selectedCount: selectedCount,
+    disabledReason: disabledReason,
+    neighbors: neighbors,
+    jumpRows: jumpRows
+  };
+}
 
+function gateJumpSheetHTML(sectorId, row, col) {
+  const sector = getSector(sectorId);
+  if (!sector) return '<div class="slot-lock-note"><span>🌀</span><span>No sector is selected.</span></div>';
+  const info = fleetGateJumpContext(sector, row, col);
+  const coord = (row + 1) + ":" + (col + 1);
+  const gateCoords = info.gates.map(function (gate) {
+    const gatePos = parseHexKey(gate.key);
+    return (gatePos.row + 1) + ":" + (gatePos.col + 1);
+  });
+  const gateLabel = gateCoords.length
+    ? gateCoords[0] + (gateCoords.length > 1 ? " +" + (gateCoords.length - 1) : "")
+    : "NONE";
+  const parts = [];
+  parts.push(
+    '<div class="gate-jump-hero">' +
+      '<span class="gate-jump-icon" aria-hidden="true">🌀</span>' +
+      '<span class="gate-jump-main">' +
+        '<span class="gate-jump-title">' + (info.gateReady ? "GATE JUMP" : "GATE LOCKED") + '</span>' +
+        '<span class="gate-jump-meta">HEX ' + coord + ' · GATE ' + gateLabel + ' · ' + info.selectedCount +
+          (info.selectedCount === 1 ? " SHIP SELECTED" : " SHIPS SELECTED") + ' · ' + info.jumpCost + ' ⚡ EACH</span>' +
+      '</span>' +
+      '<span class="gate-jump-ops' + (info.gateReady && info.canJumpOps ? "" : " bad") + '">' +
+        (info.gateReady ? info.gateOps.left + " / " + info.gateOps.cap + " OPS" : "LOCKED") + '</span>' +
+    '</div>'
+  );
+  if (!info.gateReady) {
+    parts.push('<div class="slot-lock-note"><span>🌀</span><span>' + gateLockMessage(sector) + '</span></div>');
+    return parts.join("");
+  }
+  if (!info.fleet.length) {
+    parts.push('<div class="slot-lock-note"><span>🛰️</span><span>No ships are stationed in this hex. Select ships in another fleet first.</span></div>');
+    return parts.join("");
+  }
+  if (!info.selectedCount) {
+    parts.push('<div class="gate-jump-hint">Select at least one ship in the roster, then open Gate Jump again.</div>');
+  }
+  if (!info.canJumpOps) {
+    parts.push('<div class="slot-lock-note"><span>🌀</span><span>This sector\'s gates have spent every jump op this turn. End the turn to reset, or research Gate Throughput to raise the limit.</span></div>');
+  } else if (!info.canAffordJump) {
+    parts.push('<div class="slot-lock-note"><span>⚡</span><span>Not enough energy in ' + sector.name + ' for a jump. Need ' + info.jumpCost + ' ⚡, have ' + formatAmount(info.localJumpEnergy) + '.</span></div>');
+  }
+  parts.push('<div class="sheet-section"><h3>DESTINATIONS</h3><div class="jump-list">' + info.jumpRows + '</div></div>');
+  parts.push('<p class="sheet-note">Each jump burns the origin sector\'s energy and lands on the destination lane\'s labelled hex. Jumping clears the queued route and stands down patrol on the ships that leave.</p>');
+  return parts.join("");
+}
+
+/* The four actions share one grid and one height. SELECT ALL lives in the
+   roster header so every button in the dock is a true fleet action. */
+function fleetActionDockHTML(row, col) {
+  const sector = getCurrentSector();
+  const fleet = getFleetAt(row, col);
+  const selectedIds = state.ui.shipSelection.filter(function (id) {
+    return fleet.some(function (ship) { return ship.id === id; });
+  });
+  const selectedCorvettes = fleet.filter(function (ship) {
+    return selectedIds.indexOf(ship.id) !== -1 && SHIP_TYPES[ship.type] && SHIP_TYPES[ship.type].military;
+  });
+  const canSetPatrol = selectedCorvettes.some(function (ship) { return !ship.patrol; });
+  const canStandDown = selectedCorvettes.some(function (ship) { return !!ship.patrol; });
+  const canMove = selectedIds.length > 0;
+  const canOpenJump = fleet.length > 0 && !!sector;
+  const moveTitle = canMove
+    ? "Choose a destination on the sector map"
+    : "Select at least one ship first.";
+  const patrolTitle = canSetPatrol
+    ? "Set the selected corvettes on patrol"
+    : "Select a corvette that is not already patrolling.";
+  const standDownTitle = canStandDown
+    ? "Stand the selected patrol down"
+    : "Select a corvette that is patrolling.";
+  return (
+    '<div class="fleet-dock-grid">' +
+      '<button type="button" class="fleet-action-btn primary move" data-fleet-move' +
+        (canMove ? "" : " disabled") + ' title="' + moveTitle + '">MOVE</button>' +
+      '<button type="button" class="fleet-action-btn gate" data-fleet-jump-menu' +
+        (canOpenJump ? "" : " disabled") + ' title="Choose a system to jump to">GATE JUMP</button>' +
+      '<button type="button" class="fleet-action-btn patrol" data-fleet-patrol' +
+        (canSetPatrol ? "" : " disabled") + ' title="' + patrolTitle + '">PATROL</button>' +
+      '<button type="button" class="fleet-action-btn stand-down" data-fleet-stand-down' +
+        (canStandDown ? "" : " disabled") + ' title="' + standDownTitle + '">STAND DOWN</button>' +
+    '</div>'
+  );
+}
+
+function fleetTabHTML(row, col) {
+  const sector = getCurrentSector();
+  const fleet = getFleetAt(row, col);
+  const anomaly = getAnomalyAt(row, col);
+  const anomalySection = anomaly && isAnomalyVisible(anomaly) ? anomalySectionHTML(anomaly) : "";
+  /* The fleet tab of a defended hex has no local readout when its patrol is
+     firing into a neighbouring hostile hex; use the engagement lookup so the
+     forecast callout appears on both sides of a ranged fight. */
+  const battle = sector ? getBattleInvolvingHex(sector.id, row, col) : null;
+  const battleSection = battle ? battleCalloutHTML(battle, { row: row, col: col }) : "";
+  const summary = fleetSummaryHTML(fleet, sector, row, col);
+  if (!fleet.length) {
+    return summary + battleSection + anomalySection +
+      '<div class="fleet-empty">No ships are stationed in this hex.</div>';
+  }
+
+  const selectedIds = state.ui.shipSelection.filter(function (id) {
+    return fleet.some(function (ship) { return ship.id === id; });
+  });
+  const selectedCount = selectedIds.length;
+  const allSelected = selectedCount === fleet.length;
+  const yardOpen = !!sector && getSectorSpaceports(sector.id).length > 0;
   const rows = fleet.map(function (ship) {
     const type = SHIP_TYPES[ship.type];
     if (!type) return "";
@@ -1528,7 +1831,7 @@ function fleetTabHTML(row, col) {
     } else if (ship.type === "science") {
       roleChip = '<span class="ship-stat survey-stat">🔭 SURVEY</span>';
     }
-    const hasOrder = !!(ship.path && ship.path.length && ship.pathSectorId === sector.id);
+    const hasOrder = !!(ship.path && ship.path.length && ship.pathSectorId === (sector ? sector.id : null));
     let orderChip = "";
     if (hasOrder) {
       const destination = parseHexKey(ship.path[ship.path.length - 1]);
@@ -1545,7 +1848,7 @@ function fleetTabHTML(row, col) {
       if (!away) {
         patrolChip = '<span class="ship-order-chip patrol-chip">🛡 PATROL R' + radius + '</span>';
       } else {
-        const status = getShipPatrolStatus(ship, sector.id, row, col);
+        const status = sector ? getShipPatrolStatus(ship, sector.id, row, col) : "";
         const label = status === "engaging" ? "ENGAGED"
           : status === "intercepting" ? "INTERCEPT" : "RETURN";
         patrolChip = '<span class="ship-order-chip patrol-chip patrol-away-chip">🛡 ' + label +
@@ -1553,94 +1856,70 @@ function fleetTabHTML(row, col) {
       }
     }
     return (
-      '<button class="ship-row' + (selected ? " selected" : "") + (ship.patrol ? " patrolling" : "") + '" data-ship-id="' + ship.id + '" aria-pressed="' + (selected ? "true" : "false") + '">' +
-        '<span class="ship-row-icon ship-icon-' + ship.type + '" aria-hidden="true">' + type.emoji + "</span>" +
-        '<span class="ship-row-main">' +
-          '<span class="ship-row-name">' + ship.name + "</span>" +
-          '<span class="ship-row-meta">' + type.name + " · " + type.role + "</span>" +
-          '<span class="ship-row-stats">' +
-            roleChip +
-            '<span class="ship-stat' + (damaged ? " damaged" : "") + '">🛡 <b>' + hull + '</b>/' + hullMax + ' HULL</span>' +
-            '<span class="ship-stat speed">➜ <b>' + getShipSpeed(ship) + '</b> SPD</span>' +
-            '<span class="ship-stat power">✦ <b>' + getShipPower(ship) + '</b> PWR</span>' +
-            (getShipInstalledTotalLevels(ship)
-              ? '<span class="ship-stat refit">⬆ <b>' + getShipInstalledTotalLevels(ship) + '</b>/' +
-                getShipUpgradeTotalLevels(ship.type) + ' REFITS</span>'
-              : "") +
+      '<div class="ship-card' + (selected ? " selected" : "") + (ship.patrol ? " patrolling" : "") + '">' +
+        '<button type="button" class="ship-row" data-ship-id="' + ship.id + '" aria-pressed="' + (selected ? "true" : "false") + '">' +
+          '<span class="ship-row-icon ship-icon-' + ship.type + '" aria-hidden="true">' + type.emoji + "</span>" +
+          '<span class="ship-row-main">' +
+            '<span class="ship-row-name">' + ship.name + "</span>" +
+            '<span class="ship-row-meta">' + type.name + " · " + type.role + "</span>" +
+            '<span class="ship-row-stats">' +
+              roleChip +
+              '<span class="ship-stat' + (damaged ? " damaged" : "") + '">🛡 <b>' + hull + '</b>/' + hullMax + ' HULL</span>' +
+              '<span class="ship-stat speed">➜ <b>' + getShipSpeed(ship) + '</b> SPD</span>' +
+              '<span class="ship-stat power">✦ <b>' + getShipPower(ship) + '</b> PWR</span>' +
+              (getShipInstalledTotalLevels(ship)
+                ? '<span class="ship-stat refit">⬆ <b>' + getShipInstalledTotalLevels(ship) + '</b>/' +
+                  getShipUpgradeTotalLevels(ship.type) + ' REFITS</span>'
+                : "") +
+            "</span>" +
+            orderChip +
+            patrolChip +
           "</span>" +
-          orderChip +
-          patrolChip +
-        "</span>" +
-        '<span class="ship-check" aria-hidden="true">✓</span>' +
-      "</button>"
+          '<span class="ship-check" aria-hidden="true">✓</span>' +
+        "</button>" +
+        (yardOpen ? shipYardActionsHTML(ship, sector.id) : "") +
+      "</div>"
     );
   }).join("");
 
   return (
-    anomalySection +
+    summary +
     battleSection +
-    patrolSection +
-    '<div class="fleet-summary-card">' +
-      '<div class="fleet-emblem fleet-emblem-' + fleetIconKey + '" aria-hidden="true">' + getFleetIconEmoji(fleet) + '</div>' +
-      '<div class="fleet-summary-main">' +
-        '<span class="kicker">LOCAL FLEET</span>' +
-        '<h2>' + fleet.length + (fleet.length === 1 ? " SHIP" : " SHIPS") + '</h2>' +
-        '<span class="fleet-composition">' + composition + '</span>' +
-      '</div>' +
-      '<div class="fleet-stat-stack">' +
-        '<span class="fleet-stat">⚔ <b>' + stats.attack + '</b> ATK</span>' +
-        '<span class="fleet-stat hull">🛡 <b>' + stats.hull + '</b>/' + stats.hullMax + '</span>' +
-        '<span class="fleet-stat power">✦ <b>' + stats.power + '</b> PWR</span>' +
-      '</div>' +
-    '</div>' +
+    anomalySection +
     '<div class="fleet-section">' +
-      '<div class="fleet-section-head"><h3>SHIP ROSTER</h3><span class="fleet-selected-count">' +
-        (selectedCount ? selectedCount + " OF " + fleet.length + " SELECTED" : "TAP SHIPS TO SELECT") +
-      '</span></div>' +
+      '<div class="fleet-section-head fleet-roster-head">' +
+        '<h3>SHIP ROSTER</h3>' +
+        '<div class="fleet-roster-side">' +
+          '<span class="fleet-selected-count">' +
+            (selectedCount ? selectedCount + " OF " + fleet.length + " SELECTED" : "TAP SHIPS TO SELECT") +
+          '</span>' +
+          '<button type="button" class="fleet-select-all" data-fleet-select-all>' +
+            (allSelected ? "CLEAR" : "SELECT ALL") + '</button>' +
+        '</div>' +
+      '</div>' +
       '<div class="ship-list">' + rows + '</div>' +
-    '</div>' +
-    drydockSection +
-    '<div class="fleet-actions">' +
-      '<button class="secondary-btn" data-fleet-select-all>' + (allSelected ? "CLEAR" : "SELECT ALL") + '</button>' +
-      '<button class="primary-btn" data-fleet-move' + (selectedCount ? "" : " disabled") + '>' +
-        (selectedCount ? "MOVE " + selectedCount + (selectedCount === 1 ? " SHIP" : " SHIPS") : "SELECT SHIPS TO MOVE") +
-      '</button>' +
-    '</div>' +
-    '<div class="fleet-patrol-actions">' +
-      '<button class="secondary-btn patrol-order" data-fleet-patrol' + (canSetPatrol ? "" : " disabled") + '>' +
-        (selectedCorvettes.length ? "SET PATROL" : "SELECT A CORVETTE") +
-      '</button>' +
-      '<button class="secondary-btn patrol-stand-down" data-fleet-stand-down' + (canStandDown ? "" : " disabled") + '>' +
-        (selectedCorvettes.length ? "STAND DOWN" : "NO PATROL SELECTED") +
-      '</button>' +
-    '</div>' +
-    (gateReady
-      ? '<div class="fleet-section jump-section">' +
-          '<div class="fleet-section-head"><h3>GATE JUMP</h3><span class="fleet-selected-count' +
-            (canJumpOps ? "" : " text-bad") + '">' +
-            (canJumpOps
-              ? gateOps.left + " / " + gateOps.cap + " OPS LEFT"
-              : "NO JUMP OPS LEFT") +
-          '</span></div>' +
-          '<div class="jump-list">' + jumpRows + '</div>' +
-          '<p class="planet-footnote">Each gate jump burns ' + jumpCost + ' ⚡ from the ledger of this sector and lands on the target sector\'s labelled lane hex. Jumping clears any queued hex route and stands down patrol on the ships that leave. Every operational gate in this sector allows ' + gateOps.perGate +
-            (gateOps.perGate === 1 ? " fleet jump" : " fleet jumps") + ' per turn (' + gateOps.gates +
-            (gateOps.gates === 1 ? " gate" : " gates") + ' here, ' + gateOps.used + ' ops used); the counter resets when the turn ends.</p>' +
-          (canAffordJump ? "" : '<div class="slot-lock-note"><span>⚡</span><span>Not enough energy in ' + (sector ? sector.name : "this sector") + ' for a jump. Need ' + jumpCost + ' ⚡, have ' + formatAmount(localJumpEnergy) + '.</span></div>') +
-          (canJumpOps ? "" : '<div class="slot-lock-note"><span>🌀</span><span>This sector\'s gates have spent every jump op this turn. End the turn to reset, or research Gate Throughput to raise the limit.</span></div>') +
-        '</div>'
-      : '<div class="fleet-section jump-section">' +
-          '<div class="fleet-section-head"><h3>GATE JUMP</h3><span class="fleet-selected-count">LOCKED</span></div>' +
-          '<div class="slot-lock-note"><span>🌀</span><span>' + gateLockMessage(structure) + '</span></div>' +
-        '</div>') +
-    '<p class="fleet-note">Tap ships to build a movement group. In the sector map, tap a hex to order it as the final destination, or long-press a hex to send one of its ships without opening its dossier. While a route is pending, hold hexes to add ordered stops and tap the final hex to close the journey. Each ship travels up to its speed in hexes per turn. A patrolling corvette holds its station, flies at a hostile inside its 1-hex zone and fights it in the hostile hex, then returns; the zone never moves and protects its hexes from raids. Moving or jumping cancels patrol. Gate jumps cost ' + jumpCost + ' ⚡, are only available at an operational gate, and land on the destination lane\'s labelled hex.</p>'
+    '</div>'
   );
 }
+
+function hideFleetActionDock() {
+  if (!els.fleetActionDock) return;
+  els.fleetActionDock.innerHTML = "";
+  els.fleetActionDock.classList.add("hidden");
+  els.fleetActionDock.setAttribute("aria-hidden", "true");
+}
+
 function renderPlanet() {
   const selectedKey = state.ui.selectedHex;
-  if (!selectedKey) return;
+  if (!selectedKey) {
+    hideFleetActionDock();
+    return;
+  }
   const pos = parseHexKey(selectedKey);
-  if (!isInsideSector(pos.row, pos.col)) return;
+  if (!isInsideSector(pos.row, pos.col)) {
+    hideFleetActionDock();
+    return;
+  }
   const charted = isHexExplored(pos.row, pos.col);
   const system = charted ? getSystemAtHex(pos.row, pos.col) : null;
   const anomaly = charted ? getAnomalyAt(pos.row, pos.col) : null;
@@ -1689,4 +1968,12 @@ function renderPlanet() {
   els.planetContent.innerHTML = tab === "fleet"
     ? fleetTabHTML(pos.row, pos.col)
     : worldTabHTML(system, charted, pos.row, pos.col);
+
+  if (tab === "fleet") {
+    els.fleetActionDock.innerHTML = fleetActionDockHTML(pos.row, pos.col);
+    els.fleetActionDock.classList.remove("hidden");
+    els.fleetActionDock.setAttribute("aria-hidden", "false");
+  } else {
+    hideFleetActionDock();
+  }
 }

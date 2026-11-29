@@ -106,34 +106,44 @@ const CONFIG = {
     unlockCost: { energy: 5, minerals: 8 }
   },
   /* ---------- colony economy ----------
-     Every colony owns three connected numbers: population (P), energy and
-     minerals. The formulas below are intentionally the only place the
-     balance lives; core/colony-economy.js reads them.
+     Population (P) is split into four specializations and housed by the
+     population buildings the player raises inside the population menu. The
+     formulas below are intentionally the only place the balance lives;
+     core/colony-economy.js reads them.
 
        E_required = P ^ energyExponent
-       H          = M_spent ^ housingExponent
-       H_deficit  = max(0, P - H)
+       housing    = Σ housing of every completed population building
+       H_deficit  = max(0, P - housing)
        h          = H_deficit / P
        G          = E_spent / E_required
-       F          = happinessMax * min(1, G) * max(0, 1 - h)
-       overE      = max(0, E_spent / E_required - 1)
-       overH      = max(0, M_spent / M_required - 1)
-       M          = 1 + ((overE + overH) / 2) * (growthMultiplierMax - 1)
-       growth     = P * baseGrowthRate * (F / happinessMax) * M
+       F          = clamp(F_max × min(1, G) × max(0, 1 − h) + theaterBonus,
+                         0, F_max)
+       overE      = max(0, E_spent / E_required − 1)
+       M          = 1 + (overE / (maxPercent/100 − 1)) × (growthMultiplierMax − 1)
+       X          = P × baseGrowthRate × (F / F_max) × M
 
-     Maintenance is requested as a percentage of the full requirement. The
-     first 100% satisfies happiness; extra energy and housing above 100%
-     do not raise happiness, but add to the growth multiplier M. At 200%
-     on both lines M reaches growthMultiplierMax (2x). The sector ledger
-     caps the actual spend, so an under-funded colony loses fulfillment and
-     growth bonus instead of running a negative balance. The sector's other
-     upkeep is paid after population maintenance.
+     X is the EXPECTED number of new people next turn. Each completed
+     population building rolls its own share of X: its housing divided by the
+     colony's total housing. The roll is a bag of samplingBagSize units drawn
+     without replacement, one bag per building, refilled when that building
+     adds a person. A building that rolls a success adds one person of its own
+     specialization (Housing Block → generic workers, Academia → scientists,
+     Engineering School → engineers, Schola Iuris → bureaucrats). Whole
+     expected people above 1 are guaranteed, with the remainder rolled.
 
-     A new colony starts at startingPopulation.colony (enough to operate a
-     level-1 facility). The capital starts at startingPopulation.home and
-     opens with startingFacilities already built, in slot order. Those are
-     ordinary level-1 buildings: they still need a crew and the level-1
-     population gate. All of it is part of the same central balance block. */
+     Energy maintenance is the only standing percentage: 100% satisfies
+     happiness, extra energy up to maxPercent adds the growth multiplier. The
+     sector ledger caps the actual spend, so an under-funded colony loses
+     fulfillment and growth bonus instead of running a negative balance.
+     Housing investment no longer exists; minerals pay for population
+     buildings, and the buildings decide housing and specialization.
+
+     A new colony starts at startingPopulation.colony and opens with the
+     population buildings in startingPopulationBuildings already standing. The
+     capital starts at startingPopulation.home and opens with
+     startingFacilities already built, in slot order. Those are ordinary
+     level-1 buildings: they still need a crew and the level-1 population
+     gate. All of it is part of the same central balance block. */
   economy: {
     startingPopulation: { home: 3, colony: 5 },
     /* Built on the capital before the first turn, in slot order. With the
@@ -143,11 +153,16 @@ const CONFIG = {
       { type: "power", level: 1 },
       { type: "mine", level: 1 }
     ],
+    /* Population buildings placed in the first population blocks of every new
+       colony (capital included). One Housing Block houses the opening 3–5
+       people, so a fresh world starts at full housing and can grow. */
+    startingPopulationBuildings: ["housing"],
     population: {
       baseGrowthRate: 0.05,
       energyExponent: 1.1,
-      housingExponent: 0.9,
-      happinessMax: 100
+      happinessMax: 100,
+      /* One bag per population building, drawn without replacement. */
+      samplingBagSize: 100
     },
     /* UI copy only: the formula produces the number, the tier names it. */
     happinessTiers: [
@@ -162,8 +177,7 @@ const CONFIG = {
       maxPercent: 200,
       stepPercent: 10,
       growthMultiplierMax: 2,
-      defaultEnergyPercent: 100,
-      defaultMineralsPercent: 100
+      defaultEnergyPercent: 100
     },
     /* Automatic workforce distribution. Round robin hands one worker to
        each eligible facility in turn, so 3 people across two 4-worker

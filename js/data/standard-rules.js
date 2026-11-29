@@ -117,11 +117,14 @@ const STANDARD_RULES = {
           "level": 1
         }
       ],
+      "startingPopulationBuildings": [
+        "housing"
+      ],
       "population": {
         "baseGrowthRate": 0.05,
         "energyExponent": 1.05,
-        "housingExponent": 0.9,
-        "happinessMax": 100
+        "happinessMax": 100,
+        "samplingBagSize": 100
       },
       "happinessTiers": [
         {
@@ -155,8 +158,7 @@ const STANDARD_RULES = {
         "maxPercent": 200,
         "stepPercent": 10,
         "growthMultiplierMax": 2,
-        "defaultEnergyPercent": 100,
-        "defaultMineralsPercent": 100
+        "defaultEnergyPercent": 100
       },
       "workforce": {
         "defaultStrategy": "roundRobin",
@@ -512,7 +514,7 @@ const STANDARD_RULES = {
         "name": "Gate",
         "emoji": "🌀",
         "desc": "A stable intersector corridor. Fleets can jump to nearby sectors.",
-        "effect": "Allows gate jumps from this hex.",
+        "effect": "Allows gate jumps from this sector.",
         "cost": {
           "minerals": 6
         },

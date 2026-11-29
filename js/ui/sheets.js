@@ -1,5 +1,6 @@
 /* ============================================================
-   BOTTOM SHEET — open/close state, drag-to-dismiss and the population menu
+   BOTTOM SHEET — open/close state, drag-to-dismiss, the population menu,
+   the production slot list and the building detail sheet
    ============================================================ */
 
 let sheetDrag = null;
@@ -14,7 +15,9 @@ function showSheet(options) {
     /* The quick-move picker remembers which hex it was opened for, so a row
        can hand its ship to the map without reading the current selection. */
     hexKey: options.hexKey || null,
-    sectorId: options.sectorId || null
+    sectorId: options.sectorId || null,
+    /* Which subtab a multi-section sheet (the population menu) is showing. */
+    subtab: options.subtab || null
   };
   els.sheet.dataset.kind = options.kind || "default";
   els.sheetKicker.textContent = options.kicker || "DETAILS";
@@ -102,6 +105,37 @@ function openQuickMoveSheet(ships, hexKeyValue, sectorId) {
   });
 }
 
+/* The small i on LOCAL FLEET opens this read-only breakdown. */
+function openPatrolCoverageSheet(sectorId, row, col) {
+  if (state.phase !== "actions") return;
+  const sector = getSector(sectorId);
+  if (!sector || typeof row !== "number" || typeof col !== "number") return;
+  showSheet({
+    kind: "patrol-coverage",
+    sectorId: sector.id,
+    kicker: "LOCAL FLEET · HEX " + (row + 1) + ":" + (col + 1),
+    title: "Patrol coverage",
+    body: patrolCoverageSheetHTML(sector.id, row, col)
+  });
+}
+
+/* The GATE JUMP dock button is a launcher: the sheet owns the destination
+   list, the ops budget and the selected-ship count. */
+function openGateJumpSheet() {
+  if (state.phase !== "actions" || !state.ui.selectedHex) return;
+  const sector = getCurrentSector();
+  if (!sector) return;
+  const pos = parseHexKey(state.ui.selectedHex);
+  showSheet({
+    kind: "gate-jump",
+    sectorId: sector.id,
+    hexKey: state.ui.selectedHex,
+    kicker: "FLEET OPERATIONS · " + sector.name.toUpperCase(),
+    title: "Gate jump",
+    body: gateJumpSheetHTML(sector.id, pos.row, pos.col)
+  });
+}
+
 function openEventDeckSheet() {
   if (state.phase === "start" || state.phase === "ended") return;
   showSheet({
@@ -152,37 +186,104 @@ function openPlanetDetails(systemId) {
   });
 }
 
-/* The population menu. Opened by the population card on a colony; its two
-   upkeep steppers live inside the sheet body. */
-function openPopulationSheet(systemId) {
+/* The population menu. Opened by the population card on a colony; it carries
+   the population, population-box and workforce subtabs. The active subtab is
+   part of the sheet state so a stepper or crew action can repaint in place. */
+function openPopulationSheet(systemId, subtab) {
+  if (state.phase !== "actions") return;
+  const system = getSystem(systemId);
+  if (!system || !system.colonized) return;
+  const active = subtab === "housing" || subtab === "workforce" ? subtab : "population";
+  showSheet({
+    kind: "population",
+    systemId: system.id,
+    subtab: active,
+    kicker: "COLONY POPULATION · " + system.name.toUpperCase(),
+    title: "Population",
+    body: populationSheetHTML(system, active)
+  });
+}
+
+/* The production box opens the full slot list. A completed slot then opens the
+   building sheet, where crews, specialists and auto substitution live. */
+function openProductionBuildingsSheet(systemId) {
   if (state.phase !== "actions") return;
   const system = getSystem(systemId);
   if (!system || !system.colonized) return;
   showSheet({
-    kind: "population",
+    kind: "buildings",
     systemId: system.id,
-    kicker: "COLONY POPULATION · " + system.name.toUpperCase(),
-    title: "Population",
-    body: populationSheetHTML(system)
+    kicker: "COLONY INDUSTRY · " + system.name.toUpperCase(),
+    title: "Production buildings",
+    body: productionBuildingsSheetHTML(system)
   });
 }
 
-/* A stepper press changes the colony policy, so the open sheet has to be
-   repainted too. The scroll position and the pressed stepper's focus are
-   preserved; a stepper that reaches its bound hands focus to its partner. */
-function refreshPopulationSheet() {
-  if (!state.ui.sheet || state.ui.sheet.kind !== "population") return;
-  const system = getSystem(state.ui.sheet.systemId);
-  if (!system || !system.colonized) {
+function openProductionBuildingSheet(systemId, slotIndex) {
+  if (state.phase !== "actions") return;
+  const system = getSystem(systemId);
+  if (!system || !system.colonized) return;
+  const slot = (system.slots || [])[slotIndex];
+  if (!slot || slot.underConstruction) return;
+  const def = BUILDINGS[slot.type];
+  if (!def) return;
+  showSheet({
+    kind: "building",
+    systemId: system.id,
+    slotIndex: slotIndex,
+    kicker: "PRODUCTION BUILDING · SLOT " + (slotIndex + 1),
+    title: def.name,
+    body: buildingDetailSheetHTML(system, slotIndex)
+  });
+}
+
+/* An empty population block opens this picker. It is a second sheet, so the
+   population menu is one BACK press away after the order. */
+function openHousingBuildSheet(systemId, blockIndex) {
+  if (state.phase !== "actions") return;
+  const system = getSystem(systemId);
+  if (!system || !system.colonized) return;
+  if (!isPopulationBlockBuildable(system, blockIndex)) return;
+  showSheet({
+    kind: "housing-build",
+    systemId: system.id,
+    slotIndex: blockIndex,
+    kicker: system.name.toUpperCase() + " · POPULATION BLOCK " + (blockIndex + 1),
+    title: "Raise a building",
+    body: housingBuildSheetHTML(system, blockIndex)
+  });
+}
+
+/* Repaint whichever multi-section sheet is open after an action. The scroll
+   position and the pressed stepper's focus are preserved; a stepper that
+   reaches its bound hands focus to its partner. */
+function refreshOpenSheet(options) {
+  const sheet = state.ui.sheet;
+  if (!sheet) return;
+  const system = getSystem(sheet.systemId);
+  if (sheet.systemId && (!system || !system.colonized)) {
     closeSheet();
     return;
   }
+  let body = null;
+  if (sheet.kind === "population") {
+    body = populationSheetHTML(system, sheet.subtab);
+  } else if (sheet.kind === "housing-build") {
+    body = housingBuildSheetHTML(system, sheet.slotIndex);
+  } else if (sheet.kind === "buildings") {
+    body = productionBuildingsSheetHTML(system);
+  } else if (sheet.kind === "building") {
+    body = buildingDetailSheetHTML(system, sheet.slotIndex);
+  } else {
+    return;
+  }
+  if (body == null) return;
   const active = typeof document !== "undefined" ? document.activeElement : null;
   const focusKey = active && active.getAttribute ? active.getAttribute("data-pop-upkeep") : null;
   const scrollTop = els.sheetBody.scrollTop;
-  els.sheetBody.innerHTML = populationSheetHTML(system);
-  els.sheetBody.scrollTop = scrollTop;
-  if (!focusKey || typeof els.sheetBody.querySelector !== "function") return;
+  els.sheetBody.innerHTML = body;
+  els.sheetBody.scrollTop = options && options.resetScroll ? 0 : scrollTop;
+  if (sheet.kind !== "population" || !focusKey || typeof els.sheetBody.querySelector !== "function") return;
   const axis = focusKey.split(":")[0];
   let next = els.sheetBody.querySelector('[data-pop-upkeep="' + focusKey + '"]');
   if (!next || next.disabled) {
@@ -195,6 +296,10 @@ function refreshPopulationSheet() {
       next.focus();
     }
   }
+}
+
+function refreshPopulationSheet() {
+  refreshOpenSheet();
 }
 
 function dragSheetCleanup() {

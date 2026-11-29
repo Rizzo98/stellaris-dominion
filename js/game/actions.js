@@ -1,5 +1,6 @@
 /* ============================================================
-   PLAYER ACTIONS — colonise, build, population upkeep and research
+   PLAYER ACTIONS — colonise, build, population upkeep, crew and specialist
+   posts, auto substitution and research
    These functions validate a choice, mutate state and repaint.
    ============================================================ */
 
@@ -26,14 +27,18 @@ function colonizeSystem(systemId) {
   system.slots = createPlanetSlots(system);
   system.unlockedBonusSlots = 0;
   system.maintenance = {
-    energy: economy.defaultEnergyPercent,
-    minerals: economy.defaultMineralsPercent
+    energy: economy.defaultEnergyPercent
   };
   system.workerStrategy = economy.defaultWorkerStrategy;
   system.workerOrders = {};
+  system.facilityCrews = {};
   system.economyReport = null;
-  system.growthProgress = 0;
   system.completedNow = false;
+  /* Every colony is founded with its starting population buildings (one
+     Housing Block by default) and an all-worker population mix. */
+  createStartingPopulationBlocks(system);
+  system.specializations = null;
+  initializeColonySpecializations(system);
   markHexExplored(system.row, system.col, system.sectorId);
   state.ui.selectedHex = hexKey(system.row, system.col);
   state.ui.selectedSystem = system.id;
@@ -50,6 +55,10 @@ function buildInSlot(systemId, slotIndex, type) {
   const system = getSystem(systemId);
   const def = BUILDINGS[type];
   if (!system || !def || !system.colonized) return;
+  if (def.populationBuilding) {
+    toast("Population buildings are raised from the population menu, not a production slot.");
+    return;
+  }
   if (!isSlotBuildable(system, slotIndex)) return;
   if (getSectorStock(system.sectorId, "minerals") < def.cost.minerals) {
     toast("Not enough minerals in " + (getSector(system.sectorId) || { name: "this sector" }).name + ".");
@@ -65,8 +74,12 @@ function buildInSlot(systemId, slotIndex, type) {
     underConstruction: true
   };
   system.completedNow = false;
+  const returnToBuildings = !!(state.ui.sheet && state.ui.sheet.kind === "build");
   closeSheet();
   renderAll();
+  if (returnToBuildings && typeof openProductionBuildingsSheet === "function") {
+    openProductionBuildingsSheet(system.id);
+  }
   const workers = getBuildingWorkers(type, builtLevel);
   const minPopulation = getBuildingMinPopulation(type, builtLevel);
   const levelName = getBuildingLevelName(type, builtLevel);
@@ -75,6 +88,46 @@ function buildInSlot(systemId, slotIndex, type) {
     ". Online next turn" +
     (workers ? " — it needs " + workers + (workers === 1 ? " worker" : " workers") : "") +
     (minPopulation ? " and a colony of at least " + minPopulation + "." : "."));
+}
+
+/* A population building lives in the population menu's block grid, not in a
+   production slot. The order is paid from the colony's sector, completes with
+   the next turn, and immediately returns the player to the population menu so
+   they can see the new block under construction. */
+function buildPopulationBuilding(systemId, blockIndex, type) {
+  if (state.phase !== "actions") return false;
+  const system = getSystem(systemId);
+  const def = getPopulationBuildingDef(type);
+  if (!system || !def || !system.colonized) return false;
+  if (!isPopulationBlockBuildable(system, blockIndex)) {
+    toast("That population block is already occupied.");
+    return false;
+  }
+  const sector = getSector(system.sectorId);
+  const sectorName = sector ? sector.name : "this sector";
+  const stock = getSectorStock(system.sectorId, "minerals");
+  const cost = def.cost && def.cost.minerals ? def.cost.minerals : 0;
+  if (stock < cost) {
+    toast("Need " + cost + " minerals in " + sectorName + " (" + formatAmount(Math.max(0, stock)) + " held).");
+    return false;
+  }
+  spendSectorCost(system.sectorId, { minerals: cost });
+  const blocks = getPopulationBlocks(system);
+  blocks[blockIndex] = {
+    type: type,
+    underConstruction: true,
+    bag: createPopulationBag()
+  };
+  system.completedNow = false;
+  renderAll();
+  if (typeof openPopulationSheet === "function") openPopulationSheet(system.id, "housing");
+  const housing = getBuildingHousing(type);
+  const specialization = def.specialization ? getSpecializationDef(def.specialization) : null;
+  const effect = housing > 0
+    ? " · +" + housing + " housing" + (specialization ? " · grows " + specialization.plural : "")
+    : " · +" + getBuildingHappiness(type) + " happiness";
+  toast(def.name + " under construction" + effect + ". Online next turn.");
+  return true;
 }
 
 /* Bonus slots are opened in order. The planet was generated with a fixed
@@ -94,9 +147,13 @@ function unlockPlanetSlot(systemId, slotIndex) {
     toast("Not enough resources in this sector.");
     return;
   }
+  const returnToBuildings = !!(state.ui.sheet && state.ui.sheet.kind === "buildings");
   system.unlockedBonusSlots = getUnlockedBonusSlots(system) + 1;
   system.completedNow = false;
   renderAll();
+  if (returnToBuildings && typeof openProductionBuildingsSheet === "function") {
+    openProductionBuildingsSheet(system.id);
+  }
   toast("Bonus building slot opened on " + system.name + ".");
 }
 
@@ -142,6 +199,7 @@ function upgradeBuilding(systemId, slotIndex) {
   slot.level = level + 1;
   system.completedNow = false;
   renderAll();
+  if (typeof refreshOpenSheet === "function") refreshOpenSheet();
   toast(def.name + " refitted to level " + slot.level + " · −" + cost.minerals + " ⛏.");
   return true;
 }
@@ -222,13 +280,11 @@ function repairShip(shipId) {
   return true;
 }
 
-/* The population menu's two steppers. Energy funds the population's power
-   draw, minerals fund its housing. Both are percentages of the full
-   requirement, charged to the colony's sector every turn. "housing" and
-   "sustenance" remain accepted as aliases so older callers and saves keep
-   working. */
+/* The population menu's one stepper. Energy funds the population's power
+   draw as a percentage of the full requirement, charged to the colony's
+   sector every turn. "sustenance" stays an accepted alias for older callers;
+   the retired "housing"/"minerals" axis now explains where housing moved. */
 function normalizeMaintenanceAxis(axis) {
-  if (axis === "housing") return "minerals";
   if (axis === "sustenance") return "energy";
   return axis;
 }
@@ -238,6 +294,10 @@ function adjustPopulationUpkeep(systemId, axis, delta) {
   const system = getSystem(systemId);
   if (!system || !system.colonized) return false;
   const normalized = normalizeMaintenanceAxis(axis);
+  if (normalized !== "energy") {
+    toast("Housing investment was replaced by population buildings. Build housing blocks, Academia, schools or a Schola in the population menu.");
+    return false;
+  }
   const result = adjustColonyMaintenance(system, normalized, delta);
   if (!result.ok) {
     toast(result.reason);
@@ -264,7 +324,86 @@ function adjustFacilityWorkers(systemId, slotIndex, delta) {
     return false;
   }
   renderAll();
+  if (typeof refreshOpenSheet === "function") refreshOpenSheet();
   toast("Crew reassigned on " + system.name + ": " + result.workers + " workers.");
+  return true;
+}
+
+/* Place one specialist on a production building. A full crew swaps out a
+   generic worker; an understaffed one opens a post. The explicit composition is
+   saved on the colony and the open sheet repaints in place. */
+function assignFacilitySpecialist(systemId, slotIndex, specializationId) {
+  if (state.phase !== "actions") return false;
+  const system = getSystem(systemId);
+  if (!system || !system.colonized) return false;
+  const result = changeFacilitySpecialistOrder(system, slotIndex, specializationId, 1);
+  if (!result.ok) {
+    toast(result.reason);
+    renderAll();
+    if (typeof refreshOpenSheet === "function") refreshOpenSheet();
+    return false;
+  }
+  renderAll();
+  if (typeof refreshOpenSheet === "function") refreshOpenSheet();
+  const slot = (system.slots || [])[slotIndex];
+  const building = slot && BUILDINGS[slot.type] ? BUILDINGS[slot.type].name : "the building";
+  toast(result.specialization.name + " assigned to " + building +
+    (result.swapped ? "; one common worker moved to the pool." : "; one more post is now filled."));
+  return true;
+}
+
+function removeFacilitySpecialist(systemId, slotIndex, specializationId) {
+  if (state.phase !== "actions") return false;
+  const system = getSystem(systemId);
+  if (!system || !system.colonized) return false;
+  const result = changeFacilitySpecialistOrder(system, slotIndex, specializationId, -1);
+  if (!result.ok) {
+    toast(result.reason);
+    renderAll();
+    if (typeof refreshOpenSheet === "function") refreshOpenSheet();
+    return false;
+  }
+  renderAll();
+  if (typeof refreshOpenSheet === "function") refreshOpenSheet();
+  const slot = (system.slots || [])[slotIndex];
+  const building = slot && BUILDINGS[slot.type] ? BUILDINGS[slot.type].name : "the building";
+  toast(result.specialization.name + " removed from " + building + " and returned to the colony pool.");
+  return true;
+}
+
+/* The per-building auto-substitution switch. While it is on, an idle matching
+   specialist replaces a generic worker in this building automatically. */
+function setFacilityAutoSubstitution(systemId, slotIndex, enabled) {
+  if (state.phase !== "actions") return false;
+  const system = getSystem(systemId);
+  if (!system || !system.colonized) return false;
+  const result = setFacilityAutoSubstituteOrder(system, slotIndex, enabled);
+  if (!result.ok) {
+    toast(result.reason);
+    renderAll();
+    if (typeof refreshOpenSheet === "function") refreshOpenSheet();
+    return false;
+  }
+  renderAll();
+  if (typeof refreshOpenSheet === "function") refreshOpenSheet();
+  toast(result.enabled
+    ? "Auto substitution on: matching specialists will replace common workers here."
+    : "Auto substitution off: this crew only changes when you assign it.");
+  return true;
+}
+
+function resetFacilityCrew(systemId, slotIndex) {
+  if (state.phase !== "actions") return false;
+  const system = getSystem(systemId);
+  if (!system || !system.colonized) return false;
+  const result = resetFacilityCrewOrder(system, slotIndex);
+  if (!result.ok) {
+    toast(result.reason);
+    return false;
+  }
+  renderAll();
+  if (typeof refreshOpenSheet === "function") refreshOpenSheet();
+  toast("This building is back on automatic crews.");
   return true;
 }
 
@@ -278,7 +417,7 @@ function setWorkerStrategy(systemId, strategyId) {
   if (system.workerStrategy === strategyId) return true;
   system.workerStrategy = strategyId;
   renderAll();
-  if (typeof refreshPopulationSheet === "function") refreshPopulationSheet();
+  if (typeof refreshOpenSheet === "function") refreshOpenSheet();
   toast(hasWorkerOrders(system)
     ? strategy.label + " selected. Reset crews to auto to apply it."
     : "Automatic crews: " + strategy.label + ".");
@@ -290,8 +429,9 @@ function resetFacilityWorkers(systemId) {
   const system = getSystem(systemId);
   if (!system || !system.colonized) return false;
   clearWorkerOrders(system);
+  clearFacilityCrewOrders(system);
   renderAll();
-  if (typeof refreshPopulationSheet === "function") refreshPopulationSheet();
+  if (typeof refreshOpenSheet === "function") refreshOpenSheet();
   toast("Workforce back on automatic " + getWorkerStrategyLabel(getWorkerStrategy(system)).toLowerCase() + ".");
   return true;
 }
@@ -418,7 +558,7 @@ function buildShipAtSpaceport(typeId) {
   spendSectorCost(sector.id, { minerals: cost });
   state.shipSerial = (state.shipSerial || 0) + 1;
   /* A hull laid down now launches with every researched refit already
-     installed; older hulls catch up in the fleet drydock. */
+     installed; older hulls catch up through the UPGRADE button on their fleet row. */
   const ship = createShip(typeId, {
     id: "ship-" + state.runId + "-built-" + state.shipSerial,
     name: type.name + " " + state.shipSerial,

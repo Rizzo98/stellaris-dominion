@@ -291,10 +291,16 @@ function run(code) {
   return vm.runInContext(code, context);
 }
 
-/* ---------- 1. the shipped standard is empty ---------- */
-eq(run("getRunStandardMeta()"), null, "the shipped standard has no metadata");
-eq(run("isRunStandardActive()"), false, "the shipped standard is inactive");
-eq(run("countRuleOverrides()"), 0, "the in-code tables are the default with no published standard");
+/* ---------- 1. the shipped standard is internally consistent ----------
+   The repository may ship no standard at all, or a published one with
+   metadata. Either way the live rules must equal the captured defaults, so a
+   fresh page starts with zero unpushed tweaks. */
+const shippedMeta = run("getRunStandardMeta()");
+ok(shippedMeta === null || (shippedMeta && typeof shippedMeta === "object"),
+  "the shipped standard metadata is absent or an object");
+ok(run("isRunStandardActive()") === !!shippedMeta,
+  "the shipped standard is active exactly when it carries metadata");
+eq(run("countRuleOverrides()"), 0, "the live tables are the captured default rulebook");
 
 /* ---------- 2. base64 and the generated standard file ---------- */
 const encoded = run('base64EncodeUtf8("città ✓ 日本")');

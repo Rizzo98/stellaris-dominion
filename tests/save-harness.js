@@ -187,10 +187,22 @@ function testSnapshotRoundTrip() {
     "const home = state.systems.find(function (system) { return system.home; });" +
     "home.population = 20;" +
     "home.maintenance.energy = 40;" +
-    "home.maintenance.minerals = 60;" +
+    "home.populationBlocks = [" +
+    "  { type: 'housing', underConstruction: false, bag: createPopulationBag() }," +
+    "  { type: 'housing', underConstruction: false, bag: createPopulationBag() }," +
+    "  { type: 'housing', underConstruction: false, bag: createPopulationBag() }," +
+    "  { type: 'housing', underConstruction: false, bag: createPopulationBag() }," +
+    "  { type: 'academia', underConstruction: true, bag: createPopulationBag() }," +
+    "  null" +
+    "];" +
+    "home.populationBlocks[0].bag = home.populationBlocks[0].bag.slice(0, 37);" +
+    "home.specializations = { worker: 18, scientist: 1, engineer: 1, bureaucrat: 0 };" +
     "home.workerStrategy = 'greedy';" +
     "home.workerOrders = { 0: 3, 1: 4 };" +
-    "home.growthProgress = 0.5;" +
+    "home.facilityCrews = {" +
+    "  0: { counts: { worker: 2, scientist: 0, engineer: 1, bureaucrat: 0 }, auto: false }," +
+    "  1: { counts: { worker: 4, scientist: 0, engineer: 0, bureaucrat: 0 }, auto: true }" +
+    "};" +
     "state.military.kills = 3;" +
     "state.military.battles = 2;" +
     "state.military.log.push({ turn: 6, text: 'Test dispatch' });" +
@@ -213,12 +225,13 @@ function testSnapshotRoundTrip() {
   ok(text.length > 10000, "the snapshot is a full JSON dump, not a bookmark (" + text.length + " bytes)");
   const raw = JSON.parse(text);
   eq(raw.format, "stellar-dominion-save", "the snapshot carries the save format id");
-  eq(raw.version, 3, "the snapshot carries the format version");
+  eq(raw.version, 4, "the snapshot carries the format version");
   eq(raw.state.turn, 7, "the turn is in the snapshot");
   ok(typeof raw.savedAt === "string" && raw.savedAt.length > 10, "the snapshot records when it was made");
-  ok(typeof raw.rngStreams.events === "number" && typeof raw.rngStreams.military === "number",
-    "both RNG stream positions are recorded");
-  ok(raw.state.rng === undefined && raw.state.military.rng === undefined,
+  ok(typeof raw.rngStreams.events === "number" && typeof raw.rngStreams.military === "number" &&
+    typeof raw.rngStreams.growth === "number",
+    "every RNG stream position is recorded");
+  ok(raw.state.rng === undefined && raw.state.military.rng === undefined && raw.state.growthRng === undefined,
     "the live RNG closures are not part of the JSON");
 
   const restored = restoreFromText(text);
@@ -241,6 +254,7 @@ function testSnapshotRoundTrip() {
   eq(restored.ui.mapLayers.charted, true, "layer preferences are restored");
   eq(restored.rng.getState(), raw.rngStreams.events, "the event stream resumes at the saved position");
   eq(restored.military.rng.getState(), raw.rngStreams.military, "the military stream resumes at the saved position");
+  eq(restored.growthRng.getState(), raw.rngStreams.growth, "the growth stream resumes at the saved position");
   const ship = restored.galaxy.sectors.find(function (sector) { return sector.id === "sec-core"; })
     .fleets["2,3"][0];
   eq(ship.hull, 3, "ship hull damage is saved");
@@ -248,10 +262,19 @@ function testSnapshotRoundTrip() {
   const restoredHome = restored.systems.find(function (system) { return system.home; });
   eq(restoredHome.population, 20, "the colony population is saved");
   eq(restoredHome.maintenance.energy, 40, "the energy maintenance percentage is saved");
-  eq(restoredHome.maintenance.minerals, 60, "the housing investment percentage is saved");
+  eq(restoredHome.maintenance.minerals, undefined, "the retired mineral policy is not restored");
   eq(restoredHome.workerStrategy, "greedy", "the automatic crew strategy is saved");
   eq(restoredHome.workerOrders[0], 3, "pinned worker orders are saved");
-  eq(restoredHome.growthProgress, 0.5, "banked population growth is saved");
+  eq(restoredHome.facilityCrews[0].counts.engineer, 1, "explicit specialist posts are saved");
+  eq(restoredHome.facilityCrews[0].auto, false, "the per-building auto-substitution flag is saved");
+  eq(restoredHome.facilityCrews[1].auto, true, "auto substitution remains on where it was on");
+  eq(restoredHome.growthProgress, undefined, "the old growth bank is gone");
+  eq(restoredHome.populationBlocks.length, 6, "the population block grid is saved");
+  eq(restoredHome.populationBlocks[0].bag.length, 37, "each block's sampling bag is saved");
+  eq(restoredHome.populationBlocks[4].type, "academia", "a construction site is saved");
+  eq(restoredHome.populationBlocks[4].underConstruction, true, "the construction state is saved");
+  eq(restoredHome.specializations.scientist, 1, "the specialization mix is saved");
+  eq(restoredHome.specializations.worker, 18, "the generic worker pool is saved");
 }
 
 /* ---------- RNG and event deck continuation ---------- */
@@ -411,6 +434,37 @@ function testTurnContinuation() {
   eq(run("state.turn"), 4, "the restored run advanced from turn 3 to turn 4");
 }
 
+/* ---------- v3 population migration ---------- */
+
+function testLegacyPopulationMigration() {
+  reset("militarist");
+  run("state.turn = 4;");
+  const raw = JSON.parse(snapshotText());
+  raw.version = 3;
+  delete raw.rngStreams.growth;
+  const home = raw.state.systems.find(function (system) { return system.home; });
+  home.population = 12;
+  home.maintenance = { energy: 100, minerals: 60 };
+  home.growthProgress = 0.5;
+  delete home.populationBlocks;
+  delete home.specializations;
+  context.__legacySave = raw;
+  run("state = restoreSaveSnapshot(__legacySave); state.phase = 'actions';");
+  const restored = run("state.systems.find(function (system) { return system.home; })");
+  eq(restored.population, 12, "the legacy population survives");
+  eq(restored.maintenance.energy, 100, "the legacy energy percentage survives");
+  eq(restored.maintenance.minerals, undefined, "the retired mineral percentage is dropped");
+  eq(restored.growthProgress, undefined, "the old growth bank is dropped");
+  eq(restored.populationBlocks[0].type, "housing", "a legacy colony gains a starting Housing Block");
+  ok(run("getColonyHousingCapacity(state.systems.find(function (system) { return system.home; }))") >= 12,
+    "the migration adds enough Housing Blocks to house the existing people");
+  eq(restored.specializations.worker, 12, "a legacy population becomes generic workers");
+  eq(restored.specializations.scientist, 0, "no legacy specialists are invented");
+  ok(typeof run("state.growthRng.getState()") === "number", "a migrated run gets a growth stream");
+  ok(run("getColonyHousingCapacity(state.systems.find(function (system) { return system.home; }))") >= 12,
+    "the migrated colony opens housed");
+}
+
 /* ---------- run ---------- */
 
 testSnapshotRoundTrip();
@@ -420,6 +474,7 @@ testEventPhaseRestore();
 testTransientUiReset();
 testValidation();
 testMetadataAndFileName();
+testLegacyPopulationMigration();
 testTurnContinuation();
 
 console.log("save-harness: " + checks + " checks passed");

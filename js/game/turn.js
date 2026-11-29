@@ -16,6 +16,13 @@ function completeConstruction() {
         system.completedNow = true;
       }
     });
+    (system.populationBlocks || []).forEach(function (block) {
+      if (block && block.underConstruction) {
+        block.underConstruction = false;
+        block.bag = createPopulationBag();
+        system.completedNow = true;
+      }
+    });
   });
   state.galaxy.sectors.forEach(function (sector) {
     Object.keys(sector.structures || {}).forEach(function (key) {
@@ -32,10 +39,11 @@ function completeConstruction() {
 
 /* Population growth is resolved after maintenance. applyColonyGrowth() reads
    the report banked by resolvePopulationMaintenance(); if no report exists
-   (a hand-built fixture or a direct harness call) it projects one. Fractions
-   carry between turns, so +0.5/turn gains a person every two turns. Growth is
-   never negative and there is no hard housing cap any more: a crowded colony
-   simply grows more slowly. */
+   (a hand-built fixture or a direct harness call) it projects one. Each
+   completed population building rolls its housing share of the expected
+   growth against its own sampling bag; a success adds one person of that
+   building's specialization. Growth is never negative and has no hard housing
+   cap: a crowded colony is simply less happy, so its expected growth falls. */
 function growPopulations() {
   state.systems.forEach(function (system) {
     if (!system.colonized) return;
@@ -192,9 +200,10 @@ function endTurn() {
   renderMap();
 
   // 1. Population maintenance is paid first, from the sector ledgers that
-  //    exist at the moment the turn closes. Each colony's energy supply and
-  //    housing investment are resolved against the same stock allocation, so
-  //    the preview the player saw is the bill that is paid.
+  //    exist at the moment the turn closes. Each colony's energy supply is
+  //    resolved against the same stock allocation, so the preview the player
+  //    saw is the bill that is paid. Housing is a building output and costs
+  //    no minerals here.
   const maintenanceReport = resolvePopulationMaintenance();
   state.lastMaintenance = maintenanceReport;
 
@@ -235,9 +244,9 @@ function endTurn() {
   advanceAnomalyStudies();
   if (state.phase === "ended") return;
 
-  // 6. Population grows at the rate the maintenance report resolved. New
-  //    workers staff facilities before production is calculated for the new
-  //    turn.
+  // 6. Population growth rolls each population block's share of the report's
+  //    expected people. New workers staff facilities before production is
+  //    calculated for the new turn.
   growPopulations();
 
   // 7. Produce resources. Energy and minerals are paid into each sector's

@@ -124,10 +124,9 @@ function createContext() {
         bonusSlots: 0,
         unlockedBonusSlots: 0,
         population: 5,
-        maintenance: { energy: 100, minerals: 100 },
+        maintenance: { energy: 100 },
         workerOrders: {},
         economyReport: null,
-        growthProgress: 0,
         foundedTurn: 1
       };
       const options = opts || {};
@@ -136,6 +135,25 @@ function createContext() {
       (options.buildings || []).forEach(function (building, index) {
         if (building) system.slots[index] = building;
       });
+      /* Fixtures get enough Housing Blocks to house their population at 100%.
+         A test that wants a deficit passes its own populationBlocks array. */
+      if (!Array.isArray(system.populationBlocks)) {
+        const blocks = createPopulationBlocks(system);
+        let capacity = 0;
+        for (let index = 0; index < blocks.length && capacity < getColonyPopulation(system); index += 1) {
+          blocks[index] = { type: "housing", underConstruction: false, bag: createPopulationBag() };
+          capacity += getBuildingHousing("housing");
+        }
+        system.populationBlocks = blocks;
+      }
+      if (!system.specializations) {
+        system.specializations = {
+          worker: getColonyPopulation(system),
+          scientist: 0,
+          engineer: 0,
+          bureaucrat: 0
+        };
+      }
       return system;
     }
     function useSystems(list) {
@@ -190,6 +208,9 @@ function testStartingColony() {
   eq(home.slots[1].level, 1, "the starter Mine is level 1");
   eq(home.slots[0].underConstruction, false, "the starter Power Plant is already built");
   eq(home.slots[1].underConstruction, false, "the starter Mine is already built");
+  eq(home.populationBlocks[0].type, "housing", "the capital opens with a Housing Block");
+  eq(context.getColonyHousingCapacity(home), 5, "the opening Housing Block houses five");
+  eq(context.getColonySpecializations(home).worker, 3, "the opening population is all workers");
 
   let plan = context.getWorkforcePlan(home);
   eq(plan.strategy, "roundRobin", "the capital starts on round robin");
@@ -503,45 +524,47 @@ function testFormulas() {
   const cfg = context.getEconomyConfig();
   eq(cfg.growthRate, 0.05, "the base growth rate is 5%");
   eq(cfg.energyExponent, 1.1, "energy scales at P^1.1");
-  eq(cfg.housingExponent, 0.9, "housing scales at M^0.9");
+  eq(cfg.samplingBagSize, 100, "each population block owns a bag of 100 units");
+  eq(typeof cfg.housingExponent, "undefined", "the mineral housing exponent is gone");
 
   near(context.getPopulationEnergyRequirement(10), Math.pow(10, 1.1), 1e-9,
     "E_required is P^1.1");
-  near(context.getRequiredHousingMinerals(10), Math.pow(10, 1 / 0.9), 1e-9,
-    "the full housing investment is P^(1/0.9)");
-  near(context.getHousingCapacity(5), Math.pow(5, 0.9), 1e-9, "H is M^0.9");
   eq(context.getPopulationEnergyRequirement(0), 0, "no population needs no energy");
-  eq(context.getRequiredHousingMinerals(0), 0, "no population needs no housing minerals");
 
-  const full = context.getColonyHappiness(12.5892541179, 12.9154966501, 10);
+  const full = context.getColonyHappiness(12.5892541179, 10, 10, 0);
   near(full.happiness, 100, 1e-6, "full energy and full housing are 100% happiness");
   eq(full.housingDeficit, 0, "full housing leaves no deficit");
   eq(full.normalizedHousingDeficit, 0, "the normalized deficit is zero");
 
-  const halfEnergy = context.getColonyHappiness(6.2946270589, 12.9154966501, 10);
+  const halfEnergy = context.getColonyHappiness(6.2946270589, 10, 10, 0);
   near(halfEnergy.happiness, 50, 1e-6, "half the energy is half the happiness");
   near(halfEnergy.energyFulfillment, 0.5, 1e-9, "G is 0.5");
 
-  const halfHousing = context.getColonyHappiness(12.5892541179, 5, 10);
-  near(halfHousing.housingCapacity, Math.pow(5, 0.9), 1e-9, "H uses the minerals spent");
-  near(halfHousing.normalizedHousingDeficit, (10 - Math.pow(5, 0.9)) / 10, 1e-9,
+  const halfHousing = context.getColonyHappiness(12.5892541179, 10, 5, 0);
+  near(halfHousing.housingCapacity, 5, 1e-9, "housing capacity is the buildings' housing");
+  near(halfHousing.normalizedHousingDeficit, 0.5, 1e-9,
     "h is the housing deficit over population");
-  near(halfHousing.happiness, 100 * (Math.pow(5, 0.9) / 10), 1e-9,
+  near(halfHousing.happiness, 50, 1e-9,
     "housing fulfillment multiplies happiness");
 
-  const excess = context.getColonyHappiness(100, 100, 10);
+  const excess = context.getColonyHappiness(100, 10, 20, 0);
   eq(excess.happiness, 100, "excess energy and housing never exceed 100");
   eq(excess.housingDeficit, 0, "excess housing leaves no deficit");
 
-  eq(context.getColonyHappiness(0, 0, 5).happiness, 0, "no energy and no housing is zero happiness");
-  eq(context.getColonyHappiness(0, 100, 0).happiness, 100, "an empty colony is trivially happy");
+  const theater = context.getColonyHappiness(6.2946270589, 10, 5, 10);
+  near(theater.happiness, 35, 1e-9, "a theater adds its happiness after the factors");
+  eq(context.getColonyHappiness(0, 10, 10, 10).happiness, 10,
+    "a theater still helps a colony with no energy");
+  eq(context.getColonyHappiness(0, 0, 0, 0).happiness, 100,
+    "an empty colony is trivially happy");
+  eq(context.getColonyHappiness(0, 5, 0, 0).happiness, 0, "no energy and no housing is zero happiness");
 
   near(context.getPopulationGrowthForHappiness(10, 100), 0.5, 1e-9,
-    "10 people at 100% happiness grow by 0.5");
+    "10 people at 100% happiness expect 0.5 growth");
   near(context.getPopulationGrowthForHappiness(10, 80), 0.4, 1e-9,
-    "10 people at 80% happiness grow by 0.4");
+    "10 people at 80% happiness expect 0.4 growth");
   near(context.getPopulationGrowthForHappiness(10, 50), 0.25, 1e-9,
-    "10 people at 50% happiness grow by 0.25");
+    "10 people at 50% happiness expect 0.25 growth");
   eq(context.getPopulationGrowthForHappiness(10, 0), 0, "0% happiness means no growth");
 }
 
@@ -551,30 +574,24 @@ function testGrowthMultiplier() {
   eq(cfg.maxGrowthMultiplier, 2, "the growth bonus caps at 2x");
   const p = 3;
   const e = context.getPopulationEnergyRequirement(p);
-  const m = context.getRequiredHousingMinerals(p);
-  near(context.getMaintenanceGrowthMultiplier(e, m, p), 1, 1e-9,
-    "100% on both lines is the normal rate");
-  near(context.getMaintenanceGrowthMultiplier(e * 2, m * 2, p), 2, 1e-9,
-    "200% on both lines doubles growth");
-  near(context.getMaintenanceGrowthMultiplier(e * 2, m, p), 1.5, 1e-9,
-    "200% energy and 100% housing is 1.5x");
-  near(context.getMaintenanceGrowthMultiplier(e, m * 2, p), 1.5, 1e-9,
-    "200% housing and 100% energy is 1.5x");
-  near(context.getMaintenanceGrowthMultiplier(e * 1.5, m * 1.5, p), 1.5, 1e-9,
-    "150% on both lines is 1.5x");
-  near(context.getMaintenanceGrowthMultiplier(0, 0, p), 1, 1e-9,
+  near(context.getMaintenanceGrowthMultiplier(e, p), 1, 1e-9,
+    "100% energy is the normal rate");
+  near(context.getMaintenanceGrowthMultiplier(e * 2, p), 2, 1e-9,
+    "200% energy doubles growth");
+  near(context.getMaintenanceGrowthMultiplier(e * 1.5, p), 1.5, 1e-9,
+    "150% energy is 1.5x");
+  near(context.getMaintenanceGrowthMultiplier(0, p), 1, 1e-9,
     "no maintenance never earns a bonus");
 
-  const system = context.testSystem({ id: "growth-bonus", population: 3, maintenance: { energy: 200, minerals: 200 } });
+  const system = context.testSystem({ id: "growth-bonus", population: 3, maintenance: { energy: 200 } });
   context.useSystems([system]);
   run("stock(100, 100)");
   let report = context.getColonyEconomy(system);
   near(report.baseGrowthAmount, 0.15, 1e-9, "base growth at three people is 0.15");
   near(report.growthMultiplier, 2, 1e-9, "the report carries the 2x multiplier");
-  near(report.growthAmount, 0.30, 1e-9, "the final growth is doubled");
-  eq(report.turnsToNextPop, 4, "0.30 per turn reaches a person in four turns");
+  near(report.growthAmount, 0.3, 1e-9, "the final growth is doubled");
   near(report.energyFunding, 200, 1e-9, "energy funding is the spent share");
-  near(report.mineralsFunding, 200, 1e-9, "housing funding is the spent share");
+  eq(report.canGrow, true, "overfunded energy still grows");
 
   run("stock(3, 3)");
   report = context.getColonyEconomy(system);
@@ -586,7 +603,7 @@ function testColonyReports() {
   const system = context.testSystem({
     id: "report",
     population: 10,
-    maintenance: { energy: 50, minerals: 100 }
+    maintenance: { energy: 50 }
   });
   context.useSystems([system]);
   run("stock(100, 100)");
@@ -594,54 +611,86 @@ function testColonyReports() {
   near(report.energyRequired, Math.pow(10, 1.1), 1e-9, "the report carries E_required");
   near(report.energySpent, Math.pow(10, 1.1) * 0.5, 1e-9, "50% energy buys half the requirement");
   near(report.energyFulfillment, 0.5, 1e-9, "G follows the percentage");
-  near(report.housingCapacity, 10, 1e-6, "100% housing buys full capacity");
+  near(report.housingCapacity, 10, 1e-6, "the fixture's two Housing Blocks house everybody");
   near(report.happiness, 50, 1e-6, "50% energy and full housing is 50% happiness");
-  near(report.growthAmount, 0.25, 1e-9, "growth is 10 × 5% × 50%");
+  near(report.growthAmount, 0.25, 1e-9, "expected growth is 10 × 5% × 50%");
   eq(report.canGrow, true, "the colony can grow");
   eq(report.growthBlockedBy, null, "nothing blocks growth");
+  eq(report.mineralsSpent, undefined, "the report has no mineral maintenance");
+  eq(report.populationGroups.worker, 10, "the opening mix is all generic workers");
 
-  system.maintenance = { energy: 100, minerals: 50 };
+  /* Half the housing: one Housing Block for ten people. */
+  system.populationBlocks = [
+    { type: "housing", underConstruction: false, bag: context.createPopulationBag() },
+    null, null, null, null, null
+  ];
+  system.maintenance = { energy: 100 };
   const housing = context.getColonyEconomy(system);
-  near(housing.mineralsSpent, Math.pow(10, 1 / 0.9) * 0.5, 1e-9,
-    "50% housing invests half the required minerals");
-  near(housing.normalizedHousingDeficit, (10 - housing.housingCapacity) / 10, 1e-9,
+  near(housing.housingCapacity, 5, 1e-9, "only the completed block counts");
+  near(housing.normalizedHousingDeficit, 0.5, 1e-9,
     "the report carries the normalized housing deficit");
-  near(housing.happiness, (housing.housingCapacity / 10) * 100, 1e-9,
+  near(housing.happiness, 50, 1e-9,
     "happiness is the housing factor times full energy");
 
-  run("stock(0, 0)");
-  system.maintenance = { energy: 100, minerals: 100 };
+  system.populationBlocks = [
+    { type: "housing", underConstruction: false, bag: context.createPopulationBag() },
+    { type: "housing", underConstruction: false, bag: context.createPopulationBag() },
+    null, null, null, null
+  ];
+  run("stock(0, 100)");
   const poor = context.getColonyEconomy(system);
   eq(poor.energySpent, 0, "no stock means no energy spent");
-  eq(poor.mineralsSpent, 0, "no stock means no minerals spent");
   eq(poor.happiness, 0, "no maintenance means no happiness");
   eq(poor.growthAmount, 0, "no happiness means no growth");
+  eq(poor.growthBlockedBy, "energy", "the report names the energy blocker");
 }
 
 function testGrowth() {
   const system = context.testSystem({ id: "growth", population: 10 });
-  system.economyReport = { growthAmount: 0.5, happiness: 100 };
-  system.growthProgress = 0.4;
-  context.applyColonyGrowth(system);
-  eq(system.population, 10, "half a person is banked, not rounded up");
-  near(system.growthProgress, 0.9, 1e-9, "the fraction carries between turns");
-  context.applyColonyGrowth(system);
-  eq(system.population, 11, "the banked fraction completes a person");
-  near(system.growthProgress, 0.4, 1e-9, "the leftover fraction carries");
+  context.useSystems([system]);
+  run("stock(100, 100); state.growthRng = function () { return 0.999; };");
+  system.economyReport = context.getColonyEconomy(system);
+  eq(context.formatGrowthAmount(system.economyReport.growthAmount), "0.5",
+    "ten happy people expect half a person");
+  /* 0.999 draws the top unit from a full 100-unit bag: a failure at 50%. */
+  let result = context.applyColonyGrowth(system);
+  eq(result.added, 0, "a failed roll adds nobody");
+  eq(system.population, 10, "the population is unchanged after a failure");
+  eq(system.populationBlocks[0].bag.length, 99, "the drawn unit leaves the block's bag");
+
+  run("state.growthRng = function () { return 0; };");
+  system.economyReport = context.getColonyEconomy(system);
+  result = context.applyColonyGrowth(system);
+  eq(result.added, 2, "both Housing Blocks roll their own success");
+  eq(system.population, 12, "the two successes raise the population by two");
+  eq(system.specializations.worker, 12, "the Housing Blocks grow generic workers");
+  eq(system.populationBlocks[0].bag.length, 100, "a success refills the bag");
+  eq(system.populationBlocks[1].bag.length, 100, "each block refills its own bag");
+
+  /* Whole people above 1 are guaranteed; the fraction is still rolled. */
+  system.population = 100;
+  system.specializations = { worker: 100, scientist: 0, engineer: 0, bureaucrat: 0 };
+  system.economyReport = { growthAmount: 5, housingCapacity: 10, populationBlocks: [
+    { index: 0, housing: 5, share: 0.5, specialization: "worker", underConstruction: false },
+    { index: 1, housing: 5, share: 0.5, specialization: "worker", underConstruction: false }
+  ] };
+  run("state.growthRng = function () { return 0.999; };");
+  result = context.applyColonyGrowth(system);
+  eq(result.added, 4, "two whole people per block are guaranteed");
+  eq(system.population, 104, "guaranteed whole people are added");
 
   system.population = 10;
-  system.growthProgress = 0;
-  system.economyReport = { growthAmount: 5, happiness: 100 };
-  context.applyColonyGrowth(system);
-  eq(system.population, 15, "large growth adds all of its whole people");
-  near(system.growthProgress, 0, 1e-9, "no fraction is left");
+  system.specializations = { worker: 10, scientist: 0, engineer: 0, bureaucrat: 0 };
+  system.economyReport = { growthAmount: 0, housingCapacity: 10, populationBlocks: [] };
+  result = context.applyColonyGrowth(system);
+  eq(result.added, 0, "zero expected growth adds nobody");
+  eq(system.population, 10, "the population is unchanged at zero growth");
 
-  system.population = 10;
-  system.growthProgress = 0;
-  system.economyReport = { growthAmount: 0, happiness: 0 };
-  context.applyColonyGrowth(system);
-  eq(system.population, 10, "zero happiness means zero growth");
-  eq(system.growthProgress, 0, "no progress is banked without growth");
+  system.populationBlocks = [null, null, null, null, null, null];
+  system.economyReport = { growthAmount: 5, housingCapacity: 0, populationBlocks: [] };
+  result = context.applyColonyGrowth(system);
+  eq(result.added, 0, "no housing means no block can grow");
+  eq(system.population, 10, "the population holds without housing");
 
   system.population = 10.9;
   eq(context.getColonyPopulation(system), 10, "population is read as a whole number");
@@ -653,43 +702,47 @@ function testMaintenancePolicy() {
   system.maintenance = undefined;
   let policy = context.getColonyMaintenancePolicy(system);
   eq(policy.energy, 100, "the default energy maintenance is 100%");
-  eq(policy.minerals, 100, "the default housing investment is 100%");
+  eq(typeof policy.minerals, "undefined", "there is no mineral maintenance policy");
 
-  system.maintenance = { energy: 250, minerals: -10 };
+  system.maintenance = { energy: 250 };
   policy = context.getColonyMaintenancePolicy(system);
   eq(policy.energy, 200, "percentages are clamped to 200");
-  eq(policy.minerals, 0, "percentages are clamped to 0");
 
-  system.maintenance = { energy: 200, minerals: 200 };
+  system.maintenance = { energy: -10 };
+  policy = context.getColonyMaintenancePolicy(system);
+  eq(policy.energy, 0, "percentages are clamped to 0");
+
+  system.maintenance = { energy: 200 };
   eq(context.getColonyMaintenanceChangeReason(system, "energy", 1),
     "At the maximum 200% maintenance.", "the plus stepper stops at 200");
-  system.maintenance = { energy: 100, minerals: 100 };
+  system.maintenance = { energy: 100 };
   eq(context.getColonyMaintenanceChangeReason(system, "energy", 1), null,
     "the plus stepper can cross 100");
-  system.maintenance = { energy: 0, minerals: 100 };
+  system.maintenance = { energy: 0 };
   eq(context.getColonyMaintenanceChangeReason(system, "energy", -1),
     "Already at 0% maintenance.", "the minus stepper stops at 0");
   eq(context.getColonyMaintenanceChangeReason(system, "nonsense", 1),
     "Unknown maintenance axis.", "an unknown axis is refused");
 
-  system.maintenance = { energy: 100, minerals: 100 };
+  system.maintenance = { energy: 100 };
   const lower = context.adjustColonyMaintenance(system, "energy", -1);
   eq(lower.ok, true, "a normal step is allowed");
   eq(system.maintenance.energy, 90, "the step is 10%");
-  eq(context.adjustColonyMaintenance(system, "minerals", -1).ok, true, "housing can step down too");
-  eq(system.maintenance.minerals, 90, "the mineral policy is independent");
+  eq(context.adjustColonyMaintenance(system, "minerals", -1).ok, false,
+    "the retired mineral axis cannot step");
 
   reset();
   const actionSystem = context.testSystem({ id: "action-policy", population: 5 });
-  actionSystem.maintenance = { energy: 100, minerals: 100 };
+  actionSystem.maintenance = { energy: 100 };
   context.useSystems([actionSystem]);
-  run("state.phase = 'actions';");
+  run("state.phase = 'actions'; toastMessages = [];");
   eq(context.adjustPopulationUpkeep("action-policy", "energy", -1), true,
     "the UI's energy stepper succeeds");
   eq(actionSystem.maintenance.energy, 90, "energy maintenance falls by 10%");
-  eq(context.adjustPopulationUpkeep("action-policy", "housing", -1), true,
-    "the legacy housing axis is an alias for minerals");
-  eq(actionSystem.maintenance.minerals, 90, "housing investment falls by 10%");
+  eq(context.adjustPopulationUpkeep("action-policy", "housing", -1), false,
+    "the retired housing axis is refused");
+  eq(context.adjustPopulationUpkeep("action-policy", "minerals", -1), false,
+    "the retired mineral axis is refused");
   eq(context.adjustPopulationUpkeep("action-policy", "sustenance", -1), true,
     "the legacy sustenance axis is an alias for energy");
   eq(actionSystem.maintenance.energy, 80, "energy maintenance falls again");
@@ -713,15 +766,15 @@ function testSectorAllocation() {
     "scarce energy is shared proportionally");
   near(allocations.byId["alloc-a"].energyFulfillment, 15 / (Math.pow(10, 1.1) + Math.pow(5, 1.1)), 1e-9,
     "the fulfillment ratio is the same for both colonies");
-  eq(allocations.minerals.spent > 0, true, "the sector spends its mineral stock too");
+  eq(allocations.minerals.spent, 0, "housing draws no minerals from the ledger");
   eq(run("getSectorStock('sec-core', 'energy')"), 15,
     "building the allocation does not mutate the ledger");
 
   const resolved = context.resolvePopulationMaintenance();
   eq(resolved.colonies, 2, "the turn summary counts both colonies");
   near(run("getSectorStock('sec-core', 'energy')"), 0, 1e-9, "energy is paid up to the stock");
-  near(run("getSectorStock('sec-core', 'minerals')"), 20 - allocations.minerals.spent, 1e-9,
-    "housing is paid from the same ledger");
+  near(run("getSectorStock('sec-core', 'minerals')"), 20, 1e-9,
+    "the mineral ledger is untouched by population maintenance");
   ok(run("getSectorStock('sec-core', 'energy') >= 0"), "the energy ledger never goes negative");
   ok(run("getSectorStock('sec-core', 'minerals') >= 0"), "the mineral ledger never goes negative");
   ok(!!a.economyReport, "the resolved report is stored on the colony");
@@ -737,23 +790,21 @@ function testSectorEconomyAndUpkeep() {
   const sectorEcon = context.getSectorEconomy("sec-core");
   near(sectorEcon.populationUpkeepEnergy, Math.pow(10, 1.1), 1e-9,
     "the sector ledger carries the population energy request");
-  near(sectorEcon.populationUpkeepMinerals, Math.pow(10, 1 / 0.9), 1e-9,
-    "the sector ledger carries the housing request");
+  eq(sectorEcon.populationUpkeepMinerals, 0, "the sector ledger carries no housing mineral request");
   eq(sectorEcon.infrastructureUpkeep, 1, "colony overhead is infrastructure upkeep");
   near(sectorEcon.upkeep, 1 + Math.pow(10, 1.1), 1e-9,
     "total energy upkeep is infrastructure plus population");
   near(sectorEcon.net.energy, -(1 + Math.pow(10, 1.1)), 0.05,
     "the projected net subtracts both bills");
-  near(sectorEcon.net.minerals, -Math.pow(10, 1 / 0.9), 0.05,
-    "the projected net subtracts housing");
+  eq(sectorEcon.net.minerals, 0, "the projected mineral net has no housing bill");
 
   context.resolvePopulationMaintenance();
   const report = context.paySectorUpkeep();
   eq(report.deficit, false, "infrastructure could be paid in full");
   near(run("getSectorStock('sec-core', 'energy')"), 100 - Math.pow(10, 1.1) - 1, 1e-9,
     "population energy is paid first, then colony overhead");
-  near(run("getSectorStock('sec-core', 'minerals')"), 100 - Math.pow(10, 1 / 0.9), 1e-9,
-    "housing is paid from the mineral ledger");
+  near(run("getSectorStock('sec-core', 'minerals')"), 100, 1e-9,
+    "the mineral ledger is untouched by population");
 
   run("stock(0.5, 0)");
   context.resolvePopulationMaintenance();
@@ -800,12 +851,16 @@ function testColonization() {
   const startingColony = run("getEconomyConfig().startingPopulation.colony");
   eq(system.colonized, true, "colonisation marks the system colonised");
   eq(system.unlockedBonusSlots, 0, "a new colony starts with every bonus slot locked");
-  eq(system.growthProgress, 0, "a new colony starts with no growth carry");
+  eq(typeof system.growthProgress, "undefined", "the old growth bank is gone");
   eq(system.population, startingColony, "a new colony starts at the configured population");
   eq(system.workerStrategy, "roundRobin", "a new colony starts on round robin");
   eq(system.maintenance.energy, 100, "a new colony starts with full energy maintenance");
-  eq(system.maintenance.minerals, 100, "a new colony starts with full housing investment");
+  eq(typeof system.maintenance.minerals, "undefined", "a new colony has no housing investment");
   eq(Object.keys(system.workerOrders).length, 0, "a new colony starts on automatic crew order");
+  eq(system.populationBlocks[0].type, "housing", "a new colony starts with a Housing Block");
+  eq(context.getColonyHousingCapacity(system), 5, "the starting block houses five people");
+  eq(context.getColonySpecializations(system).worker, startingColony,
+    "every founding colonist is a generic worker");
   eq(context.getWorkforcePlan(system).jobsTotal, 0, "a new colony has no worker posts yet");
   eq(context.getWorkforcePlan(system).availableWorkers, startingColony,
     "every colonist is free at founding");

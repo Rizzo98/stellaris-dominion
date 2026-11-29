@@ -493,21 +493,21 @@ function testJumpRows() {
     "  const rival = home.neighbors.map(getSector).find(function (sector) {" +
     "    return !!sector && !sectorHasCharts(sector) && getSectorRivalPower(sector.id) > 0;" +
     "  });" +
-    "  return { row: pos.row, col: pos.col, rivalId: rival ? rival.id : null, rivalPower: rival ? getSectorRivalPower(rival.id) : 0 };" +
+    "  return { row: pos.row, col: pos.col, sectorId: home.id, rivalId: rival ? rival.id : null, rivalPower: rival ? getSectorRivalPower(rival.id) : 0 };" +
     "})()");
   ok(setup.rivalId, "an uncharted neighbour with hostile power is available for the jump rows");
-  const html = run("fleetTabHTML(" + setup.row + ", " + setup.col + ")");
+  const html = run("gateJumpSheetHTML(" + JSON.stringify(setup.sectorId) + ", " + setup.row + ", " + setup.col + ")");
   ok(html.indexOf("⚔ " + setup.rivalPower) === -1,
     "the jump list does not publish unseen hostile power");
   ok(html.indexOf("UNCHARTED") !== -1, "the jump list marks the destination UNCHARTED");
 
   run("markHexExplored(0, 0, " + JSON.stringify(setup.rivalId) + ");");
-  const chartedHtml = run("fleetTabHTML(" + setup.row + ", " + setup.col + ")");
+  const chartedHtml = run("gateJumpSheetHTML(" + JSON.stringify(setup.sectorId) + ", " + setup.row + ", " + setup.col + ")");
   ok(chartedHtml.indexOf("⚔ " + setup.rivalPower) === -1,
     "a chart alone does not publish the destination's hostile power");
 
   run("getSector(" + JSON.stringify(setup.rivalId) + ").fleets['2,2'] = [createShip('corvette')];");
-  const occupiedHtml = run("fleetTabHTML(" + setup.row + ", " + setup.col + ")");
+  const occupiedHtml = run("gateJumpSheetHTML(" + JSON.stringify(setup.sectorId) + ", " + setup.row + ", " + setup.col + ")");
   ok(occupiedHtml.indexOf("⚔ " + setup.rivalPower) !== -1,
     "a player ship at the destination publishes its hostile power");
 }

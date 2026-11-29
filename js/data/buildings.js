@@ -2,6 +2,14 @@
    BUILDINGS — structures that occupy a colony slot
    Output, upkeep, worker demand and build cost per type.
 
+   Two families live here:
+     - production buildings (BUILDING_ORDER) occupy the planet's building
+       slots: Power Plants, Mines, Labs and Embassies.
+     - population buildings (POPULATION_BUILDING_ORDER) occupy the parallel
+       population blocks opened from the population menu: Housing Blocks,
+       Academia, Engineering Schools, Schola Iuris and Theaters. They do not
+       consume a production slot.
+
    Power Plants and Mines are the two production facilities. Their four
    levels are shared and live in CONFIG.economy.facilities.levels: a level
    grants one resource output for one worker requirement and needs a minimum
@@ -12,6 +20,13 @@
    Labs and Embassies are support buildings: they still use the older
    output/perLevel table, need one worker and pay energy upkeep, but they are
    not part of the facility level gate.
+
+   Specializations: every production building declares the specialist it
+   wants. An engineer works a Power Plant or Mine (+10% output each), a
+   scientist works a Lab (+20% each) and a bureaucrat works an Embassy (+20%
+   each). A matching specialist fills a normal crew post and multiplies that
+   facility's output; anyone else can still fill the post at the base rate.
+   Population buildings decide which specializations the colony grows.
 
    Levels: every building starts at level 1. A completed Building category
    tech raises the level the building MAY be refitted to (2, 3 and 4). The
@@ -25,6 +40,46 @@
 
 const FACILITY_LEVELS = CONFIG.economy.facilities.levels;
 
+/* Population specializations. 'worker' is the generic pool every colony
+   starts with; the other three are grown by their population building. The
+   production bonus lives on the building that hires them (specialistBonus),
+   so 'for each scientist in a lab' is one data field away from being retuned. */
+const SPECIALIZATIONS = {
+  worker: {
+    id: "worker",
+    label: "WORKERS",
+    name: "Worker",
+    plural: "workers",
+    emoji: "👷",
+    description: "Generic labour. Fills any post at the base output."
+  },
+  scientist: {
+    id: "scientist",
+    label: "SCIENTISTS",
+    name: "Scientist",
+    plural: "scientists",
+    emoji: "🔬",
+    description: "Grown by Academia. A Lab gains +20% output for each scientist on its crew."
+  },
+  engineer: {
+    id: "engineer",
+    label: "ENGINEERS",
+    name: "Engineer",
+    plural: "engineers",
+    emoji: "⚙️",
+    description: "Grown by Engineering Schools. A Power Plant or Mine gains +10% output for each engineer on its crew."
+  },
+  bureaucrat: {
+    id: "bureaucrat",
+    label: "BUREAUCRATS",
+    name: "Bureaucrat",
+    plural: "bureaucrats",
+    emoji: "🏛️",
+    description: "Grown by Schola Iuris. An Embassy gains +20% output for each bureaucrat on its crew."
+  }
+};
+const SPECIALIZATION_ORDER = ["worker", "scientist", "engineer", "bureaucrat"];
+
 const BUILDINGS = {
   mine: {
     id: "mine",
@@ -37,7 +92,9 @@ const BUILDINGS = {
     levels: FACILITY_LEVELS,
     maxLevel: 4,
     energyUpkeep: 0,
-    workers: FACILITY_LEVELS[0].workers
+    workers: FACILITY_LEVELS[0].workers,
+    specialization: "engineer",
+    specialistBonus: 0.1
   },
   power: {
     id: "power",
@@ -50,31 +107,115 @@ const BUILDINGS = {
     levels: FACILITY_LEVELS,
     maxLevel: 4,
     energyUpkeep: 0,
-    workers: FACILITY_LEVELS[0].workers
+    workers: FACILITY_LEVELS[0].workers,
+    specialization: "engineer",
+    specialistBonus: 0.1
   },
   lab: {
     id: "lab",
     name: "Lab",
     emoji: "🔬",
-    desc: "Turns curious minds into research.",
+    desc: "Turns curious minds into research. Scientists on the crew sharpen every result.",
     cost: { minerals: 8 },
     output: { research: 2 },
     perLevel: { research: 1 },
     maxLevel: 4,
     energyUpkeep: 1,
-    workers: 1
+    workers: 1,
+    specialization: "scientist",
+    specialistBonus: 0.2
   },
   embassy: {
     id: "embassy",
     name: "Embassy",
     emoji: "🏛️",
-    desc: "A permanent mission to alien powers.",
+    desc: "A permanent mission to alien powers. Bureaucrats make the paperwork bite.",
     cost: { minerals: 8 },
     output: { influence: 2 },
     perLevel: { influence: 1 },
     maxLevel: 4,
     energyUpkeep: 2,
-    workers: 1
+    workers: 1,
+    specialization: "bureaucrat",
+    specialistBonus: 0.2
+  },
+
+  /* ---------- population buildings ----------
+     Built inside the population menu, in a grid that mirrors the planet's
+     open building slots. Housing is now a building output, not a mineral
+     investment: each completed block contributes its 'housing' to the colony
+     and its growth roll adds one person of its specialization. The Theater is
+     the exception: no housing and no population, only happiness. */
+  housing: {
+    id: "housing",
+    name: "Housing Block",
+    emoji: "🏠",
+    desc: "Bunks, kitchens and a roof. The workhorse of colony growth.",
+    cost: { minerals: 4 },
+    populationBuilding: true,
+    housing: 5,
+    specialization: null,
+    happiness: 0,
+    maxLevel: 1,
+    energyUpkeep: 0,
+    workers: 0
+  },
+  academia: {
+    id: "academia",
+    name: "Academia",
+    emoji: "🎓",
+    desc: "Lecture halls and laboratories. Grows scientists for the colony's labs.",
+    cost: { minerals: 8 },
+    populationBuilding: true,
+    housing: 1,
+    specialization: "scientist",
+    happiness: 0,
+    maxLevel: 1,
+    energyUpkeep: 0,
+    workers: 0
+  },
+  engineering: {
+    id: "engineering",
+    name: "Engineering School",
+    emoji: "⚙️",
+    desc: "Workshops and drafting rooms. Grows engineers for the mines and power plants.",
+    cost: { minerals: 8 },
+    populationBuilding: true,
+    housing: 2,
+    specialization: "engineer",
+    happiness: 0,
+    maxLevel: 1,
+    energyUpkeep: 0,
+    workers: 0
+  },
+  schola: {
+    id: "schola",
+    name: "Schola Iuris",
+    emoji: "⚖️",
+    desc: "Law, protocol and ledgers. Grows bureaucrats for the embassies.",
+    cost: { minerals: 10 },
+    populationBuilding: true,
+    housing: 1,
+    specialization: "bureaucrat",
+    happiness: 0,
+    maxLevel: 1,
+    energyUpkeep: 0,
+    workers: 0
+  },
+  theater: {
+    id: "theater",
+    name: "Theater",
+    emoji: "🎭",
+    desc: "A stage, a crowd and a few hours of forgetting. Raises colony happiness.",
+    cost: { minerals: 6 },
+    populationBuilding: true,
+    housing: 0,
+    specialization: null,
+    happiness: 10,
+    maxLevel: 1,
+    energyUpkeep: 0,
+    workers: 0
   }
 };
 const BUILDING_ORDER = ["mine", "power", "lab", "embassy"];
+const POPULATION_BUILDING_ORDER = ["housing", "academia", "engineering", "schola", "theater"];
