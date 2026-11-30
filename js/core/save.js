@@ -17,9 +17,13 @@ const SAVE_FORMAT = "stellar-dominion-save";
    v4: population is split into specializations and housed by population
    buildings. A colony stores its block grid and growth bags; the old minerals
    maintenance axis is retired, and an older save loads with a default Housing
-   Block and an all-worker mix. v2 and v3 files still load and are normalised
-   into this shape. v1 is rejected. */
-const SAVE_VERSION = 4;
+   Block and an all-worker mix. v5 adds population regions: the flat block grid
+   is migrated into plain 2 x 2 regions and a colony stores which regions were
+   opened. v6 adds the Training Center and the colony training record (the
+   per-specialist effort split and its progress); a v2-v5 save loads with an
+   empty training record, so no center is assumed. v2-v5 files still load and
+   are normalised into this shape. v1 is rejected. */
+const SAVE_VERSION = 6;
 const SAVE_READ_VERSION_MIN = 2;
 const SAVE_STORAGE_KEY = "stellar-dominion-mvp3-save";
 
@@ -279,6 +283,7 @@ function normalizeSavedSystem(system) {
      and bags. */
   if (!system.colonized) {
     system.populationBlocks = [];
+    system.populationRegions = [];
   } else {
     const legacyBlocks = !Array.isArray(system.populationBlocks);
     if (legacyBlocks || !system.populationBlocks.length) {
@@ -289,14 +294,34 @@ function normalizeSavedSystem(system) {
         for (let i = 0; i < blocks.length && capacity < system.population; i += 1) {
           if (blocks[i]) continue;
           blocks[i] = { type: "housing", underConstruction: false, bag: createPopulationBag() };
-          capacity += getBuildingHousing("housing");
+          capacity += getPopulationBlockHousing(system, i);
         }
       }
     }
+    /* v5: build the region records that own the blocks. A v4 save has only a
+       flat grid, so ensurePopulationRegionState() lays it out in plain regions
+       four blocks at a time; a v5 save keeps its stored terrain. */
+    ensurePopulationRegionState(system);
     getPopulationBlocks(system);
     system.populationBlocks.forEach(normalizeSavedConstruction);
   }
   initializeColonySpecializations(system);
+  /* v6 training centers. The record is optional: an older save simply has no
+     training and starts with every pool at zero. The reader rebuilds the two
+     maps, drops unknown pools and clamps the assignment to the effort the
+     colony's completed centers actually provide. The last-turn report is
+     disposable UI state, so a malformed one is dropped. A non-colony keeps
+     nulls, exactly as a fresh run does. */
+  if (system.colonized) {
+    ensureColonyTrainingState(system);
+    getColonyTrainingAssignment(system);
+    if (!system.trainingReport || typeof system.trainingReport !== "object" || Array.isArray(system.trainingReport)) {
+      system.trainingReport = null;
+    }
+  } else {
+    system.training = null;
+    system.trainingReport = null;
+  }
   delete system.growthProgress;
   delete system.populationUpkeep;
 }
@@ -360,6 +385,7 @@ function normalizeRestoredState(game) {
     selectedHex: null,
     selectedSystem: null,
     selectedTab: "world",
+    populationRegionView: { systemId: null, x: 0, y: 0 },
     spaceportOpen: false,
     shipSelection: [],
     move: null,
@@ -376,6 +402,14 @@ function normalizeRestoredState(game) {
   }
   ui.mapLayers = Object.assign({ charted: false, patrol: true, landing: true }, ui.mapLayers || {});
   ui.galaxyLayers = Object.assign({ trade: false }, ui.galaxyLayers || {});
+  const regionView = ui.populationRegionView && typeof ui.populationRegionView === "object"
+    ? ui.populationRegionView
+    : {};
+  ui.populationRegionView = {
+    systemId: typeof regionView.systemId === "string" ? regionView.systemId : null,
+    x: isFinite(Number(regionView.x)) ? Math.round(Number(regionView.x)) : 0,
+    y: isFinite(Number(regionView.y)) ? Math.round(Number(regionView.y)) : 0
+  };
   ui.sheet = null;
   ui.move = null;
   ui.shipSelection = [];

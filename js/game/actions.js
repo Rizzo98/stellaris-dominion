@@ -33,6 +33,8 @@ function colonizeSystem(systemId) {
   system.workerOrders = {};
   system.facilityCrews = {};
   system.economyReport = null;
+  system.training = null;
+  system.trainingReport = null;
   system.completedNow = false;
   /* Every colony is founded with its starting population buildings (one
      Housing Block by default) and an all-worker population mix. */
@@ -116,6 +118,9 @@ function buildPopulationBuilding(systemId, blockIndex, type) {
   }
   spendSectorCost(system.sectorId, { minerals: cost });
   const blocks = getPopulationBlocks(system);
+  /* A legacy grid can be shorter than its regions; opening a trailing slot
+     grows the storage to hold it. */
+  while (blocks.length <= blockIndex) blocks.push(null);
   const buildTurns = getBuildingBuildTurns(type, 1);
   blocks[blockIndex] = startConstructionJob({
     type: type,
@@ -125,12 +130,89 @@ function buildPopulationBuilding(systemId, blockIndex, type) {
   system.completedNow = false;
   renderAll();
   if (typeof openPopulationSheet === "function") openPopulationSheet(system.id, "housing");
-  const housing = getBuildingHousing(type);
+  const region = getPopulationBlockRegion(system, blockIndex);
+  const housing = getPopulationBuildingHousingIn(system, region, type);
+  const happiness = getPopulationBuildingHappinessIn(system, region, type);
+  const trainingEffort = getTrainingEffortForBuilding(type);
   const specialization = def.specialization ? getSpecializationDef(def.specialization) : null;
   const effect = housing > 0
-    ? " · +" + housing + " housing" + (specialization ? " · grows " + specialization.plural : "")
-    : " · +" + getBuildingHappiness(type) + " happiness";
+    ? " · +" + formatAmount(housing) + " housing" + (specialization ? " · grows " + specialization.plural : "")
+    : trainingEffort > 0
+      ? " · +" + formatAmount(trainingEffort) + " training effort per turn"
+      : " · +" + formatAmount(happiness) + " happiness";
   toast(def.name + " under construction" + effect + ". Online " + formatConstructionTurnsAway(buildTurns) + ".");
+  return true;
+}
+
+/* ---------- population regions ----------
+   The population viewer is a window onto an endless 2 x 2 region grid. Moving
+   the window is free and never touches the run; opening a region is the paid
+   action. A region must share an edge or a corner with an already open one,
+   and its price follows the exponential distance curve in CONFIG. */
+
+function stepPopulationRegion(systemId, dx, dy) {
+  if (state.phase !== "actions") return false;
+  if (typeof getPopulationRegionView !== "function" || typeof setPopulationRegionView !== "function") return false;
+  const system = getSystem(systemId);
+  if (!system || !system.colonized) return false;
+  const view = getPopulationRegionView(system);
+  const stepX = Math.round(Number(dx) || 0);
+  const stepY = Math.round(Number(dy) || 0);
+  setPopulationRegionView(system, view.x + stepX, view.y + stepY);
+  if (state.ui.sheet && state.ui.sheet.kind === "population" && state.ui.sheet.systemId === system.id) {
+    if (typeof refreshOpenSheet === "function") refreshOpenSheet();
+    /* The repaint replaces the compass button that was clicked. Put focus back
+       on the same arrow so repeated keyboard activation keeps moving. */
+    if (typeof els !== "undefined" && els.sheetBody && typeof els.sheetBody.querySelector === "function") {
+      const next = els.sheetBody.querySelector('[data-region-step="' + stepX + ":" + stepY + '"]');
+      if (next && typeof next.focus === "function") {
+        try {
+          next.focus({ preventScroll: true });
+        } catch (error) {
+          next.focus();
+        }
+      }
+    }
+  }
+  return true;
+}
+
+function unlockPopulationRegion(systemId, x, y) {
+  if (state.phase !== "actions") return false;
+  const system = getSystem(systemId);
+  if (!system || !system.colonized) return false;
+  const targetX = Math.round(Number(x) || 0);
+  const targetY = Math.round(Number(y) || 0);
+  const reason = getPopulationRegionUnlockBlockReason(system, targetX, targetY);
+  if (reason) {
+    toast(reason);
+    return false;
+  }
+  const cost = getPopulationRegionUnlockCost(system, targetX, targetY);
+  if (!spendSectorCost(system.sectorId, { minerals: cost.minerals })) {
+    toast("Not enough minerals in this sector.");
+    return false;
+  }
+  const regions = getPopulationRegions(system);
+  regions.push(createPopulationRegionRecord(system, targetX, targetY));
+  const blocks = getPopulationBlocks(system);
+  /* Fill every earlier region to four slots before appending the new one, so
+     regionIndex * 4 + local stays true even for a migrated legacy grid. */
+  while (blocks.length < regions.length * POPULATION_REGION_BLOCKS) blocks.push(null);
+  system.completedNow = false;
+  if (typeof setPopulationRegionView === "function") setPopulationRegionView(system, targetX, targetY);
+  renderAll();
+  /* Repaint in place when the player is already in the population sheet: a
+     full reopen would scroll back to the hero and hide the region they just
+     bought. */
+  if (state.ui.sheet && state.ui.sheet.kind === "population" && state.ui.sheet.systemId === system.id) {
+    if (typeof refreshOpenSheet === "function") refreshOpenSheet();
+  } else if (typeof openPopulationSheet === "function") {
+    openPopulationSheet(system.id, "housing");
+  }
+  const typeDef = getPopulationRegionTypeDef(getPopulationRegion(system, targetX, targetY).type);
+  toast("Region " + targetX + "," + targetY + " opened · " + (typeDef ? typeDef.label : "Plain") +
+    " · " + cost.minerals + " ⛏ spent.");
   return true;
 }
 
@@ -322,6 +404,44 @@ function adjustPopulationUpkeep(systemId, axis, delta) {
   }
   renderAll();
   if (typeof refreshPopulationSheet === "function") refreshPopulationSheet();
+  return true;
+}
+
+/* Training allocation. Each press moves one point between a specialist pool
+   and the colony's unassigned training effort; the spend itself happens in the
+   end-turn pipeline, so this only changes the standing policy. */
+function adjustColonyTraining(systemId, specializationId, delta) {
+  if (state.phase !== "actions") return false;
+  const system = getSystem(systemId);
+  if (!system || !system.colonized) return false;
+  const result = adjustColonyTrainingAllocation(system, specializationId, delta);
+  if (!result.ok) {
+    toast(result.reason);
+    if (typeof refreshPopulationSheet === "function") refreshPopulationSheet();
+    return false;
+  }
+  renderAll();
+  if (typeof refreshPopulationSheet === "function") refreshPopulationSheet();
+  return true;
+}
+
+/* Return every point to the unassigned pool. Progress already banked in each
+   pool is kept, so clearing the assignment never wastes training. */
+function resetColonyTraining(systemId) {
+  if (state.phase !== "actions") return false;
+  const system = getSystem(systemId);
+  if (!system || !system.colonized) return false;
+  const plan = getColonyTrainingPlan(system);
+  if (!plan.effort) {
+    toast("Build a Training Center to earn training effort.");
+    return false;
+  }
+  if (!plan.used) return true;
+  const record = ensureColonyTrainingState(system);
+  TRAINING_SPECIALIZATIONS.forEach(function (id) { record.allocations[id] = 0; });
+  renderAll();
+  if (typeof refreshPopulationSheet === "function") refreshPopulationSheet();
+  toast("Training effort returned to the unassigned pool.");
   return true;
 }
 

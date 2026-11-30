@@ -17,7 +17,10 @@ function showSheet(options) {
     hexKey: options.hexKey || null,
     sectorId: options.sectorId || null,
     /* Which subtab a multi-section sheet (the population menu) is showing. */
-    subtab: options.subtab || null
+    subtab: options.subtab || null,
+    /* The population menu's training panel opens from the WORKERS card and
+       stays open across stepper repaints. */
+    trainingOpen: !!options.trainingOpen
   };
   els.sheet.dataset.kind = options.kind || "default";
   els.sheetKicker.textContent = options.kicker || "DETAILS";
@@ -244,11 +247,14 @@ function openHousingBuildSheet(systemId, blockIndex) {
   const system = getSystem(systemId);
   if (!system || !system.colonized) return;
   if (!isPopulationBlockBuildable(system, blockIndex)) return;
+  const region = getPopulationBlockRegion(system, blockIndex);
+  const local = getPopulationBlockRegionSlot(system, blockIndex);
   showSheet({
     kind: "housing-build",
     systemId: system.id,
     slotIndex: blockIndex,
-    kicker: system.name.toUpperCase() + " · POPULATION BLOCK " + (blockIndex + 1),
+    kicker: system.name.toUpperCase() + " · REGION " + (region ? region.x + "," + region.y : "?") +
+      " · BLOCK " + (local + 1),
     title: "Raise a building",
     body: housingBuildSheetHTML(system, blockIndex)
   });
@@ -278,16 +284,15 @@ function refreshOpenSheet(options) {
     return;
   }
   if (body == null) return;
-  const active = typeof document !== "undefined" ? document.activeElement : null;
-  const focusKey = active && active.getAttribute ? active.getAttribute("data-pop-upkeep") : null;
+  const focus = readSheetFocusKey(typeof document !== "undefined" ? document.activeElement : null);
   const scrollTop = els.sheetBody.scrollTop;
   els.sheetBody.innerHTML = body;
   els.sheetBody.scrollTop = options && options.resetScroll ? 0 : scrollTop;
-  if (sheet.kind !== "population" || !focusKey || typeof els.sheetBody.querySelector !== "function") return;
-  const axis = focusKey.split(":")[0];
-  let next = els.sheetBody.querySelector('[data-pop-upkeep="' + focusKey + '"]');
+  if (sheet.kind !== "population" || !focus || typeof els.sheetBody.querySelector !== "function") return;
+  let next = els.sheetBody.querySelector("[" + focus.attribute + '="' + focus.value + '"]');
+  /* A stepper at its bound hands focus to its partner, exactly as before. */
   if (!next || next.disabled) {
-    next = els.sheetBody.querySelector('[data-pop-upkeep="' + axis + ':-1"]');
+    next = els.sheetBody.querySelector("[" + focus.attribute + '="' + focus.fallback + '"]');
   }
   if (next && !next.disabled && typeof next.focus === "function") {
     try {
@@ -296,6 +301,24 @@ function refreshOpenSheet(options) {
       next.focus();
     }
   }
+}
+
+/* Which control the sheet should refocus after a repaint. The maintenance
+   stepper and the training steppers share the pattern; the WORKERS toggle is
+   refocused too so a keyboard activation can close the panel again. */
+function readSheetFocusKey(element) {
+  if (!element || typeof element.getAttribute !== "function") return null;
+  const upkeep = element.getAttribute("data-pop-upkeep");
+  if (upkeep) {
+    return { attribute: "data-pop-upkeep", value: upkeep, fallback: upkeep.split(":")[0] + ":-1" };
+  }
+  const training = element.getAttribute("data-training-assign");
+  if (training) {
+    return { attribute: "data-training-assign", value: training, fallback: training.split(":")[0] + ":-1" };
+  }
+  const toggle = element.getAttribute("data-training-toggle");
+  if (toggle) return { attribute: "data-training-toggle", value: toggle, fallback: toggle };
+  return null;
 }
 
 function refreshPopulationSheet() {

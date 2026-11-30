@@ -180,6 +180,10 @@ function run(code) {
 eq(run("countRuleOverrides()"), 0, "a fresh page reports no rule overrides");
 eq(run("RUN_RULE_DEFAULTS.version"), 1, "the default rulebook carries a version");
 includes(run("JSON.stringify(RUN_RULE_DEFAULTS.config.economy.population)"), "baseGrowthRate", "the default rulebook holds CONFIG");
+eq(run("RUN_RULE_DEFAULTS.config.economy.populationRegions.unlockBaseMinerals"), 10,
+  "the default rulebook carries the region unlock base");
+eq(run("RUN_RULE_DEFAULTS.config.economy.populationRegions.types.length"), 3,
+  "the default rulebook carries every region terrain");
 includes(run("JSON.stringify(RUN_RULE_DEFAULTS.events.cards)"), "pirateRaiders", "the default rulebook holds event cards");
 includes(run("JSON.stringify(RUN_RULE_DEFAULTS.content.ships)"), "corvette", "the default rulebook holds content");
 
@@ -189,6 +193,8 @@ run(`
   CONFIG.startingResources.energy = 99;
   CONFIG.galaxy.seed = 12345;
   CONFIG.economy.facilities.levels[1].output = 44;
+  CONFIG.economy.populationRegions.unlockGrowth = 2.2;
+  CONFIG.economy.populationRegions.types[0].housingBonus = 0.25;
   EVENTS.find(function (e) { return e.id === "pirateRaiders"; }).weight = 42;
   removeEventFromBucket("hazard", "pirateRaiders");
   EVENT_CATEGORIES.hazard.weightMult = 0.5;
@@ -199,6 +205,8 @@ run(`
   var customRules = captureRunRules();
 `);
 eq(run("customRules.config.economy.population.energyExponent"), 1.75, "capture keeps a CONFIG edit");
+eq(run("customRules.config.economy.populationRegions.unlockGrowth"), 2.2, "capture keeps the region growth factor");
+eq(run("customRules.config.economy.populationRegions.types[0].housingBonus"), 0.25, "capture keeps a terrain bonus");
 eq(run("customRules.events.cards.pirateRaiders.weight"), 42, "capture keeps an event weight");
 eq(run("customRules.events.buckets.hazard.indexOf('pirateRaiders')"), -1, "capture keeps a retired card");
 eq(run("customRules.content.ships.corvette.attack"), 9, "capture keeps a content edit");
@@ -208,6 +216,8 @@ run("resetRunRules();");
 eq(run("CONFIG.economy.population.energyExponent"), 1.1, "reset restores the energy exponent");
 eq(run("CONFIG.startingResources.energy"), 15, "reset restores starting energy");
 eq(run("CONFIG.economy.facilities.levels[1].output"), 16, "reset restores the facility levels in place");
+eq(run("CONFIG.economy.populationRegions.unlockGrowth"), 1.6, "reset restores the region growth factor");
+eq(run("CONFIG.economy.populationRegions.types[0].housingBonus"), 0.1, "reset restores the plain terrain bonus");
 eq(run("getEventById('pirateRaiders').weight"), 12, "reset restores an event weight");
 ok(run("EVENT_BUCKETS.hazard.indexOf('pirateRaiders') !== -1"), "reset restores a retired card");
 eq(run("SHIP_TYPES.corvette.attack"), 2, "reset restores a hull stat");
@@ -316,6 +326,15 @@ html = run("els.debugBody.innerHTML");
 includes(html, "Colony equations", "the colony tab reports the equations");
 includes(html, "E_required = P ^ a", "the colony tab prints the energy formula");
 includes(html, 'data-debug-path="economy.population.energyExponent"', "the colony tab exposes the exponent");
+includes(html, "Training centers", "the colony tab owns the training promotion cost");
+includes(html, 'data-debug-path="economy.training.effortPerPromotion"', "the colony tab exposes the promotion cost");
+includes(html, "Training effort per promotion", "the promotion cost carries the human label");
+includes(html, 'data-debug-path="economy.populationRegions.unlockGrowth"',
+  "the colony tab exposes the region price curve");
+includes(html, 'data-debug-path="economy.populationRegions.types.0.housingBonus"',
+  "the colony tab exposes the terrain housing bonus");
+includes(html, 'data-debug-path="economy.populationRegions.types.0.housingBuildings.0"',
+  "the colony tab exposes the terrain target list");
 includes(html, "Growth multiplier ceiling", "the economy preview reports the growth ceiling");
 includes(html, 'id="debug-econ-preview"', "the colony preview has a refresh target");
 excludes(html, "Facility levels", "the colony tab no longer owns the facility-level card");
@@ -336,15 +355,15 @@ ok(html.indexOf('id="debug-card-buildings-production"') >= 0 &&
   "facility levels sit inside the production buildings section");
 [
   "Mine", "Power Plant", "Lab", "Embassy",
-  "Housing Block", "Academia", "Engineering School", "Schola Iuris", "Theater"
+  "Housing Block", "Academia", "Engineering School", "Schola Iuris", "Training Center", "Theater"
 ].forEach(function (name) {
   includes(html, ">" + name + "<", "the buildings tab lists " + name);
 });
-eq((html.match(/data-debug-path="buildTime"/g) || []).length, 9,
+eq((html.match(/data-debug-path="buildTime"/g) || []).length, 10,
   "every building exposes its construction time");
-eq((html.match(/data-debug-path="cost\.minerals"/g) || []).length, 9,
+eq((html.match(/data-debug-path="cost\.minerals"/g) || []).length, 10,
   "every building exposes its mineral cost");
-eq((html.match(/data-building-card="/g) || []).length, 9,
+eq((html.match(/data-building-card="/g) || []).length, 10,
   "every building has its own card");
 includes(html, "3 TURNS", "the cards preview construction time");
 includes(html, "5 ⛏", "the cards preview mineral cost");
@@ -356,6 +375,9 @@ includes(html, ">ENGINEERS<", "the Engineering School reports engineer growth");
 includes(html, ">BUREAUCRATS<", "the Schola Iuris reports bureaucrat growth");
 includes(html, 'data-debug-path="housing"', "population buildings expose housing production");
 includes(html, 'data-debug-path="happiness"', "population buildings expose their happiness bonus");
+includes(html, 'data-debug-path="trainingEffort"', "the Training Center exposes its effort field");
+includes(html, "Training effort / turn", "the effort field carries the human label");
+includes(html, ">EFFORT<", "the Training Center reports training effort on its card");
 includes(html, 'data-debug-path="output.research"', "support production buildings expose throughput");
 includes(html, 'data-debug-path="perLevel.research"', "support production buildings expose per-level output");
 includes(html, 'data-debug-path="economy.facilities.levels.0.output"', "facility throughput is editable");

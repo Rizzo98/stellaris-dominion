@@ -408,6 +408,23 @@ function bindEvents() {
       refreshOpenSheet({ resetScroll: true });
       return;
     }
+    const regionStep = event.target.closest("[data-region-step]");
+    if (regionStep && state.ui.sheet && state.ui.sheet.kind === "population") {
+      const step = String(regionStep.getAttribute("data-region-step") || "").split(":");
+      if (step.length === 2) {
+        stepPopulationRegion(state.ui.sheet.systemId, Number(step[0]), Number(step[1]));
+      }
+      return;
+    }
+    const regionUnlock = event.target.closest("[data-region-unlock]");
+    if (regionUnlock && state.ui.sheet && state.ui.sheet.kind === "population") {
+      if (regionUnlock.disabled) return;
+      const target = String(regionUnlock.getAttribute("data-region-unlock") || "").split(":");
+      if (target.length === 2) {
+        unlockPopulationRegion(state.ui.sheet.systemId, Number(target[0]), Number(target[1]));
+      }
+      return;
+    }
     const housingSlot = event.target.closest("[data-housing-slot]");
     if (housingSlot && state.ui.sheet && state.ui.sheet.kind === "population") {
       if (housingSlot.disabled) return;
@@ -499,6 +516,26 @@ function bindEvents() {
     if (sheetUnlockSlot && state.ui.sheet && state.ui.sheet.kind === "buildings") {
       if (sheetUnlockSlot.disabled) return;
       unlockPlanetSlot(state.ui.sheet.systemId, Number(sheetUnlockSlot.getAttribute("data-unlock-slot")));
+      return;
+    }
+    const trainingToggle = event.target.closest("[data-training-toggle]");
+    if (trainingToggle && state.ui.sheet && state.ui.sheet.kind === "population") {
+      state.ui.sheet.trainingOpen = !state.ui.sheet.trainingOpen;
+      refreshOpenSheet();
+      return;
+    }
+    const trainingAssign = event.target.closest("[data-training-assign]");
+    if (trainingAssign && state.ui.sheet && state.ui.sheet.kind === "population") {
+      if (trainingAssign.disabled) return;
+      const spec = String(trainingAssign.getAttribute("data-training-assign") || "").split(":");
+      if (spec.length === 2) {
+        adjustColonyTraining(state.ui.sheet.systemId, spec[0], Number(spec[1]));
+      }
+      return;
+    }
+    const trainingReset = event.target.closest("[data-training-reset]");
+    if (trainingReset && state.ui.sheet && state.ui.sheet.kind === "population") {
+      resetColonyTraining(state.ui.sheet.systemId);
       return;
     }
     const upkeepButton = event.target.closest("[data-pop-upkeep]");

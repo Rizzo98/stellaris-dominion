@@ -152,6 +152,14 @@ const CONFIG = {
      Housing investment no longer exists; minerals pay for population
      buildings, and the buildings decide housing and specialization.
 
+     Training is separate from growth. A completed Training Center adds its
+     own trainingEffort (1) to the colony every turn; the player splits that
+     effort across the three specialist pools in the Distribution tab. Each
+     assigned point advances its pool by one per end-turn, and every
+     effortPerPromotion points retrain one generic worker into that specialist.
+     Effort is capacity, not a stockpile: unassigned points idle, progress
+     never decays and training pauses while the colony has no worker left.
+
      A new colony starts at startingPopulation.colony and opens with the
      population buildings in startingPopulationBuildings already standing. The
      capital starts at startingPopulation.home and opens with
@@ -171,12 +179,69 @@ const CONFIG = {
        colony (capital included). One Housing Block houses the opening 3–5
        people, so a fresh world starts at full housing and can grow. */
     startingPopulationBuildings: ["housing"],
+    /* Population blocks live on an endless grid of 2 x 2 regions. Region
+       (0,0) is always open; every other region is opened by paying minerals.
+       The price grows exponentially with the region's Chebyshev distance from
+       the origin:
+
+         cost = unlockBaseMinerals × unlockGrowth ^ (distance − 1)
+
+       A region's terrain multiplies the housing of the listed population
+       buildings (["*"] means every building). The Theater has no housing, so
+       an archipelago boosts its happiness instead. New regions draw a type
+       from these weights; the home region and regions migrated from an older
+       save are plain. */
+    populationRegions: {
+      unlockBaseMinerals: 10,
+      unlockGrowth: 1.6,
+      types: [
+        {
+          id: "plain",
+          label: "Plain",
+          emoji: "🌾",
+          weight: 50,
+          description: "Open farmland. Every population building houses 10% more people.",
+          housingBonus: 0.10,
+          housingBuildings: ["*"],
+          happinessBonus: 0,
+          happinessBuildings: []
+        },
+        {
+          id: "mountains",
+          label: "Mountains",
+          emoji: "⛰️",
+          weight: 25,
+          description: "High valleys. Engineering Schools and Academia house 10% more people.",
+          housingBonus: 0.10,
+          housingBuildings: ["engineering", "academia"],
+          happinessBonus: 0,
+          happinessBuildings: []
+        },
+        {
+          id: "archipelago",
+          label: "Archipelago",
+          emoji: "🏝️",
+          weight: 25,
+          description: "Island chains. Schola Iuris houses 10% more people and Theaters add 10% more happiness.",
+          housingBonus: 0.10,
+          housingBuildings: ["schola"],
+          happinessBonus: 0.10,
+          happinessBuildings: ["theater"]
+        }
+      ]
+    },
     population: {
       baseGrowthRate: 0.05,
       energyExponent: 1.1,
       happinessMax: 100,
       /* One bag per population building, drawn without replacement. */
       samplingBagSize: 100
+    },
+    /* Training effort needed to retrain one generic worker into a specialist.
+       The effort itself comes from each completed Training Center's
+       trainingEffort field (1 by default). */
+    training: {
+      effortPerPromotion: 10
     },
     /* UI copy only: the formula produces the number, the tier names it. */
     happinessTiers: [

@@ -193,9 +193,14 @@ function testSnapshotRoundTrip() {
     "  { type: 'housing', underConstruction: false, bag: createPopulationBag() }," +
     "  { type: 'housing', underConstruction: false, bag: createPopulationBag() }," +
     "  { type: 'academia', underConstruction: true, bag: createPopulationBag() }," +
-    "  null" +
+    "  { type: 'training', underConstruction: false, bag: createPopulationBag() }" +
     "];" +
+    "home.training = {" +
+    "  allocations: { scientist: 1, engineer: 0, bureaucrat: 0 }," +
+    "  progress: { scientist: 4, engineer: 0, bureaucrat: 0 }" +
+    "};" +
     "home.populationBlocks[0].bag = home.populationBlocks[0].bag.slice(0, 37);" +
+    "getPopulationBlocks(home);" +
     "home.specializations = { worker: 18, scientist: 1, engineer: 1, bureaucrat: 0 };" +
     "home.workerStrategy = 'greedy';" +
     "home.workerOrders = { 0: 3, 1: 4 };" +
@@ -225,7 +230,7 @@ function testSnapshotRoundTrip() {
   ok(text.length > 10000, "the snapshot is a full JSON dump, not a bookmark (" + text.length + " bytes)");
   const raw = JSON.parse(text);
   eq(raw.format, "stellar-dominion-save", "the snapshot carries the save format id");
-  eq(raw.version, 4, "the snapshot carries the format version");
+  eq(raw.version, 6, "the snapshot carries the format version");
   eq(raw.state.turn, 7, "the turn is in the snapshot");
   ok(typeof raw.savedAt === "string" && raw.savedAt.length > 10, "the snapshot records when it was made");
   ok(typeof raw.rngStreams.events === "number" && typeof raw.rngStreams.military === "number" &&
@@ -275,6 +280,10 @@ function testSnapshotRoundTrip() {
   eq(restoredHome.populationBlocks[4].underConstruction, true, "the construction state is saved");
   eq(restoredHome.specializations.scientist, 1, "the specialization mix is saved");
   eq(restoredHome.specializations.worker, 18, "the generic worker pool is saved");
+  eq(restoredHome.populationBlocks[5].type, "training", "a Training Center is saved in its population block");
+  eq(restoredHome.training.allocations.scientist, 1, "the training effort split is saved");
+  eq(restoredHome.training.progress.scientist, 4, "training progress is saved");
+  eq(restoredHome.training.allocations.engineer, 0, "unassigned training pools stay at zero");
 }
 
 /* ---------- RNG and event deck continuation ---------- */

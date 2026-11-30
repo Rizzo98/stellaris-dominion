@@ -209,7 +209,7 @@ function testStartingColony() {
   eq(home.slots[0].underConstruction, false, "the starter Power Plant is already built");
   eq(home.slots[1].underConstruction, false, "the starter Mine is already built");
   eq(home.populationBlocks[0].type, "housing", "the capital opens with a Housing Block");
-  eq(context.getColonyHousingCapacity(home), 5, "the opening Housing Block houses five");
+  eq(context.getColonyHousingCapacity(home), 5.5, "the opening Housing Block houses five, plus the plain region's 10%");
   eq(context.getColonySpecializations(home).worker, 3, "the opening population is all workers");
 
   let plan = context.getWorkforcePlan(home);
@@ -611,7 +611,7 @@ function testColonyReports() {
   near(report.energyRequired, Math.pow(10, 1.1), 1e-9, "the report carries E_required");
   near(report.energySpent, Math.pow(10, 1.1) * 0.5, 1e-9, "50% energy buys half the requirement");
   near(report.energyFulfillment, 0.5, 1e-9, "G follows the percentage");
-  near(report.housingCapacity, 10, 1e-6, "the fixture's two Housing Blocks house everybody");
+  near(report.housingCapacity, 11, 1e-6, "the fixture's two Housing Blocks, with the plain region's 10%, house everybody");
   near(report.happiness, 50, 1e-6, "50% energy and full housing is 50% happiness");
   near(report.growthAmount, 0.25, 1e-9, "expected growth is 10 × 5% × 50%");
   eq(report.canGrow, true, "the colony can grow");
@@ -626,10 +626,10 @@ function testColonyReports() {
   ];
   system.maintenance = { energy: 100 };
   const housing = context.getColonyEconomy(system);
-  near(housing.housingCapacity, 5, 1e-9, "only the completed block counts");
-  near(housing.normalizedHousingDeficit, 0.5, 1e-9,
+  near(housing.housingCapacity, 5.5, 1e-9, "only the completed block counts, plus the plain region's 10%");
+  near(housing.normalizedHousingDeficit, 0.45, 1e-9,
     "the report carries the normalized housing deficit");
-  near(housing.happiness, 50, 1e-9,
+  near(housing.happiness, 55, 1e-9,
     "happiness is the housing factor times full energy");
 
   system.populationBlocks = [
@@ -858,7 +858,7 @@ function testColonization() {
   eq(typeof system.maintenance.minerals, "undefined", "a new colony has no housing investment");
   eq(Object.keys(system.workerOrders).length, 0, "a new colony starts on automatic crew order");
   eq(system.populationBlocks[0].type, "housing", "a new colony starts with a Housing Block");
-  eq(context.getColonyHousingCapacity(system), 5, "the starting block houses five people");
+  eq(context.getColonyHousingCapacity(system), 5.5, "the starting block houses five people, plus the plain region's 10%");
   eq(context.getColonySpecializations(system).worker, startingColony,
     "every founding colonist is a generic worker");
   eq(context.getWorkforcePlan(system).jobsTotal, 0, "a new colony has no worker posts yet");

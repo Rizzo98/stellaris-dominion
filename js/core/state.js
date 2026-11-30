@@ -96,11 +96,16 @@ function createInitialState(ethicId) {
          the building follows the automatic crew strategy. */
       facilityCrews: {},
       economyReport: null,
-      /* The population grid mirrors the open building slots. The capital opens
-         with its configured starting population buildings already standing; a
-         new colony gets them from colonizeSystem(). */
+      /* Population blocks live in 2 x 2 regions. Region (0,0) always exists;
+         the capital opens with its configured starting population buildings
+         already standing, and a new colony gets them from colonizeSystem(). */
       populationBlocks: [],
+      populationRegions: [],
       specializations: null,
+      /* Training Center effort split and progress. Created lazily by
+         ensureColonyTrainingState(); null means "all pools at zero". */
+      training: null,
+      trainingReport: null,
       completedNow: false
     });
     if (next.colonized) createStartingPopulationBlocks(next);
@@ -192,6 +197,9 @@ function createInitialState(ethicId) {
       selectedHex: null,
       selectedSystem: null,
       selectedTab: "world",
+      /* The population region the region viewer is showing. Kept in the UI
+         state so a building order or unlock repaints without losing its place. */
+      populationRegionView: { systemId: null, x: 0, y: 0 },
       /* The ship-construction list stays collapsed until the player
          opens the spaceport menu on a colony. */
       spaceportOpen: false,

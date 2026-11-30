@@ -215,36 +215,518 @@ function removeColonyPopulation(system, amount) {
   return removed;
 }
 
-/* ---------- population blocks ----------
-   The population menu shows one block per open production building slot, so
-   the two grids always mirror each other. A block holds one population
-   building and the sampling bag that decides when it grows a person. A
-   starting colony is founded with the buildings in
-   CONFIG.economy.startingPopulationBuildings already standing. */
+/* ---------- training centers ----------
+   A completed Training Center is a population building that grows nobody.
+   Instead its 'trainingEffort' field (1 by default) becomes per-turn training
+   capacity for the colony. The player splits that capacity across the three
+   specialist pools in the population menu's Distribution tab; each assigned
+   point advances its pool by one every end-turn, and every
+   CONFIG.economy.training.effortPerPromotion points retrain one generic worker
+   into that specialist.
 
-function getPopulationBlockCount(system) {
-  if (system && Array.isArray(system.populationBlocks) && system.populationBlocks.length) {
-    return Math.max(system.populationBlocks.length, getMaxSlots(system));
-  }
-  return getMaxSlots(system);
+   Effort is capacity, not a stockpile: unused points are simply idle, progress
+   never decays, and training pauses while the colony has no generic worker.
+   The record lives on system.training as two flat maps
+   ({ allocations: {...}, progress: {...} }), so a save, a hand-built fixture
+   or an older run without the record all read the same shape. */
+
+const TRAINING_SPECIALIZATIONS = ["scientist", "engineer", "bureaucrat"];
+
+function getTrainingConfig() {
+  const cfg = CONFIG && CONFIG.economy && CONFIG.economy.training;
+  return cfg && typeof cfg === "object" ? cfg : {};
 }
 
-function createPopulationBlocks(system) {
+function getTrainingEffortPerPromotion() {
+  const value = Math.floor(Number(getTrainingConfig().effortPerPromotion));
+  return isFinite(value) && value > 0 ? value : 10;
+}
+
+/* Effort one completed population building contributes every turn. */
+function getTrainingEffortForBuilding(type) {
+  const def = getPopulationBuildingDef(type);
+  const value = Math.floor(Number(def && def.trainingEffort));
+  return isFinite(value) && value > 0 ? value : 0;
+}
+
+function ensureColonyTrainingState(system) {
+  if (!system || typeof system !== "object") return null;
+  let record = system.training;
+  if (!record || typeof record !== "object" || Array.isArray(record)) {
+    record = {};
+    system.training = record;
+  }
+  if (!record.allocations || typeof record.allocations !== "object" || Array.isArray(record.allocations)) {
+    record.allocations = {};
+  }
+  if (!record.progress || typeof record.progress !== "object" || Array.isArray(record.progress)) {
+    record.progress = {};
+  }
+  const required = getTrainingEffortPerPromotion();
+  TRAINING_SPECIALIZATIONS.forEach(function (id) {
+    const points = Math.floor(Number(record.allocations[id]));
+    record.allocations[id] = isFinite(points) && points > 0 ? points : 0;
+    const progress = Math.floor(Number(record.progress[id]));
+    record.progress[id] = isFinite(progress) ? clamp(progress, 0, required) : 0;
+  });
+  /* Dropping an unknown pool also clears its saved progress. */
+  Object.keys(record.allocations).forEach(function (id) {
+    if (TRAINING_SPECIALIZATIONS.indexOf(id) === -1) delete record.allocations[id];
+  });
+  Object.keys(record.progress).forEach(function (id) {
+    if (TRAINING_SPECIALIZATIONS.indexOf(id) === -1) delete record.progress[id];
+  });
+  return record;
+}
+
+/* Completed centers only: a site trains nobody until it opens. */
+function getColonyTrainingCenters(system) {
+  let centers = 0;
+  getPopulationBlocks(system).forEach(function (block) {
+    if (!block || block.underConstruction) return;
+    if (getTrainingEffortForBuilding(block.type) > 0) centers += 1;
+  });
+  return centers;
+}
+
+function getColonyTrainingEffort(system) {
+  let effort = 0;
+  getPopulationBlocks(system).forEach(function (block) {
+    if (!block || block.underConstruction) return;
+    effort += getTrainingEffortForBuilding(block.type);
+  });
+  return effort;
+}
+
+/* The live allocation, always at most the colony's current effort. A save
+   with more assignments than centers is trimmed from the last pool down, so
+   removing capacity can never leave the colony over-budget. */
+function getColonyTrainingAssignment(system) {
+  const record = ensureColonyTrainingState(system);
+  if (!record) return {};
+  const effort = getColonyTrainingEffort(system);
+  let used = 0;
+  TRAINING_SPECIALIZATIONS.forEach(function (id) { used += record.allocations[id] || 0; });
+  if (used > effort) {
+    let excess = used - effort;
+    TRAINING_SPECIALIZATIONS.slice().reverse().forEach(function (id) {
+      if (excess <= 0) return;
+      const cut = Math.min(record.allocations[id] || 0, excess);
+      record.allocations[id] = (record.allocations[id] || 0) - cut;
+      excess -= cut;
+    });
+  }
+  return record.allocations;
+}
+
+function getColonyTrainingProgress(system) {
+  const record = ensureColonyTrainingState(system);
+  return record ? record.progress : {};
+}
+
+/* The report the population menu renders: per-pool allocation, progress and
+   the end-turn ETA, plus the colony's free generic workers and the last
+   training record. It is a pure read, so the sheet can call it freely. */
+function getColonyTrainingPlan(system) {
+  const effort = getColonyTrainingEffort(system);
+  const allocation = getColonyTrainingAssignment(system);
+  const progress = getColonyTrainingProgress(system);
+  const required = getTrainingEffortPerPromotion();
+  const groups = getColonySpecializations(system);
+  const workers = groups.worker || 0;
+  const slots = TRAINING_SPECIALIZATIONS.map(function (id) {
+    const points = allocation[id] || 0;
+    const done = progress[id] || 0;
+    const remaining = Math.max(0, required - done);
+    return {
+      id: id,
+      def: getSpecializationDef(id),
+      count: groups[id] || 0,
+      points: points,
+      progress: done,
+      required: required,
+      remaining: remaining,
+      /* Ceil because the last point lands at the end of that turn. */
+      turns: points > 0 && workers > 0 ? Math.max(1, Math.ceil(remaining / points)) : null,
+      active: points > 0 && workers > 0
+    };
+  });
+  const used = slots.reduce(function (sum, slot) { return sum + slot.points; }, 0);
+  const report = system && system.trainingReport && typeof system.trainingReport === "object"
+    ? system.trainingReport
+    : null;
+  return {
+    centers: getColonyTrainingCenters(system),
+    effort: effort,
+    required: required,
+    used: used,
+    unspent: Math.max(0, effort - used),
+    workers: workers,
+    active: effort > 0 && workers > 0,
+    paused: effort > 0 && workers <= 0,
+    slots: slots,
+    report: report && report.turn === (typeof state !== "undefined" && state ? state.turn : -1)
+      ? report
+      : null
+  };
+}
+
+/* A short reason the next allocation step is refused, for the disabled
+   stepper tooltip. Null means the step is legal. */
+function getColonyTrainingChangeReason(system, specializationId, delta) {
+  if (!system || !system.colonized) return "Only a colony trains specialists.";
+  if (TRAINING_SPECIALIZATIONS.indexOf(specializationId) === -1) return "Choose a specialist pool.";
+  const plan = getColonyTrainingPlan(system);
+  if (plan.effort <= 0) return "Build a Training Center to earn training effort.";
+  if (delta < 0) {
+    return (plan.slots.find(function (slot) { return slot.id === specializationId; }).points || 0) > 0
+      ? null
+      : "No effort is assigned to " + getSpecializationDef(specializationId).plural + ".";
+  }
+  return plan.used >= plan.effort
+    ? "All " + plan.effort + " training effort is already assigned."
+    : null;
+}
+
+/* Move one point between a specialist pool and the colony's unassigned
+   effort. The total assigned can never exceed the colony's current effort. */
+function adjustColonyTrainingAllocation(system, specializationId, delta) {
+  const reason = getColonyTrainingChangeReason(system, specializationId, delta);
+  if (reason) return { ok: false, reason: reason };
+  const assignment = getColonyTrainingAssignment(system);
+  const step = delta < 0 ? -1 : 1;
+  assignment[specializationId] = Math.max(0, (assignment[specializationId] || 0) + step);
+  const plan = getColonyTrainingPlan(system);
+  return {
+    ok: true,
+    id: specializationId,
+    points: assignment[specializationId],
+    used: plan.used,
+    effort: plan.effort,
+    plan: plan
+  };
+}
+
+/* Swap one generic worker for one specialist without changing the head count.
+   Returns false when the colony has no generic worker left. */
+function promoteColonyWorker(system, specializationId) {
+  if (!system || !SPECIALIZATIONS[specializationId] || specializationId === "worker") return false;
+  const counts = getColonySpecializations(system);
+  if (!(counts.worker > 0)) return false;
+  counts.worker -= 1;
+  counts[specializationId] += 1;
+  system.specializations = counts;
+  return true;
+}
+
+/* Spend every assigned point for one end-turn. A pool that reaches the
+   promotion cost retrains a worker immediately; more than one promotion in a
+   turn is possible when the colony has the effort and the workers. Progress is
+   held at one full promotion while no worker is free, so a long pause cannot
+   bank a chain of instant conversions. */
+function applyColonyTraining(system) {
+  const plan = getColonyTrainingPlan(system);
+  const report = {
+    turn: typeof state !== "undefined" && state ? state.turn : null,
+    effort: plan.effort,
+    used: plan.used,
+    required: plan.required,
+    promotions: [],
+    progress: {},
+    idle: !plan.active
+  };
+  if (!plan.effort || plan.workers <= 0) {
+    system.trainingReport = report;
+    return report;
+  }
+  const record = ensureColonyTrainingState(system);
+  const assignment = getColonyTrainingAssignment(system);
+  let available = plan.workers;
+  TRAINING_SPECIALIZATIONS.forEach(function (id) {
+    const points = assignment[id] || 0;
+    let value = record.progress[id] || 0;
+    if (points > 0 && available > 0) {
+      value += points;
+      let promoted = 0;
+      while (value >= plan.required && available > 0 && promoteColonyWorker(system, id)) {
+        value -= plan.required;
+        available -= 1;
+        promoted += 1;
+      }
+      if (promoted > 0) report.promotions.push({ id: id, count: promoted });
+      if (value >= plan.required) value = plan.required;
+    }
+    record.progress[id] = value;
+    report.progress[id] = value;
+  });
+  system.trainingReport = report;
+  return report;
+}
+
+/* ---------- population regions ----------
+   Population blocks live on an endless two-dimensional grid cut into 2 x 2
+   regions. Region (0,0) is open at founding; every other region is opened
+   with minerals, and its price grows exponentially with the Chebyshev
+   distance from the origin. Each region has a terrain type that multiplies
+   the housing of the population buildings inside it (and Theater happiness
+   for the archipelago). The flat populationBlocks array stays the storage:
+   regionIndex * 4 + localSlot. Region records sit in the parallel
+   populationRegions array in the same order, so a block never changes index
+   when the compass moves the view: only appending a region grows the grid.
+   Older saves stored one flat block per production slot. They are migrated
+   into plain regions, four blocks at a time, which keeps their block indices
+   stable; the plain terrain then applies its normal +10% housing. */
+
+const POPULATION_REGION_BLOCKS = 4;
+
+function getPopulationRegionConfig() {
+  const cfg = CONFIG && CONFIG.economy && CONFIG.economy.populationRegions;
+  return cfg && typeof cfg === "object" ? cfg : {};
+}
+
+function getPopulationRegionTypes() {
+  const configured = getPopulationRegionConfig().types;
+  if (Array.isArray(configured) && configured.length) {
+    const valid = configured.filter(function (type) {
+      return type && typeof type === "object" && typeof type.id === "string" && type.id;
+    });
+    if (valid.length) return valid;
+  }
+  return [{
+    id: "plain",
+    label: "Plain",
+    emoji: "🌾",
+    weight: 1,
+    description: "Open farmland.",
+    housingBonus: 0.10,
+    housingBuildings: ["*"],
+    happinessBonus: 0,
+    happinessBuildings: []
+  }];
+}
+
+function getPopulationRegionTypeDef(typeId) {
+  const types = getPopulationRegionTypes();
+  return types.find(function (type) { return type.id === typeId; }) || types[0];
+}
+
+/* Chebyshev distance: region (0,1), (1,0) and (1,1) are all one step from
+   the home region and cost the same. */
+function getPopulationRegionDistance(x, y) {
+  return Math.max(Math.abs(Math.round(Number(x) || 0)), Math.abs(Math.round(Number(y) || 0)));
+}
+
+/* The terrain must survive a save reload and must not depend on an RNG that
+   has already advanced. A stable hash of the colony id and the coordinates is
+   enough, and the same map is generated every time. */
+function hashPopulationRegion(system, x, y) {
+  const text = String(system && system.id ? system.id : "colony") + "|" + x + "|" + y;
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  hash ^= hash >>> 13;
+  hash = Math.imul(hash, 0x5bd1e995);
+  hash ^= hash >>> 15;
+  return hash >>> 0;
+}
+
+function pickPopulationRegionType(system, x, y) {
+  const types = getPopulationRegionTypes();
+  if (!types.length) return "plain";
+  if (x === 0 && y === 0) {
+    const plain = types.find(function (type) { return type.id === "plain"; });
+    return plain ? plain.id : types[0].id;
+  }
+  const total = types.reduce(function (sum, type) {
+    return sum + Math.max(0, Number(type.weight) || 0);
+  }, 0);
+  if (total <= 0) return types[0].id;
+  const roll = (hashPopulationRegion(system, x, y) / 4294967296) * total;
+  let acc = 0;
+  for (let i = 0; i < types.length; i += 1) {
+    acc += Math.max(0, Number(types[i].weight) || 0);
+    if (roll < acc) return types[i].id;
+  }
+  return types[types.length - 1].id;
+}
+
+function createPopulationRegionRecord(system, x, y, options) {
+  const opts = options || {};
+  const requested = typeof opts.type === "string" && opts.type
+    ? getPopulationRegionTypeDef(opts.type)
+    : null;
+  return {
+    x: Math.round(Number(x) || 0),
+    y: Math.round(Number(y) || 0),
+    type: requested ? requested.id : pickPopulationRegionType(system, x, y),
+    unlocked: opts.unlocked !== false
+  };
+}
+
+/* A square spiral used only to migrate the old flat block arrays and to fill
+   regions when a hand-built save carries more blocks than region records. */
+function getLegacyPopulationRegionCoords(index) {
+  const target = Math.max(0, Math.floor(index));
+  const coords = [{ x: 0, y: 0 }];
+  let ring = 1;
+  while (coords.length <= target) {
+    for (let x = -ring; x <= ring; x += 1) coords.push({ x: x, y: -ring });
+    for (let y = -ring + 1; y <= ring; y += 1) coords.push({ x: ring, y: y });
+    for (let x = ring - 1; x >= -ring; x -= 1) coords.push({ x: x, y: ring });
+    for (let y = ring - 1; y >= -ring + 1; y -= 1) coords.push({ x: -ring, y: y });
+    ring += 1;
+  }
+  return coords[target];
+}
+
+function normalizePopulationRegionRecord(system, record) {
+  if (!record || typeof record !== "object" || Array.isArray(record)) return null;
+  const x = Math.round(Number(record.x));
+  const y = Math.round(Number(record.y));
+  if (!isFinite(x) || !isFinite(y)) return null;
+  record.x = x;
+  record.y = y;
+  const type = getPopulationRegionTypeDef(record.type);
+  record.type = type ? type.id : pickPopulationRegionType(system, x, y);
+  /* Stored regions are unlocked by definition; locked regions are projected
+     on demand by getPopulationRegion() and never written to this array. */
+  record.unlocked = true;
+  return record;
+}
+
+/* The authoritative region list. It is built lazily so old saves, test
+   fixtures and hand-built colonies all get a valid region 0. */
+function ensurePopulationRegionState(system) {
+  if (!system || typeof system !== "object" || !system.colonized) return [];
+  let blocks = Array.isArray(system.populationBlocks) ? system.populationBlocks : null;
+  let regions = Array.isArray(system.populationRegions) ? system.populationRegions : [];
+  if (!regions.length) {
+    const needed = Math.max(1, blocks ? Math.ceil(blocks.length / POPULATION_REGION_BLOCKS) : 1);
+    for (let i = 0; i < needed; i += 1) {
+      const pos = getLegacyPopulationRegionCoords(i);
+      /* Migrated blocks keep the old, unmodified economy: plain everywhere. */
+      regions.push(createPopulationRegionRecord(system, pos.x, pos.y, { type: "plain" }));
+    }
+  }
+  const normalised = [];
+  const seen = {};
+  regions.forEach(function (record) {
+    const next = normalizePopulationRegionRecord(system, record);
+    if (!next) return;
+    const key = next.x + "," + next.y;
+    if (seen[key]) return;
+    seen[key] = true;
+    normalised.push(next);
+  });
+  if (!normalised.length) {
+    normalised.push(createPopulationRegionRecord(system, 0, 0, { type: "plain" }));
+    seen["0,0"] = true;
+  }
+  if (!seen["0,0"]) {
+    normalised.unshift(createPopulationRegionRecord(system, 0, 0, { type: "plain" }));
+    seen["0,0"] = true;
+    if (blocks) blocks.unshift(null, null, null, null);
+  }
+  if (blocks) {
+    let legacyIndex = normalised.length;
+    let guard = 0;
+    while (normalised.length * POPULATION_REGION_BLOCKS < blocks.length && guard < 10000) {
+      let pos = getLegacyPopulationRegionCoords(legacyIndex);
+      let safety = 0;
+      while (seen[pos.x + "," + pos.y] && safety < 10000) {
+        legacyIndex += 1;
+        pos = getLegacyPopulationRegionCoords(legacyIndex);
+        safety += 1;
+      }
+      if (safety >= 10000) break;
+      const record = createPopulationRegionRecord(system, pos.x, pos.y, { type: "plain" });
+      seen[pos.x + "," + pos.y] = true;
+      normalised.push(record);
+      legacyIndex += 1;
+      guard += 1;
+    }
+  }
+  system.populationRegions = normalised;
+  if (!Array.isArray(system.populationBlocks)) system.populationBlocks = [];
+  if (!system.populationBlocks.length) system.populationBlocks = createPopulationBlocks(system);
+  return normalised;
+}
+
+function getPopulationRegions(system) {
+  return ensurePopulationRegionState(system);
+}
+
+function findPopulationRegionIndex(system, x, y) {
+  const regions = getPopulationRegions(system);
+  const targetX = Math.round(Number(x) || 0);
+  const targetY = Math.round(Number(y) || 0);
+  return regions.findIndex(function (region) {
+    return region.x === targetX && region.y === targetY;
+  });
+}
+
+/* The region on screen. A locked region is a projection: its terrain is
+   deterministic, so navigation can preview what the player would buy without
+   adding it to the colony. */
+function getPopulationRegion(system, x, y) {
+  const regions = getPopulationRegions(system);
+  const index = regions.findIndex(function (region) {
+    return region.x === Math.round(Number(x) || 0) && region.y === Math.round(Number(y) || 0);
+  });
+  if (index !== -1) return regions[index];
+  const cx = Math.round(Number(x) || 0);
+  const cy = Math.round(Number(y) || 0);
+  return {
+    x: cx,
+    y: cy,
+    type: pickPopulationRegionType(system, cx, cy),
+    unlocked: false
+  };
+}
+
+function isPopulationRegionUnlocked(system, x, y) {
+  return findPopulationRegionIndex(system, x, y) !== -1;
+}
+
+function getPopulationRegionBlockIndex(system, x, y, localIndex) {
+  const regionIndex = findPopulationRegionIndex(system, x, y);
+  if (regionIndex === -1) return -1;
+  const local = Math.floor(Number(localIndex) || 0);
+  if (local < 0 || local >= POPULATION_REGION_BLOCKS) return -1;
+  return regionIndex * POPULATION_REGION_BLOCKS + local;
+}
+
+function getPopulationRegionBlocks(system, x, y) {
+  const regionIndex = findPopulationRegionIndex(system, x, y);
   const blocks = [];
-  const count = Math.max(0, getMaxSlots(system));
-  for (let i = 0; i < count; i += 1) blocks.push(null);
+  for (let local = 0; local < POPULATION_REGION_BLOCKS; local += 1) {
+    blocks.push(regionIndex === -1 ? null : getPopulationBlock(system, regionIndex * POPULATION_REGION_BLOCKS + local));
+  }
   return blocks;
 }
 
-/* The live block array: grown when a bonus slot opens, normalized so every
-   stored building is a known population building with a valid bag. */
+function getPopulationBlockCount(system) {
+  const regions = getPopulationRegions(system);
+  return Math.max(getPopulationBlocks(system).length, regions.length * POPULATION_REGION_BLOCKS);
+}
+
+/* The first region is a 2 x 2 grid. New colonies start with exactly these
+   four blocks; a production slot no longer creates or removes a block. */
+function createPopulationBlocks(system) {
+  const blocks = [];
+  for (let i = 0; i < POPULATION_REGION_BLOCKS; i += 1) blocks.push(null);
+  return blocks;
+}
+
+/* The live block array, normalised so every stored building is a known
+   population building with a valid bag. Regions are kept in step lazily. */
 function getPopulationBlocks(system) {
   if (!system || typeof system !== "object") return [];
   if (!system.colonized) return [];
-  const count = Math.max(0, getMaxSlots(system));
-  if (!Array.isArray(system.populationBlocks)) system.populationBlocks = createPopulationBlocks(system);
+  ensurePopulationRegionState(system);
   const blocks = system.populationBlocks;
-  while (blocks.length < count) blocks.push(null);
   for (let i = 0; i < blocks.length; i += 1) {
     const block = blocks[i];
     if (!block || typeof block !== "object") {
@@ -267,14 +749,30 @@ function getPopulationBlock(system, index) {
   return index >= 0 && index < blocks.length ? blocks[index] : null;
 }
 
-function isPopulationBlockBuildable(system, index) {
-  if (!system || !system.colonized) return false;
-  const blocks = getPopulationBlocks(system);
-  return index >= 0 && index < blocks.length && !blocks[index];
+function getPopulationBlockRegion(system, index) {
+  if (!isFinite(index) || index < 0) return null;
+  const regions = getPopulationRegions(system);
+  return regions[Math.floor(index / POPULATION_REGION_BLOCKS)] || null;
 }
 
-/* Place the configured starting buildings in the first blocks. */
+function getPopulationBlockRegionSlot(system, index) {
+  return ((Math.floor(Number(index) || 0) % POPULATION_REGION_BLOCKS) + POPULATION_REGION_BLOCKS) % POPULATION_REGION_BLOCKS;
+}
+
+function isPopulationBlockBuildable(system, index) {
+  if (!system || !system.colonized) return false;
+  const regions = getPopulationRegions(system);
+  const regionIndex = Math.floor(Number(index) / POPULATION_REGION_BLOCKS);
+  if (!isFinite(regionIndex) || regionIndex < 0 || regionIndex >= regions.length) return false;
+  /* A migrated legacy grid can be shorter than its regions: the missing tail
+     slots are still valid places to build. */
+  return !getPopulationBlock(system, index);
+}
+
+/* Place the configured starting buildings in the first blocks of the home
+   region. Called on colonisation and on a legacy save migration. */
 function createStartingPopulationBlocks(system) {
+  system.populationRegions = [createPopulationRegionRecord(system, 0, 0, { type: "plain" })];
   const blocks = createPopulationBlocks(system);
   const starting = CONFIG.economy && Array.isArray(CONFIG.economy.startingPopulationBuildings)
     ? CONFIG.economy.startingPopulationBuildings
@@ -288,22 +786,130 @@ function createStartingPopulationBlocks(system) {
   return blocks;
 }
 
+/* ---------- region terrain and unlock price ---------- */
+
+function getPopulationRegionHousingMultiplier(region, buildingType) {
+  const def = getPopulationRegionTypeDef(region && region.type);
+  const bonus = def ? Math.max(0, Number(def.housingBonus) || 0) : 0;
+  if (!bonus) return 1;
+  const targets = Array.isArray(def.housingBuildings) ? def.housingBuildings : ["*"];
+  if (!targets.length || targets.indexOf("*") !== -1 || targets.indexOf(buildingType) !== -1) {
+    return 1 + bonus;
+  }
+  return 1;
+}
+
+function getPopulationRegionHappinessMultiplier(region, buildingType) {
+  const def = getPopulationRegionTypeDef(region && region.type);
+  const bonus = def ? Math.max(0, Number(def.happinessBonus) || 0) : 0;
+  if (!bonus) return 1;
+  const targets = Array.isArray(def.happinessBuildings) ? def.happinessBuildings : [];
+  if (!targets.length || targets.indexOf("*") !== -1 || targets.indexOf(buildingType) !== -1) {
+    return 1 + bonus;
+  }
+  return 1;
+}
+
+/* Actual housing/happiness of one block, after its region's terrain. */
+function getPopulationBlockHousing(system, index) {
+  const block = getPopulationBlock(system, index);
+  if (!block) return 0;
+  const region = getPopulationBlockRegion(system, index);
+  return getBuildingHousing(block.type) * getPopulationRegionHousingMultiplier(region, block.type);
+}
+
+function getPopulationBlockHappiness(system, index) {
+  const block = getPopulationBlock(system, index);
+  if (!block) return 0;
+  const region = getPopulationBlockRegion(system, index);
+  return getBuildingHappiness(block.type) * getPopulationRegionHappinessMultiplier(region, block.type);
+}
+
+/* Housing a type would have if built in a given region, for the build picker
+   and the construction toast. */
+function getPopulationBuildingHousingIn(system, region, type) {
+  return getBuildingHousing(type) * getPopulationRegionHousingMultiplier(region, type);
+}
+
+function getPopulationBuildingHappinessIn(system, region, type) {
+  return getBuildingHappiness(type) * getPopulationRegionHappinessMultiplier(region, type);
+}
+
+function getPopulationRegionUnlockCost(system, x, y) {
+  const cfg = getPopulationRegionConfig();
+  const base = Math.max(0, Number(cfg.unlockBaseMinerals) || 0);
+  const growth = Math.max(1, Number(cfg.unlockGrowth) || 1);
+  const distance = getPopulationRegionDistance(x, y);
+  const raw = distance <= 0 ? 0 : base * Math.pow(growth, distance - 1);
+  return {
+    distance: distance,
+    minerals: Math.max(0, Math.ceil(Math.min(raw, 1e12) - 1e-9))
+  };
+}
+
+function getPopulationRegionUnlockBlockReason(system, x, y) {
+  if (!system || !system.colonized) return "Only a colony opens population regions.";
+  if (isPopulationRegionUnlocked(system, x, y)) return "This region is already open.";
+  const regions = getPopulationRegions(system);
+  const targetX = Math.round(Number(x) || 0);
+  const targetY = Math.round(Number(y) || 0);
+  const adjacent = regions.some(function (region) {
+    return Math.abs(region.x - targetX) <= 1 && Math.abs(region.y - targetY) <= 1;
+  });
+  if (!adjacent) return "Open a region next to this one first.";
+  const cost = getPopulationRegionUnlockCost(system, targetX, targetY);
+  const sector = typeof getSector === "function" ? getSector(system.sectorId) : null;
+  const sectorName = sector ? sector.name : "this sector";
+  const stock = typeof getSectorStock === "function" ? getSectorStock(system.sectorId, "minerals") : 0;
+  if (stock < cost.minerals) {
+    return "Need " + Math.ceil(cost.minerals - stock) + " more minerals in " + sectorName + ".";
+  }
+  return null;
+}
+
+/* A short, value-driven line for the region header. Editing a bonus in the
+   debug console changes this text because it is built from the numbers. */
+function getPopulationRegionTypeEffectText(typeId) {
+  const def = getPopulationRegionTypeDef(typeId);
+  if (!def) return "No terrain bonus";
+  const percent = function (value) {
+    const pct = Math.round(Math.max(0, Number(value) || 0) * 1000) / 10;
+    return "+" + pct + "%";
+  };
+  const names = function (list) {
+    const targets = Array.isArray(list) ? list : [];
+    if (!targets.length || targets.indexOf("*") !== -1) return "all population buildings";
+    return targets.map(function (type) {
+      return BUILDINGS[type] ? BUILDINGS[type].name : type;
+    }).join(", ");
+  };
+  const parts = [];
+  if (Number(def.housingBonus) > 0) {
+    parts.push(percent(def.housingBonus) + " housing · " + names(def.housingBuildings));
+  }
+  if (Number(def.happinessBonus) > 0) {
+    parts.push(percent(def.happinessBonus) + " happiness · " + names(def.happinessBuildings));
+  }
+  return parts.length ? parts.join(" · ") : "No terrain bonus";
+}
+
 /* Housing and happiness are building outputs now. Only completed blocks
    count, so a construction site houses nobody until the turn resolves. */
 function getColonyHousingCapacity(system) {
   let capacity = 0;
-  getPopulationBlocks(system).forEach(function (block) {
+  getPopulationBlocks(system).forEach(function (block, index) {
     if (!block || block.underConstruction) return;
-    capacity += getBuildingHousing(block.type);
+    /* Region terrain multiplies the building's base housing. */
+    capacity += getPopulationBlockHousing(system, index);
   });
   return capacity;
 }
 
 function getColonyHappinessBonus(system) {
   let bonus = 0;
-  getPopulationBlocks(system).forEach(function (block) {
+  getPopulationBlocks(system).forEach(function (block, index) {
     if (!block || block.underConstruction) return;
-    bonus += getBuildingHappiness(block.type);
+    bonus += getPopulationBlockHappiness(system, index);
   });
   return bonus;
 }

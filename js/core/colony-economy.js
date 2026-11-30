@@ -260,7 +260,8 @@ function getPopulationBlockGrowthEntries(system, growthAmount) {
     if (!block) return;
     const def = getPopulationBuildingDef(block.type);
     if (!def) return;
-    const housing = getBuildingHousing(block.type);
+    const region = getPopulationBlockRegion(system, index);
+    const housing = getPopulationBlockHousing(system, index);
     /* A construction site houses nobody and rolls nothing until it completes. */
     const share = !block.underConstruction && housingCapacity > 0 ? housing / housingCapacity : 0;
     const blockExpected = expected * share;
@@ -272,6 +273,11 @@ function getPopulationBlockGrowthEntries(system, growthAmount) {
       name: def.name,
       emoji: def.emoji,
       housing: housing,
+      baseHousing: getBuildingHousing(block.type),
+      regionX: region ? region.x : null,
+      regionY: region ? region.y : null,
+      regionType: region ? region.type : null,
+      regionMultiplier: region ? getPopulationRegionHousingMultiplier(region, block.type) : 1,
       specialization: def.specialization || "worker",
       underConstruction: !!block.underConstruction,
       share: share,

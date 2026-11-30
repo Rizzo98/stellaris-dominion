@@ -327,9 +327,6 @@ function renderMapLayerMenu(sector, coverage, chartedCount, landingCount) {
       : "No landing lanes.";
   }
   if (els.mapLayerScope) els.mapLayerScope.textContent = getSectorLabel(sector).toUpperCase();
-  if (els.patrolLegend) els.patrolLegend.classList.toggle("hidden", !patrolOn);
-  if (els.chartedViewLegend) els.chartedViewLegend.classList.toggle("hidden", !chartedOn);
-  if (els.landingLegend) els.landingLegend.classList.toggle("hidden", !landingOn);
   const anyOn = patrolOn || chartedOn || landingOn;
   els.sectorViewBtn.classList.toggle("has-layer", anyOn);
   els.sectorViewBtn.setAttribute("aria-label",

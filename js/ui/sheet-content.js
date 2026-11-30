@@ -611,15 +611,43 @@ function workerStrategyHTML(workforce, cfg) {
 
 /* ---------- population buildings in the menu ---------- */
 
-/* One tile in the population grid. The grid mirrors the open production
-   slots: an empty block opens the population build sheet, a completed block
-   reports its housing, its specialization and its own growth chance, and a
-   site shows the construction stripe. */
+/* The region viewer's position is UI state, not colony state: moving the
+   window must not dirty a save. It is kept on the sheet's colony so a
+   building order or an unlock repaints without jumping back to the origin. */
+function getPopulationRegionView(system) {
+  if (!state || !state.ui || !system) return { x: 0, y: 0 };
+  let view = state.ui.populationRegionView;
+  if (!view || typeof view !== "object" || view.systemId !== system.id) {
+    view = { systemId: system.id, x: 0, y: 0 };
+    state.ui.populationRegionView = view;
+  }
+  view.x = Math.round(Number(view.x) || 0);
+  view.y = Math.round(Number(view.y) || 0);
+  return view;
+}
+
+function setPopulationRegionView(system, x, y) {
+  if (!state || !state.ui || !system) return null;
+  const view = {
+    systemId: system.id,
+    x: Math.round(Number(x) || 0),
+    y: Math.round(Number(y) || 0)
+  };
+  state.ui.populationRegionView = view;
+  return view;
+}
+
+/* One tile in the population grid. An empty block opens the population build
+   sheet, a completed block reports its region-modified housing and its own
+   growth chance, and a site shows the construction stripe. */
 function populationBlockTileHTML(system, block, index, growthEntry) {
+  const region = getPopulationBlockRegion(system, index);
+  const regionBonus = region ? getPopulationRegionTypeEffectText(region.type) : "";
   if (!block) {
     return (
       '<button class="housing-block empty" type="button" data-housing-slot="' + index + '"' +
-        ' aria-label="Build in population block ' + (index + 1) + '">' +
+        ' aria-label="Build in population block ' + (index + 1) + '"' +
+        (regionBonus ? ' title="Region bonus: ' + regionBonus + '"' : "") + '>' +
         '<span class="hb-emoji" aria-hidden="true">＋</span>' +
         '<span class="hb-main">' +
           '<span class="hb-name">Empty block</span>' +
@@ -632,13 +660,14 @@ function populationBlockTileHTML(system, block, index, growthEntry) {
   }
   const def = getPopulationBuildingDef(block.type);
   if (!def) return "";
+  const yieldText = populationBuildingYieldText(block.type, system, index);
   if (block.underConstruction) {
     return (
       '<div class="housing-block construction">' +
         '<span class="hb-emoji" aria-hidden="true">' + def.emoji + '</span>' +
         '<span class="hb-main">' +
           '<span class="hb-name">' + def.name + '</span>' +
-          '<span class="hb-meta">' + populationBuildingYieldText(block.type) + '</span>' +
+          '<span class="hb-meta">' + yieldText + '</span>' +
           '<span class="hb-state">UNDER CONSTRUCTION · ' + formatConstructionEta(block) + '</span>' +
           '<span class="construction-stripes"><span></span></span>' +
         '</span>' +
@@ -646,34 +675,171 @@ function populationBlockTileHTML(system, block, index, growthEntry) {
       '</div>'
     );
   }
-  const housing = getBuildingHousing(block.type);
-  const happiness = getBuildingHappiness(block.type);
+  const housing = getPopulationBlockHousing(system, index);
+  const happiness = getPopulationBlockHappiness(system, index);
   const growthText = growthEntry && housing ? populationBlockGrowthText(growthEntry) : "";
-  const state = ["ONLINE"];
-  if (happiness) state.push("+" + happiness + " HAPPY");
-  if (growthText) state.push(growthText);
+  const stateParts = ["ONLINE"];
+  const trainingEffort = getTrainingEffortForBuilding(block.type);
+  if (trainingEffort) stateParts.push("+" + formatAmount(trainingEffort) + " TRAIN");
+  if (happiness) stateParts.push("+" + formatAmount(happiness) + " HAPPY");
+  if (growthText) stateParts.push(growthText);
+  /* Only name a special terrain when it actually changes this block's output;
+     plain is the baseline and is already named in the region header. */
+  const terrainApplied = region && region.type !== "plain" && (
+    getPopulationRegionHousingMultiplier(region, block.type) > 1 ||
+    getPopulationRegionHappinessMultiplier(region, block.type) > 1
+  );
+  if (terrainApplied) stateParts.push(getPopulationRegionTypeDef(region.type).label.toUpperCase());
   return (
     '<div class="housing-block">' +
       '<span class="hb-emoji" aria-hidden="true">' + def.emoji + '</span>' +
       '<span class="hb-main">' +
         '<span class="hb-name">' + def.name + '</span>' +
-        '<span class="hb-meta">' + populationBuildingYieldText(block.type) + '</span>' +
-        '<span class="hb-state">' + state.join(" · ") + '</span>' +
+        '<span class="hb-meta">' + yieldText + '</span>' +
+        '<span class="hb-state">' + stateParts.join(" · ") + '</span>' +
       '</span>' +
       '<span class="hb-chevron" aria-hidden="true">·</span>' +
     '</div>'
   );
 }
 
-function populationBlockGridHTML(system, report) {
-  const blocks = getPopulationBlocks(system);
+/* The grid is always exactly one region: four blocks in two columns. */
+function populationBlockGridHTML(system, report, regionBlocks, baseIndex) {
+  const blocks = regionBlocks || getPopulationRegionBlocks(system, 0, 0);
+  const start = typeof baseIndex === "number" ? baseIndex : 0;
   const byIndex = {};
   (report.populationBlocks || []).forEach(function (entry) { byIndex[entry.index] = entry; });
   return '<div class="housing-grid">' +
-    blocks.map(function (block, index) {
+    blocks.map(function (block, local) {
+      const index = start + local;
       return populationBlockTileHTML(system, block, index, byIndex[index]);
     }).join("") +
   '</div>';
+}
+
+function populationRegionLockedTileHTML() {
+  return '<div class="housing-block locked">' +
+    '<span class="hb-emoji" aria-hidden="true">🔒</span>' +
+    '<span class="hb-main">' +
+      '<span class="hb-name">Locked block</span>' +
+      '<span class="hb-meta">Open this region to use it</span>' +
+      '<span class="hb-state">REGION LOCKED</span>' +
+    '</span>' +
+    '<span class="hb-chevron" aria-hidden="true">·</span>' +
+  '</div>';
+}
+
+function populationRegionNavButtonHTML(system, view, dx, dy, arrow) {
+  const x = view.x + dx;
+  const y = view.y + dy;
+  const region = getPopulationRegion(system, x, y);
+  const def = getPopulationRegionTypeDef(region.type);
+  const cost = getPopulationRegionUnlockCost(system, x, y);
+  const status = region.unlocked ? "open" : cost.minerals + " minerals to unlock";
+  return '<button type="button" class="region-nav-btn' + (region.unlocked ? " open" : "") + '"' +
+    ' data-region-step="' + dx + ':' + dy + '"' +
+    ' aria-label="View region ' + x + "," + y + " (" + def.label + ", " + status + ')"' +
+    ' title="Region ' + x + "," + y + " · " + def.label + " · " + status + '">' +
+    '<span class="rn-arrow" aria-hidden="true">' + arrow + '</span>' +
+    '<span class="rn-type" aria-hidden="true">' + def.emoji + '</span>' +
+    '<span class="rn-label">' + (region.unlocked ? "OPEN" : cost.minerals + " ⛏") + '</span>' +
+  '</button>';
+}
+
+/* A 3 x 3 compass: the four arrows are the four scroll directions and the
+   centre is the region currently on screen. */
+function populationRegionCompassHTML(system, view) {
+  const current = getPopulationRegion(system, view.x, view.y);
+  const def = getPopulationRegionTypeDef(current.type);
+  return '<div class="region-compass" role="group" aria-label="Move between population regions">' +
+    '<span class="region-compass-spacer" aria-hidden="true"></span>' +
+    populationRegionNavButtonHTML(system, view, 0, -1, "↑") +
+    '<span class="region-compass-spacer" aria-hidden="true"></span>' +
+    populationRegionNavButtonHTML(system, view, -1, 0, "←") +
+    '<span class="region-compass-core" aria-hidden="true" title="Current region">' + def.emoji + '</span>' +
+    populationRegionNavButtonHTML(system, view, 1, 0, "→") +
+    '<span class="region-compass-spacer" aria-hidden="true"></span>' +
+    populationRegionNavButtonHTML(system, view, 0, 1, "↓") +
+    '<span class="region-compass-spacer" aria-hidden="true"></span>' +
+  '</div>';
+}
+
+/* The whole region window: header, terrain effect, the 2 x 2 block grid (or a
+   locked preview), the unlock price and the four-direction compass. */
+function populationRegionPanelHTML(system, report) {
+  const view = getPopulationRegionView(system);
+  const region = getPopulationRegion(system, view.x, view.y);
+  const unlocked = isPopulationRegionUnlocked(system, view.x, view.y);
+  const typeDef = getPopulationRegionTypeDef(region.type);
+  const distance = getPopulationRegionUnlockCost(system, view.x, view.y).distance;
+  const effectText = getPopulationRegionTypeEffectText(region.type);
+  let regionHint = "FOUR BLOCKS PER REGION";
+  const parts = [];
+
+  parts.push('<div class="region-panel" data-region-viewport role="group"' +
+    ' aria-label="Population region ' + view.x + "," + view.y + " " + typeDef.label +
+    (unlocked ? ", open" : ", locked") + '">');
+  parts.push(
+    '<div class="region-head">' +
+      '<div class="region-heading">' +
+        '<span class="region-coord">REGION ' + view.x + ',' + view.y + '</span>' +
+        '<span class="region-type-chip region-type-' + typeDef.id + '"' +
+          (typeDef.description ? ' title="' + typeDef.description + '"' : "") + '>' +
+          '<span aria-hidden="true">' + typeDef.emoji + '</span>' + typeDef.label.toUpperCase() +
+        '</span>' +
+      '</div>' +
+      '<span class="region-distance">' + (distance === 0 ? "HOME" : "DIST " + distance) + '</span>' +
+    '</div>' +
+    '<div class="region-effect"><b>TERRAIN</b> ' + effectText + '</div>'
+  );
+
+  if (unlocked) {
+    const regionIndex = findPopulationRegionIndex(system, view.x, view.y);
+    const baseIndex = regionIndex * POPULATION_REGION_BLOCKS;
+    const blocks = getPopulationRegionBlocks(system, view.x, view.y);
+    const used = blocks.filter(Boolean).length;
+    const regionHousing = blocks.reduce(function (sum, block, local) {
+      if (!block || block.underConstruction) return sum;
+      return sum + getPopulationBlockHousing(system, baseIndex + local);
+    }, 0);
+    parts.push(populationBlockGridHTML(system, report, blocks, baseIndex));
+    parts.push(
+      '<div class="region-meta">' +
+        '<span>' + used + ' / ' + POPULATION_REGION_BLOCKS + ' BLOCKS USED</span>' +
+        '<span>' + formatAmount(regionHousing) + ' HOUSING IN THIS REGION</span>' +
+      '</div>'
+    );
+  } else {
+    const cost = getPopulationRegionUnlockCost(system, view.x, view.y);
+    const reason = getPopulationRegionUnlockBlockReason(system, view.x, view.y);
+    regionHint = reason && reason.indexOf("next to") !== -1
+      ? "MOVE NEXT TO AN OPEN REGION"
+      : "UNLOCK TO USE ITS FOUR BLOCKS";
+    parts.push(
+      '<div class="housing-grid region-locked-grid">' +
+        populationRegionLockedTileHTML() +
+        populationRegionLockedTileHTML() +
+        populationRegionLockedTileHTML() +
+        populationRegionLockedTileHTML() +
+      '</div>' +
+      '<div class="region-unlock">' +
+        '<div class="region-unlock-copy">' +
+          '<b>🔒 LOCKED REGION</b>' +
+          '<small>' + (reason || "Open this region to use its four blocks.") + '</small>' +
+        '</div>' +
+        '<button type="button" class="region-unlock-btn" data-region-unlock="' + view.x + ':' + view.y + '"' +
+          (reason ? ' disabled title="' + reason + '"' : "") +
+        '>UNLOCK · ' + cost.minerals + ' ⛏</button>' +
+      '</div>'
+    );
+  }
+
+  parts.push(populationRegionCompassHTML(system, view));
+  parts.push(
+    '<div class="region-hint"><span>USE THE COMPASS ARROWS</span><b>' + regionHint + '</b></div>'
+  );
+  parts.push('</div>');
+  return parts.join("");
 }
 
 /* The reason a colony cannot grow, in one short phrase. */
@@ -702,7 +868,19 @@ function infoDistributionText() {
   return "Every person can fill any post at the base output. A matching specialist adds its building bonus on top: Lab " +
     specialistBonusLabel("lab") + " per scientist, Mine or Power Plant " + specialistBonusLabel("mine") +
     " per engineer, Embassy " + specialistBonusLabel("embassy") + " per bureaucrat. " +
-    "Population buildings grow each pool, and a specialist working outside its matching building fills the post without the bonus.";
+    "Population buildings grow each pool, and a specialist working outside its matching building fills the post without the bonus. " +
+    "A completed Training Center adds training effort: tap WORKERS to split it across the specialist pools and retrain generic workers.";
+}
+
+function infoTrainingText() {
+  const required = getTrainingEffortPerPromotion();
+  const twoPointTurns = Math.max(1, Math.ceil(required / 2));
+  return "Every completed Training Center adds +" + getTrainingEffortForBuilding("training") +
+    " training effort each turn (the building's own trainingEffort field). " +
+    "Split that effort across scientists, engineers and bureaucrats; one assigned point advances its pool once per end-turn. " +
+    "At " + required + " points one generic worker becomes a specialist, so 2 points take " + twoPointTurns +
+    (twoPointTurns === 1 ? " turn" : " turns") + " and 1 point takes " + required + " turns. " +
+    "Effort is capacity, not a stockpile: unassigned points idle, progress never decays, and training pauses while the colony has no generic worker.";
 }
 
 function infoEnergyMaintenanceText() {
@@ -714,13 +892,19 @@ function infoEnergyMaintenanceText() {
 }
 
 function infoHousingText() {
-  return "Housing capacity is the sum of completed population buildings. The unhoused fraction is h = max(0, population − housing) / population, and the housing happiness factor is max(0, 1 − h). " +
+  return "Housing capacity is the sum of completed population buildings, after their region's terrain bonus. The unhoused fraction is h = max(0, population − housing) / population, and the housing happiness factor is max(0, 1 − h). " +
     "Overall happiness is F = F_max × min(1, G) × max(0, 1 − h) + theaterBonus, capped at F_max. A Theater adds flat happiness after the energy and housing factors.";
 }
 
 function infoBlocksText() {
-  return "One block per open production building slot. Housing Block +5 housing and generic workers; Academia +1 housing and scientists; Engineering School +2 housing and engineers; Schola Iuris +1 housing and bureaucrats; Theater +10 happiness and no housing. " +
-    "Construction takes the building's own build time — a Housing Block 1 turn, the other four 2 turns — and is paid in the sector's minerals.";
+  const cfg = getPopulationRegionConfig();
+  const terrains = getPopulationRegionTypes().map(function (type) {
+    return type.label + " — " + getPopulationRegionTypeEffectText(type.id);
+  }).join("; ");
+  return "Population blocks live on an endless grid of 2 x 2 regions. Region 0,0 is open at founding; every other region costs minerals, and the price grows exponentially with its distance from the origin: " +
+    "cost = " + formatAmount(cfg.unlockBaseMinerals) + " × " + formatAmount(cfg.unlockGrowth) + " ^ (distance − 1). A new region must share an edge or a corner with an open one. " +
+    "Terrain: " + terrains + ". " +
+    "Housing Block +5, Academia +1 and scientists, Engineering School +2 and engineers, Schola Iuris +1 and bureaucrats, Training Center +1 training effort and no housing, Theater +10 happiness and no housing. Construction takes the building's own build time and is paid in the sector's minerals.";
 }
 
 function infoGrowthText() {
@@ -757,27 +941,121 @@ function infoConstructionText() {
 }
 
 /* Four compact pool cards. The count is the whole pool, not the assigned part;
-   the workforce subtab shows the assigned/idle split. */
-function specializationCardsHTML(groups, idle) {
+   the workforce subtab shows the assigned/idle split. Once at least one
+   Training Center is online the WORKERS card becomes the door to the training
+   panel, which is where the player splits the colony's training effort. */
+function specializationCardsHTML(groups, idle, training) {
   const bonus = {
     worker: "ANY POST",
     scientist: specialistBonusLabel("lab") + " LAB",
     engineer: specialistBonusLabel("mine") + " MINE",
     bureaucrat: specialistBonusLabel("embassy") + " EMBASSY"
   };
+  const effort = training && training.effort ? training.effort : 0;
+  const used = training && training.used ? training.used : 0;
   return '<div class="spec-grid">' +
     SPECIALIZATION_ORDER.map(function (id) {
       const def = getSpecializationDef(id);
       const count = groups[id] || 0;
       const idleCount = (idle && idle[id]) || 0;
-      return '<div class="spec-card spec-' + id + '" title="' + def.description + '">' +
+      const trainable = id === "worker" && effort > 0;
+      const bonusText = trainable ? "🎓 " + used + "/" + effort + " EFFORT · TRAIN" : bonus[id];
+      const inner =
         '<span class="spec-icon" aria-hidden="true">' + def.emoji + "</span>" +
         '<span class="spec-count">' + count + "</span>" +
         '<span class="spec-name">' + def.label + "</span>" +
-        '<span class="spec-bonus">' + bonus[id] + "</span>" +
-        (idleCount > 0 ? '<span class="spec-idle">⚠ ' + idleCount + " IDLE</span>" : "") +
-      "</div>";
+        '<span class="spec-bonus">' + bonusText + "</span>" +
+        (idleCount > 0 ? '<span class="spec-idle">⚠ ' + idleCount + " IDLE</span>" : "");
+      if (!trainable) {
+        return '<div class="spec-card spec-' + id + '" title="' + def.description + '">' + inner + "</div>";
+      }
+      return '<button class="spec-card spec-' + id + ' trainable" type="button" data-training-toggle="1"' +
+        ' aria-controls="training-panel" aria-expanded="' + (training.open ? "true" : "false") + '"' +
+        ' title="' + def.description + ' Open training to split the colony training effort.">' +
+        inner +
+        '<span class="spec-open" aria-hidden="true">' + (training.open ? "▾" : "▸") + "</span>" +
+      "</button>";
     }).join("") +
+  "</div>";
+}
+
+/* ---------- training panel ---------- */
+
+/* The panel lives in the Distribution tab, below the pool cards. The WORKERS
+   card toggles it; the sheet keeps the open flag so a stepper repaint does not
+   close it. */
+function isTrainingPanelOpen(system) {
+  const sheet = state && state.ui ? state.ui.sheet : null;
+  return !!(sheet && sheet.kind === "population" && sheet.systemId === system.id && sheet.trainingOpen);
+}
+
+function trainingEtaText(slot) {
+  if (slot.turns != null) return slot.turns === 1 ? "1 TURN" : slot.turns + " TURNS";
+  if (slot.points > 0) return "PAUSED";
+  return "IDLE";
+}
+
+function trainingRowHTML(system, slot) {
+  const minusReason = getColonyTrainingChangeReason(system, slot.id, -1);
+  const plusReason = getColonyTrainingChangeReason(system, slot.id, 1);
+  const def = getSpecializationDef(slot.id);
+  const name = def.name;
+  const percent = clamp((slot.progress / Math.max(1, slot.required)) * 100, 0, 100);
+  return '<div class="training-row' + (slot.points > 0 ? " active" : "") + '">' +
+    '<span class="training-icon" aria-hidden="true">' + def.emoji + "</span>" +
+    '<span class="training-main">' +
+      '<span class="training-name">' + def.label +
+        "<small>" + slot.progress + "/" + slot.required + " · " + trainingEtaText(slot) + "</small>" +
+      "</span>" +
+      '<span class="training-meter" role="img" aria-label="' + name + " training " +
+        slot.progress + " of " + slot.required + '">' +
+        '<span class="training-fill" style="width:' + percent.toFixed(1) + '%"></span>' +
+      "</span>" +
+      '<span class="training-meta">' + slot.points + " ASSIGNED · " + slot.count + " IN COLONY</span>" +
+    "</span>" +
+    '<span class="upkeep-stepper training-stepper">' +
+      '<button type="button" class="upkeep-step" data-training-assign="' + slot.id + ':-1"' +
+        (minusReason ? ' disabled title="' + minusReason + '"' : "") +
+        ' aria-label="Remove one training point from ' + name.toLowerCase() + '">−</button>' +
+      '<b class="upkeep-step-value">' + slot.points + "</b>" +
+      '<button type="button" class="upkeep-step" data-training-assign="' + slot.id + ':1"' +
+        (plusReason ? ' disabled title="' + plusReason + '"' : "") +
+        ' aria-label="Assign one training point to ' + name.toLowerCase() + '">+</button>' +
+    "</span>" +
+  "</div>";
+}
+
+function trainingPanelHTML(system, plan) {
+  const promotions = plan.report && Array.isArray(plan.report.promotions)
+    ? plan.report.promotions
+    : [];
+  const last = promotions.map(function (entry) {
+    const def = getSpecializationDef(entry.id);
+    return "+" + entry.count + " " + (entry.count === 1 ? def.name : def.plural).toUpperCase();
+  }).join(" · ");
+  return '<div class="training-panel" id="training-panel" data-training-panel>' +
+    '<div class="training-head">' +
+      '<span class="training-title">🎓 TRAINING CENTERS</span>' +
+      '<b class="training-effort">+' + plan.effort + " EFFORT / TURN</b>" +
+    "</div>" +
+    '<p class="training-note">' +
+      (plan.paused
+        ? "No generic worker left to train. Every pool holds its progress until one is free."
+        : "Each assigned point advances its pool once per end-turn. " + plan.required +
+          " points retrain one generic worker · " + plan.workers +
+          (plan.workers === 1 ? " worker" : " workers") + " available.") +
+    "</p>" +
+    '<div class="training-list">' +
+      plan.slots.map(function (slot) { return trainingRowHTML(system, slot); }).join("") +
+    "</div>" +
+    '<div class="training-foot">' +
+      '<span class="population-chip">🎓 ' + plan.used + "/" + plan.effort + " ASSIGNED</span>" +
+      (plan.unspent > 0 ? '<span class="population-chip warn">⏸ ' + plan.unspent + " IDLE</span>" : "") +
+      (last ? '<span class="population-chip good">⬆ ' + last + "</span>" : "") +
+      (plan.used > 0
+        ? '<button type="button" class="training-reset" data-training-reset>RESET EFFORT</button>'
+        : "") +
+    "</div>" +
   "</div>";
 }
 
@@ -850,7 +1128,7 @@ function populationHeroHTML(report) {
 function populationTabsHTML(active) {
   const tabs = [
     { id: "population", label: "Distribution" },
-    { id: "housing", label: "Blocks" },
+    { id: "housing", label: "Regions" },
     { id: "workforce", label: "Workforce" }
   ];
   return '<div class="sheet-tabs" role="tablist" aria-label="Population sections">' +
@@ -869,14 +1147,29 @@ function populationTabHTML(system, planet) {
   const groups = report.populationGroups || getColonySpecializations(system);
   const happiness = Math.round(report.happiness);
   const growthClass = report.canGrow ? "text-good" : "text-bad";
+  const trainingPlan = getColonyTrainingPlan(system);
+  const training = Object.assign({}, trainingPlan, { open: isTrainingPanelOpen(system) });
   const parts = [];
 
   parts.push(
     '<div class="sheet-section">' +
       sheetSectionHeadingHTML("DISTRIBUTION", "Distribution", infoDistributionText()) +
-      specializationCardsHTML(groups, workforce.idleSpecializations) +
+      specializationCardsHTML(groups, workforce.idleSpecializations, training) +
     "</div>"
   );
+
+  /* Training sits under the distribution because it edits the same pools. It
+     appears only once a Training Center is online and the WORKERS card is
+     open; an empty colony keeps the short sheet it always had. */
+  if (training.effort > 0 && training.open) {
+    parts.push(
+      '<div class="sheet-section">' +
+        sheetSectionHeadingHTML("TRAINING EFFORT", "Training centers", infoTrainingText(),
+          '<span class="slot-count">' + training.centers + (training.centers === 1 ? " CENTER" : " CENTERS") + "</span>") +
+        trainingPanelHTML(system, training) +
+      "</div>"
+    );
+  }
 
   parts.push(
     '<div class="sheet-section">' +
@@ -917,6 +1210,8 @@ function populationTabHTML(system, planet) {
 function populationHousingTabHTML(system, planet) {
   const report = planet.populationMaintenance;
   const blocks = getPopulationBlocks(system);
+  const regions = getPopulationRegions(system);
+  const totalBlockSlots = regions.length * POPULATION_REGION_BLOCKS;
   const usedBlocks = blocks.filter(Boolean).length;
   const housingPercent = report.population > 0
     ? clamp((report.housingCapacity / report.population) * 100, 0, 100)
@@ -945,14 +1240,6 @@ function populationHousingTabHTML(system, planet) {
 
   parts.push(
     '<div class="sheet-section">' +
-      sheetSectionHeadingHTML("POPULATION BOX", "Population box", infoBlocksText(),
-        '<span class="slot-count">' + usedBlocks + " / " + blocks.length + " USED</span>") +
-      populationBlockGridHTML(system, report) +
-    "</div>"
-  );
-
-  parts.push(
-    '<div class="sheet-section">' +
       sheetSectionHeadingHTML("GROWTH BY BLOCK", "Growth by block", infoGrowthText())
   );
   if (growthRows.length) {
@@ -974,6 +1261,15 @@ function populationHousingTabHTML(system, planet) {
     }));
   }
   parts.push("</div>");
+
+  parts.push(
+    '<div class="sheet-section">' +
+      sheetSectionHeadingHTML("POPULATION REGIONS", "Population regions", infoBlocksText(),
+        '<span class="slot-count">' + regions.length + (regions.length === 1 ? " REGION · " : " REGIONS · ") +
+          usedBlocks + " / " + totalBlockSlots + " BLOCKS</span>") +
+      populationRegionPanelHTML(system, report) +
+    "</div>"
+  );
   return parts.join("");
 }
 
@@ -1280,10 +1576,13 @@ function buildingDetailSheetHTML(system, index) {
 function housingBuildSheetHTML(system, blockIndex) {
   const currentMinerals = getSectorStock(system.sectorId, "minerals");
   const sector = getSector(system.sectorId);
-  const blocks = getPopulationBlocks(system);
+  const region = getPopulationBlockRegion(system, blockIndex);
+  const typeDef = region ? getPopulationRegionTypeDef(region.type) : null;
+  const local = getPopulationBlockRegionSlot(system, blockIndex);
   const parts = [];
   parts.push(
-    '<div class="sheet-section-head"><h3>BLOCK ' + (blockIndex + 1) + " / " + blocks.length + "</h3>" +
+    '<div class="sheet-section-head"><h3>REGION ' + (region ? region.x + "," + region.y : "?") +
+      " · BLOCK " + (local + 1) + " / " + POPULATION_REGION_BLOCKS + "</h3>" +
       infoDisclosureHTML("Population building", infoBlocksText()) +
     "</div>" +
     '<div class="buildings-summary">' +
@@ -1292,6 +1591,12 @@ function housingBuildSheetHTML(system, blockIndex) {
       '<span class="population-chip">⛏ ' + formatAmount(currentMinerals) + "</span>" +
     "</div>"
   );
+  if (typeDef) {
+    parts.push(
+      '<p class="sheet-note region-build-note"><b>' + typeDef.emoji + " " + typeDef.label.toUpperCase() +
+        '</b> · ' + getPopulationRegionTypeEffectText(typeDef.id) + "</p>"
+    );
+  }
   parts.push(
     '<p class="sheet-note">Paid from ' + (sector ? sector.name : "this sector") +
     "; each building shows how many turns it takes, starting when you order it.</p>"
@@ -1308,7 +1613,7 @@ function housingBuildSheetHTML(system, blockIndex) {
         '<span class="b-emoji" aria-hidden="true">' + def.emoji + "</span>" +
         '<span class="b-main">' +
           '<span class="b-name">' + def.name + "</span>" +
-          '<span class="b-yield">' + populationBuildingYieldText(type) + "</span>" +
+          '<span class="b-yield">' + populationBuildingYieldText(type, system, blockIndex) + "</span>" +
           '<span class="b-yield">' + def.desc + " · " + formatConstructionTurns(getBuildingBuildTurns(type, 1)) + "</span>" +
         "</span>" +
         '<span class="b-cost">' + cost + " ⛏" +

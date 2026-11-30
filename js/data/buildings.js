@@ -7,7 +7,8 @@
        slots: Power Plants, Mines, Labs and Embassies.
      - population buildings (POPULATION_BUILDING_ORDER) occupy the parallel
        population blocks opened from the population menu: Housing Blocks,
-       Academia, Engineering Schools, Schola Iuris and Theaters. They do not
+       Academia, Engineering Schools, Schola Iuris and Theaters, plus the
+       Training Center that turns generic workers into specialists. They do not
        consume a production slot.
 
    Power Plants and Mines are the two production facilities. Their four
@@ -26,7 +27,9 @@
    scientist works a Lab (+20% each) and a bureaucrat works an Embassy (+20%
    each). A matching specialist fills a normal crew post and multiplies that
    facility's output; anyone else can still fill the post at the base rate.
-   Population buildings decide which specializations the colony grows.
+   Population buildings decide which specializations the colony grows; the
+   Training Center instead supplies training effort the population menu spends
+   to retrain generic workers into specialists.
 
    Levels: every building starts at level 1. A completed Building category
    tech raises the level the building MAY be refitted to (2, 3 and 4). The
@@ -158,7 +161,10 @@ const BUILDINGS = {
      open building slots. Housing is now a building output, not a mineral
      investment: each completed block contributes its 'housing' to the colony
      and its growth roll adds one person of its specialization. The Theater is
-     the exception: no housing and no population, only happiness. */
+     the exception: no housing and no population, only happiness. The Training
+     Center is the other exception: no housing and no growth roll, but
+     'trainingEffort' per turn is spent in the population menu to retrain
+     generic workers into scientists, engineers or bureaucrats. */
   housing: {
     id: "housing",
     name: "Housing Block",
@@ -219,6 +225,24 @@ const BUILDINGS = {
     energyUpkeep: 0,
     workers: 0
   },
+  training: {
+    id: "training",
+    name: "Training Center",
+    emoji: "🎓",
+    desc: "Drill halls for the colony's workforce. Every completed center adds training effort the population menu spends to retrain workers into specialists.",
+    cost: { minerals: 8 },
+    buildTime: 2,
+    populationBuilding: true,
+    /* No housing and no growth roll: the effort is the whole output. The
+       player splits the colony's total effort across the specialist pools. */
+    housing: 0,
+    specialization: null,
+    happiness: 0,
+    trainingEffort: 1,
+    maxLevel: 1,
+    energyUpkeep: 0,
+    workers: 0
+  },
   theater: {
     id: "theater",
     name: "Theater",
@@ -236,4 +260,4 @@ const BUILDINGS = {
   }
 };
 const BUILDING_ORDER = ["mine", "power", "lab", "embassy"];
-const POPULATION_BUILDING_ORDER = ["housing", "academia", "engineering", "schola", "theater"];
+const POPULATION_BUILDING_ORDER = ["housing", "academia", "engineering", "schola", "training", "theater"];

@@ -396,7 +396,7 @@ function testPopulationSheet() {
   includes(population, "X = P × 5%", "the growth formula lives in an info panel");
   includes(population, "class=\"info-btn\"", "the sheet uses info buttons");
   includes(population, ">Distribution<", "the population tab is named Distribution");
-  includes(population, ">Blocks<", "the block tab is named Blocks");
+  includes(population, ">Regions<", "the block tab is named Regions");
   includes(population, ">Workforce<", "the crew tab is named Workforce");
   includes(population, 'data-pop-subtab="housing"', "the sheet offers the blocks subtab");
   includes(population, 'data-pop-subtab="workforce"', "the sheet offers the workforce subtab");
@@ -410,7 +410,7 @@ function testPopulationSheet() {
 
   const housing = context.populationSheetHTML(system, "housing");
   includes(housing, "HOUSING", "the population box subtab has housing");
-  includes(housing, "POPULATION BOX", "the population box subtab has the block grid");
+  includes(housing, "POPULATION REGIONS", "the population box subtab has the region grid");
   includes(housing, "colony-fill housing", "the housing bar is on the population box subtab");
   includes(housing, "data-housing-slot=\"3\"", "the empty fourth block opens the builder");
   includes(housing, "Housing Block", "the completed housing block is listed");
@@ -498,7 +498,7 @@ function testPopulationBuildings() {
   includes(sheet, 'data-build-housing="engineering"', "an engineering school is offered");
   includes(sheet, 'data-build-housing="schola"', "a schola is offered");
   includes(sheet, 'data-build-housing="theater"', "a theater is offered");
-  includes(sheet, "+5 housing", "housing reports its capacity");
+  includes(sheet, "+5.5 housing", "housing reports its region-adjusted capacity");
   includes(sheet, "grows scientists", "academia reports its specialization");
   includes(sheet, "+10 happiness", "the theater reports its happiness");
   includes(sheet, "data-housing-back", "the picker can return to the population menu");
@@ -517,7 +517,7 @@ function testPopulationBuildings() {
   eq(context.buildPopulationBuilding(system.id, 3, "theater"), false, "a second order on the block is refused");
 
   run("finishBuildings(state.systems.find(function (s) { return s.home; }))");
-  eq(context.getColonyHousingCapacity(system), 16, "three housing blocks plus academia house 16");
+  eq(context.getColonyHousingCapacity(system), 17.6, "three housing blocks plus academia house 16, plus the plain region's 10%");
   const report = context.getColonyEconomy(system);
   const academia = report.populationBlocks.find(function (entry) { return entry.index === 3; });
   eq(academia.specialization, "scientist", "academia rolls scientists");
@@ -962,8 +962,10 @@ function testRemovedModel() {
   eq(run("CONFIG.economy.facilities.levels.length"), 4, "four shared facility levels are configured");
   eq(run("CONFIG.economy.facilities.levels[3].output"), 64, "level 4 output is 64");
   eq(run("SPECIALIZATION_ORDER.length"), 4, "four population specializations exist");
-  eq(run("POPULATION_BUILDING_ORDER.length"), 5, "five population buildings exist");
+  eq(run("POPULATION_BUILDING_ORDER.length"), 6, "six population buildings exist");
   eq(run("CONFIG.economy.population.samplingBagSize"), 100, "the growth bag holds 100 units");
+  eq(run("CONFIG.economy.training.effortPerPromotion"), 10, "ten training points retrain one worker");
+  eq(run("BUILDINGS.training.trainingEffort"), 1, "a Training Center supplies one effort per turn");
 }
 
 function main() {

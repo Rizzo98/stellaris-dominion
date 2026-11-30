@@ -94,7 +94,7 @@ function productionBuildingsInfoText() {
 
 function populationInfoText() {
   return "Population is split into generic workers, scientists, engineers and bureaucrats. Everyone can fill any post at the base output; a matching specialist adds its building bonus on top. " +
-    "Population buildings in the population box grow each pool. Energy maintenance buys happiness, and happiness decides the expected growth each completed population block rolls for.";
+    "Population buildings in a colony's 2 x 2 regions grow each pool. The home region is always open and nearby regions are bought with minerals; each region's terrain boosts the housing (or happiness) of the buildings inside it. Energy maintenance buys happiness, and happiness decides the expected growth each completed population block rolls for.";
 }
 
 function buildingYieldText(type, level) {
@@ -120,20 +120,27 @@ function buildingYieldText(type, level) {
 
 /* Population buildings describe housing, the specialization they grow and
    the Theater's happiness instead of a resource yield and crew. */
-function populationBuildingYieldText(type) {
+function populationBuildingYieldText(type, system, index) {
   const def = getPopulationBuildingDef(type);
   if (!def) return "";
   const parts = [];
-  const housing = getBuildingHousing(type);
-  if (housing) parts.push("+" + housing + " housing");
+  const region = system && typeof index === "number" ? getPopulationBlockRegion(system, index) : null;
+  const housing = region
+    ? getPopulationBuildingHousingIn(system, region, type)
+    : getBuildingHousing(type);
+  if (housing) parts.push("+" + formatAmount(housing) + " housing");
+  const trainingEffort = getTrainingEffortForBuilding(type);
+  if (trainingEffort) parts.push("+" + formatAmount(trainingEffort) + " training effort");
   if (def.specialization) {
     const spec = getSpecializationDef(def.specialization);
     parts.push("grows " + spec.plural);
   } else if (housing) {
     parts.push("grows workers");
   }
-  const happiness = getBuildingHappiness(type);
-  if (happiness) parts.push("+" + happiness + " happiness");
+  const happiness = region
+    ? getPopulationBuildingHappinessIn(system, region, type)
+    : getBuildingHappiness(type);
+  if (happiness) parts.push("+" + formatAmount(happiness) + " happiness");
   parts.push("no workers");
   return parts.join(" · ");
 }
@@ -489,6 +496,11 @@ function populationCardHTML(system, planet) {
       (groups[id] === 1 ? def.name.toLowerCase() : def.plural) +
       '">' + def.emoji + " " + groups[id] + "</span>";
   }).join("");
+  const training = getColonyTrainingPlan(system);
+  const trainingChip = training.effort > 0
+    ? '<span class="population-chip" title="Training effort assigned per turn — open the population menu">🎓 ' +
+      training.used + "/" + training.effort + "</span>"
+    : "";
   const issueCount = wf.blockedBuildings + wf.idleBuildings + wf.partialBuildings;
   let growthText = "PAUSED";
   let growthTitle = "Happiness is zero, so no population block can roll growth.";
@@ -532,6 +544,7 @@ function populationCardHTML(system, planet) {
         '<span class="population-chip' + happyClass + '" title="Happiness">😊 ' + happiness + '%</span>' +
         '<span class="population-chip' + growthClass + '" title="' + growthTitle + '">📈 ' + growthText + '</span>' +
         groupChips +
+        trainingChip +
         (issueCount > 0
           ? '<span class="population-chip warn" title="Buildings blocked, idle or understaffed">⚠ ' + issueCount + " CREW</span>"
           : "") +

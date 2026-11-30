@@ -650,6 +650,12 @@ function debugEconomyHTML(live) {
     debugSectionHTML("economy-population", "Population formula",
       "Energy requirement, housing capacity, happiness and growth. The exponents are the shape of the whole colony economy.",
       renderDebugObjectHTML(CONFIG.economy.population, "economy.population", { source: "config" })),
+    debugSectionHTML("economy-training", "Training centers",
+      "A completed Training Center adds its own trainingEffort per turn (edit it on the building card below). The population menu splits the colony total across the specialist pools; this section owns the point cost of one retraining.",
+      renderDebugObjectHTML(CONFIG.economy.training, "economy.training", { source: "config" })),
+    debugSectionHTML("economy-population-regions", "Population regions",
+      "Every colony lays its 2 x 2 population blocks on an endless region grid. Region 0,0 is free; every other region costs unlockBaseMinerals × unlockGrowth ^ (distance − 1), must touch an open region, and rolls one of these terrains. housingBuildings/happinessBuildings accept a building id (housing, academia, engineering, schola, theater) or * for all. Edits apply live to new unlocks and to existing region bonuses.",
+      renderDebugObjectHTML(CONFIG.economy.populationRegions, "economy.populationRegions", { source: "config" })),
     debugSectionHTML("economy-maintenance", "Maintenance policy",
       "Maintenance is requested as a percentage of the full requirement. The sector ledger caps the actual spend, so an under-funded colony loses happiness and growth instead of going negative.",
       renderDebugObjectHTML(CONFIG.economy.maintenance, "economy.maintenance", { source: "config" })),
@@ -743,6 +749,7 @@ function debugBuildingLevelPillsHTML(def) {
   if (def.populationBuilding) {
     const housing = Number(def.housing) || 0;
     const happiness = Number(def.happiness) || 0;
+    const trainingEffort = Number(def.trainingEffort) || 0;
     const specialization = def.specialization && typeof SPECIALIZATIONS !== "undefined"
       ? SPECIALIZATIONS[def.specialization]
       : null;
@@ -761,6 +768,10 @@ function debugBuildingLevelPillsHTML(def) {
       (growth
         ? '<span class="debug-building-level-pill"><b>GROWS</b><span>' +
             escapeDebugHTML(growth) + "</span></span>"
+        : "") +
+      (trainingEffort
+        ? '<span class="debug-building-level-pill"><b>EFFORT</b><span>+' +
+            formatAmount(trainingEffort) + " 🎓 / TURN</span></span>"
         : "");
   }
   return "";
@@ -808,6 +819,9 @@ function debugBuildingFieldsHTML(def) {
   if (def.populationBuilding) {
     fields.push(renderDebugFieldHTML("housing", def.housing, { source: "buildings", id: def.id }));
     fields.push(renderDebugFieldHTML("happiness", def.happiness, { source: "buildings", id: def.id }));
+    if (typeof def.trainingEffort === "number") {
+      fields.push(renderDebugFieldHTML("trainingEffort", def.trainingEffort, { source: "buildings", id: def.id }));
+    }
   }
   return fields.join("");
 }
@@ -874,7 +888,7 @@ function debugBuildingsHTML(live) {
       "Slot buildings. Each card edits construction time and mineral cost and shows the throughput every level delivers. The shared Mine & Power Plant level table sits below the cards.",
       (production || '<p class="debug-empty">No production buildings.</p>') + debugFacilityLevelsHTML()),
     debugSectionHTML("buildings-population", "Population buildings",
-      "Built inside the population menu. Each completed block adds its housing to the colony; some also grow a specialization, and the Theater trades housing for happiness.",
+      "Built inside the population menu. Each completed block adds its housing to the colony; some also grow a specialization, the Theater trades housing for happiness, and the Training Center trades housing for training effort.",
       population || '<p class="debug-empty">No population buildings.</p>')
   ].join("");
 }

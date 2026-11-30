@@ -23,7 +23,7 @@ const DEBUG_TABS = [
     id: "economy",
     label: "COLONY",
     emoji: "🏙️",
-    blurb: "Colony equations, population growth, maintenance policy, planet slots, trade and gates."
+    blurb: "Colony equations, population growth, population regions and terrain, maintenance policy, planet slots, trade and gates."
   },
   {
     id: "buildings",
@@ -63,7 +63,7 @@ const DEBUG_TAB_ORDER = DEBUG_TABS.map(function (tab) { return tab.id; });
 const DEBUG_CONTENT_FIELDS = {
   ships: ["attack", "hull", "power", "speed", "buildTime", "cost", "upgrades"],
   structures: ["cost", "buildTime", "energyUpkeep", "power", "attack", "hull", "patrolRadius"],
-  buildings: ["buildTime", "cost", "output", "perLevel", "maxLevel", "energyUpkeep", "workers", "housing", "specialization", "specialistBonus", "happiness"],
+  buildings: ["buildTime", "cost", "output", "perLevel", "maxLevel", "energyUpkeep", "workers", "housing", "trainingEffort", "specialization", "specialistBonus", "happiness"],
   anomalies: ["weight", "studyTurns", "reward"],
   archetypes: ["aggressionMult", "fleetCapBonus", "colonyCapBonus", "incomeBonus", "raidBias", "growthBias"],
   ethics: ["mineralMult", "influenceFlat", "researchMult", "blocksMilitary", "unlocksXeno"],
@@ -141,6 +141,77 @@ const DEBUG_FIELD_META = {
   "config:economy.population.energyExponent": { label: "Energy exponent (a)", help: "E_required = population ^ a", min: 0.1, max: 4, step: 0.05 },
   "config:economy.population.happinessMax": { label: "Happiness ceiling (F_max)", min: 1, max: 1000, step: 1 },
   "config:economy.population.samplingBagSize": { label: "Growth bag size", help: "Units drawn without replacement per population building. 100 makes 15% mean 15 units in 100.", min: 10, max: 1000, step: 10 },
+  "config:economy.training.effortPerPromotion": {
+    label: "Training effort per promotion",
+    help: "Points a specialist pool needs to retrain one generic worker. With the default 10, two assigned points take five turns and one takes ten. Each completed Training Center supplies its own trainingEffort per turn.",
+    min: 1,
+    max: 100,
+    step: 1
+  },
+  "config:economy.populationRegions.unlockBaseMinerals": {
+    label: "Region unlock base ⛏",
+    help: "Minerals for a region one step from the home region. The price is this value times unlockGrowth raised to (distance − 1).",
+    min: 0,
+    max: 99999,
+    step: 1
+  },
+  "config:economy.populationRegions.unlockGrowth": {
+    label: "Region unlock growth factor",
+    help: "cost = base × factor ^ (region distance − 1). 1.6 turns 10 into 10, 16, 26, 41 …",
+    min: 1,
+    max: 20,
+    step: 0.05
+  },
+  "config:economy.populationRegions.types": {
+    addLabel: "ADD REGION TYPE",
+    minItems: 1,
+    template: function (list) {
+      return {
+        id: "terrain" + (list.length + 1),
+        label: "New terrain",
+        emoji: "•",
+        weight: 10,
+        description: "A new population-region terrain.",
+        housingBonus: 0,
+        housingBuildings: ["*"],
+        happinessBonus: 0,
+        happinessBuildings: []
+      };
+    }
+  },
+  "config:economy.populationRegions.types.*.id": { label: "Terrain id" },
+  "config:economy.populationRegions.types.*.label": { label: "Terrain name" },
+  "config:economy.populationRegions.types.*.emoji": { label: "Terrain emoji" },
+  "config:economy.populationRegions.types.*.weight": { label: "Terrain weight", min: 0, max: 1000, step: 1 },
+  "config:economy.populationRegions.types.*.description": { label: "Terrain description" },
+  "config:economy.populationRegions.types.*.housingBonus": {
+    label: "Housing bonus",
+    help: "Multiplier added to the listed buildings' housing. 0.10 means +10%.",
+    min: 0,
+    max: 10,
+    step: 0.01
+  },
+  "config:economy.populationRegions.types.*.housingBuildings": {
+    label: "Housing bonus targets",
+    addLabel: "ADD BUILDING",
+    minItems: 0,
+    template: "engineering"
+  },
+  "config:economy.populationRegions.types.*.housingBuildings.*": { label: "Building id or *" },
+  "config:economy.populationRegions.types.*.happinessBonus": {
+    label: "Happiness bonus",
+    help: "Multiplier added to the listed buildings' happiness. 0.10 means +10%.",
+    min: 0,
+    max: 10,
+    step: 0.01
+  },
+  "config:economy.populationRegions.types.*.happinessBuildings": {
+    label: "Happiness bonus targets",
+    addLabel: "ADD BUILDING",
+    minItems: 0,
+    template: "theater"
+  },
+  "config:economy.populationRegions.types.*.happinessBuildings.*": { label: "Building id or *" },
   "config:economy.startingPopulationBuildings": {
     label: "Starting population buildings",
     addLabel: "ADD BUILDING",
@@ -291,6 +362,13 @@ const DEBUG_FIELD_META = {
     step: 1
   },
   "buildings:happiness": { label: "Happiness bonus", min: 0, max: 1000, step: 1 },
+  "buildings:trainingEffort": {
+    label: "Training effort / turn",
+    help: "Training capacity a completed center adds. The population menu splits the colony total across the specialist pools.",
+    min: 0,
+    max: 100,
+    step: 1
+  },
   "buildings:maxLevel": { label: "Maximum level", min: 1, max: 20, step: 1 },
   "buildings:energyUpkeep": { label: "⚡ upkeep / turn", min: 0, max: 1000, step: 1 },
   "buildings:workers": { label: "Workers", min: 0, max: 1000, step: 1 },

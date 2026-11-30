@@ -70,6 +70,27 @@ function growPopulations() {
   });
 }
 
+/* Training runs after growth, so a worker who arrives on this end-turn can
+   start training immediately. Every assigned training point advances its pool;
+   a pool that reaches the promotion cost swaps one generic worker for one
+   specialist without changing the head count. The summary is kept on the run
+   for the population menu's last-turn line. */
+function trainPopulations() {
+  const colonies = [];
+  state.systems.forEach(function (system) {
+    if (!system.colonized) return;
+    const report = applyColonyTraining(system);
+    if (!report || !report.promotions.length) return;
+    colonies.push({
+      systemId: system.id,
+      name: system.name,
+      promotions: report.promotions
+    });
+  });
+  state.lastTraining = { turn: state.turn, colonies: colonies };
+  return state.lastTraining;
+}
+
 /* Infrastructure upkeep is paid by the sector that owns the colony, building,
    orbital structure or research project. Population maintenance is paid
    first, by resolvePopulationMaintenance(), so the sector's remaining stock is
@@ -265,9 +286,11 @@ function endTurn() {
   if (state.phase === "ended") return;
 
   // 6. Population growth rolls each population block's share of the report's
-  //    expected people. New workers staff facilities before production is
-  //    calculated for the new turn.
+  //    expected people. Training centers then spend the assigned training
+  //    effort and swap generic workers for specialists. Both happen before
+  //    production, so the new mix staffs facilities for the new turn.
   growPopulations();
+  trainPopulations();
 
   // 7. Produce resources. Energy and minerals are paid into each sector's
   //    own ledger; research and influence flow into the empire stockpile.

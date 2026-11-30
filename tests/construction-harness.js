@@ -396,8 +396,8 @@ function testPopulationTiming() {
     JSON.stringify(systemId) + "), 0))"), 1, "it has one end-turn left");
   run("endTurnConstruction()");
   eq(housing.underConstruction, false, "the Housing Block is online after one end-turn");
-  eq(run("getColonyHousingCapacity(getSystem(" + JSON.stringify(systemId) + "))"), 5,
-    "its housing counts as soon as it completes");
+  eq(run("getColonyHousingCapacity(getSystem(" + JSON.stringify(systemId) + "))"), 5.5,
+    "its housing counts as soon as it completes, with the plain region's 10%");
 
   eq(run("buildPopulationBuilding(" + JSON.stringify(systemId) + ", 1, 'academia')"), true,
     "the Academia order succeeds");
