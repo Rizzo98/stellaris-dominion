@@ -21,6 +21,7 @@ const files = [
   "js/data/config.js",
   "js/data/ethics.js",
   "js/data/buildings.js",
+  "js/data/edicts.js",
   "js/data/structures.js",
   "js/data/ships.js",
   "js/data/empires.js",
@@ -36,6 +37,7 @@ const files = [
   "js/core/helpers.js",
   "js/core/colony.js",
   "js/core/colony-economy.js",
+  "js/core/colony-edicts.js",
   "js/core/hex-grid.js",
   "js/core/empires.js",
   "js/core/combat.js",
@@ -230,7 +232,7 @@ function testSnapshotRoundTrip() {
   ok(text.length > 10000, "the snapshot is a full JSON dump, not a bookmark (" + text.length + " bytes)");
   const raw = JSON.parse(text);
   eq(raw.format, "stellar-dominion-save", "the snapshot carries the save format id");
-  eq(raw.version, 6, "the snapshot carries the format version");
+  eq(raw.version, 8, "the snapshot carries the format version");
   eq(raw.state.turn, 7, "the turn is in the snapshot");
   ok(typeof raw.savedAt === "string" && raw.savedAt.length > 10, "the snapshot records when it was made");
   ok(typeof raw.rngStreams.events === "number" && typeof raw.rngStreams.military === "number" &&

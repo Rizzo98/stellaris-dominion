@@ -196,7 +196,9 @@ function openPopulationSheet(systemId, subtab) {
   if (state.phase !== "actions") return;
   const system = getSystem(systemId);
   if (!system || !system.colonized) return;
-  const active = subtab === "housing" || subtab === "workforce" ? subtab : "population";
+  const active = subtab === "housing" || subtab === "workforce" || subtab === "edict"
+    ? subtab
+    : "population";
   showSheet({
     kind: "population",
     systemId: system.id,

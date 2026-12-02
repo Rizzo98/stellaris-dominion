@@ -501,6 +501,11 @@ function populationCardHTML(system, planet) {
     ? '<span class="population-chip" title="Training effort assigned per turn — open the population menu">🎓 ' +
       training.used + "/" + training.effort + "</span>"
     : "";
+  const edict = typeof getColonyEdictDef === "function" ? getColonyEdictDef(system) : null;
+  const edictChip = edict
+    ? '<span class="population-chip edict" title="' + edict.description +
+      ' The governor orders one population block per end-turn.">' + edict.emoji + " " + edict.label + "</span>"
+    : "";
   const issueCount = wf.blockedBuildings + wf.idleBuildings + wf.partialBuildings;
   let growthText = "PAUSED";
   let growthTitle = "Happiness is zero, so no population block can roll growth.";
@@ -530,7 +535,7 @@ function populationCardHTML(system, planet) {
       ' aria-haspopup="dialog" aria-controls="sheet"' +
       ' aria-label="Manage population on ' + system.name + ': ' + report.population +
       ' people, happiness ' + happiness + ' percent, energy ' + energyPercent +
-      ' percent">' +
+      ' percent' + (edict ? ', ' + edict.name + ' edict active' : '') + '">' +
       '<span class="population-head">' +
         '<span class="population-title"><span class="pop-glyph" aria-hidden="true">👥</span>POPULATION</span>' +
         '<span class="population-value">' + report.population + ' <small>PEOPLE</small></span>' +
@@ -545,6 +550,7 @@ function populationCardHTML(system, planet) {
         '<span class="population-chip' + growthClass + '" title="' + growthTitle + '">📈 ' + growthText + '</span>' +
         groupChips +
         trainingChip +
+        edictChip +
         (issueCount > 0
           ? '<span class="population-chip warn" title="Buildings blocked, idle or understaffed">⚠ ' + issueCount + " CREW</span>"
           : "") +

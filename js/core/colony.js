@@ -376,6 +376,13 @@ function getColonyTrainingPlan(system) {
 function getColonyTrainingChangeReason(system, specializationId, delta) {
   if (!system || !system.colonized) return "Only a colony trains specialists.";
   if (TRAINING_SPECIALIZATIONS.indexOf(specializationId) === -1) return "Choose a specialist pool.";
+  /* A colony edict owns the split while it is active, so a manual stepper
+     would be overwritten on the next end-turn. The reason is shared by the
+     disabled button and the action guard. */
+  const edict = typeof getColonyEdictDef === "function" ? getColonyEdictDef(system) : null;
+  if (edict) {
+    return "The " + edict.name + " edict manages this colony's training effort. Set the colony to manual to split it yourself.";
+  }
   const plan = getColonyTrainingPlan(system);
   if (plan.effort <= 0) return "Build a Training Center to earn training effort.";
   if (delta < 0) {
@@ -865,6 +872,88 @@ function getPopulationRegionUnlockBlockReason(system, x, y) {
     return "Need " + Math.ceil(cost.minerals - stock) + " more minerals in " + sectorName + ".";
   }
   return null;
+}
+
+/* ---------- population purchase orders ----------
+   The population menu (js/game/actions.js) and the colony edict governor
+   (js/core/colony-edicts.js) both buy population buildings and regions, so
+   the validation, the ledger spend and the state mutation live here once.
+   These helpers never render or toast: the caller owns the screen and the
+   player-facing message. */
+
+function getPopulationBuildingOrderReason(system, blockIndex, type) {
+  if (!system || !system.colonized) return "Only a colony raises population buildings.";
+  const def = getPopulationBuildingDef(type);
+  if (!def) return "That is not a population building.";
+  if (!isPopulationBlockBuildable(system, blockIndex)) {
+    return "That population block is already occupied.";
+  }
+  const cost = def.cost && def.cost.minerals ? def.cost.minerals : 0;
+  const stock = typeof getSectorStock === "function" ? getSectorStock(system.sectorId, "minerals") : 0;
+  if (stock < cost) {
+    const sector = typeof getSector === "function" ? getSector(system.sectorId) : null;
+    return "Need " + cost + " minerals in " + (sector ? sector.name : "this sector") +
+      " (" + formatAmount(Math.max(0, stock)) + " held).";
+  }
+  return null;
+}
+
+/* Pay for one population block and start its timed order. A legacy grid can
+   be shorter than its regions, so a trailing slot grows the storage first. */
+function startPopulationBuildingOrder(system, blockIndex, type) {
+  const reason = getPopulationBuildingOrderReason(system, blockIndex, type);
+  if (reason) return { ok: false, reason: reason };
+  const def = getPopulationBuildingDef(type);
+  const cost = def.cost && def.cost.minerals ? def.cost.minerals : 0;
+  if (!spendSectorCost(system.sectorId, { minerals: cost })) {
+    return { ok: false, reason: "Not enough minerals in this sector." };
+  }
+  const blocks = getPopulationBlocks(system);
+  while (blocks.length <= blockIndex) blocks.push(null);
+  const turns = getBuildingBuildTurns(type, 1);
+  blocks[blockIndex] = startConstructionJob({
+    type: type,
+    underConstruction: true,
+    bag: createPopulationBag()
+  }, turns);
+  system.completedNow = false;
+  return {
+    ok: true,
+    type: type,
+    def: def,
+    blockIndex: blockIndex,
+    cost: { minerals: cost },
+    turns: turns,
+    block: blocks[blockIndex]
+  };
+}
+
+/* Open one adjacent population region. The caller selected the coordinates;
+   this helper owns the adjacency, the price and the block-grid growth. */
+function startPopulationRegionOrder(system, x, y) {
+  const targetX = Math.round(Number(x) || 0);
+  const targetY = Math.round(Number(y) || 0);
+  const reason = getPopulationRegionUnlockBlockReason(system, targetX, targetY);
+  if (reason) return { ok: false, reason: reason };
+  const cost = getPopulationRegionUnlockCost(system, targetX, targetY);
+  if (!spendSectorCost(system.sectorId, { minerals: cost.minerals })) {
+    return { ok: false, reason: "Not enough minerals in this sector." };
+  }
+  const regions = getPopulationRegions(system);
+  regions.push(createPopulationRegionRecord(system, targetX, targetY));
+  const blocks = getPopulationBlocks(system);
+  /* Fill every earlier region to four slots before appending the new one, so
+     regionIndex * 4 + local stays true even for a migrated legacy grid. */
+  while (blocks.length < regions.length * POPULATION_REGION_BLOCKS) blocks.push(null);
+  system.completedNow = false;
+  return {
+    ok: true,
+    x: targetX,
+    y: targetY,
+    cost: cost,
+    region: regions[regions.length - 1],
+    typeDef: getPopulationRegionTypeDef(getPopulationRegion(system, targetX, targetY).type)
+  };
 }
 
 /* A short, value-driven line for the region header. Editing a bonus in the

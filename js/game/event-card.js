@@ -144,4 +144,5 @@ function resolveEvent(choiceIndex) {
     return;
   }
   renderAll();
+  if (typeof announceColonyEdicts === "function") announceColonyEdicts();
 }

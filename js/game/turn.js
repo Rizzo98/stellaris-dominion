@@ -227,6 +227,38 @@ function animateResourceNumbers(from, to, runId, done) {
   requestAnimationFrame(frame);
 }
 
+/* The end-turn confirmation for a governor order. A region should read like
+   the manual unlock it replaces; a building names its price and ETA. Multiple
+   colonies in one turn collapse into one short summary so the toast does not
+   flicker through several messages. */
+function announceColonyEdicts() {
+  const report = state && Array.isArray(state.pendingEdictReport) ? state.pendingEdictReport : null;
+  if (!report || !report.length) return null;
+  state.pendingEdictReport = null;
+  if (report.length === 1) {
+    const order = report[0];
+    let message;
+    if (order.kind === "region") {
+      const typeDef = getPopulationRegionTypeDef(order.terrain);
+      message = "Region " + order.region.x + "," + order.region.y + " opened · " +
+        (typeDef ? typeDef.label : "Plain") + " · " + order.cost + " ⛏ spent.";
+    } else {
+      message = order.label + " under construction · " + (order.effect ? order.effect + " · " : "") +
+        order.cost + " ⛏ · online " + formatConstructionTurnsAway(order.turns) + ".";
+    }
+    toast(message);
+    return message;
+  }
+  const buildings = report.filter(function (order) { return order.kind === "building"; }).length;
+  const regions = report.filter(function (order) { return order.kind === "region"; }).length;
+  const parts = [];
+  if (buildings) parts.push(buildings + " building" + (buildings === 1 ? "" : "s") + " ordered");
+  if (regions) parts.push(regions + " region" + (regions === 1 ? "" : "s") + " opened");
+  const message = "Governor: " + parts.join(" · ") + ".";
+  toast(message);
+  return message;
+}
+
 function endTurn() {
   if (state.phase !== "actions" || state.currentEvent) return;
   hideToast();
@@ -263,9 +295,20 @@ function endTurn() {
     return;
   }
 
+  // 3b. Colony edicts place their one population order for this turn before
+  //     construction completes, so a 1-turn Housing Block ordered now comes
+  //     online next turn exactly like an order placed by hand. They spend the
+  //     minerals left after population maintenance and infrastructure upkeep.
+  state.lastEdicts = runColonyEdicts();
+
   // 4. Timed construction and refits complete when the turn about to begin
   //    reaches their readyTurn.
   completeConstruction();
+
+  // 4b. A colony edict owns its training split. Assign it after construction
+  //     (so a Training Center that just came online is already included) and
+  //     before trainPopulations() spends the effort.
+  syncColonyEdictTraining();
 
   // 5. New turn begins. Shipyards launch queued ships and every fleet
   //    advances along its route. Rival powers then take their turn and both
@@ -333,6 +376,7 @@ function endTurn() {
       if (state.runId !== runId || state.phase !== "transition") return;
       state.phase = "actions";
       renderAll();
+      announceColonyEdicts();
     });
   }
 }

@@ -408,6 +408,18 @@ function bindEvents() {
       refreshOpenSheet({ resetScroll: true });
       return;
     }
+    const edictButton = event.target.closest("[data-colony-edict]");
+    if (edictButton && state.ui.sheet && state.ui.sheet.kind === "population") {
+      if (edictButton.disabled) return;
+      setColonyEdict(state.ui.sheet.systemId, edictButton.getAttribute("data-colony-edict"));
+      return;
+    }
+    const edictPaceButton = event.target.closest("[data-colony-edict-pace]");
+    if (edictPaceButton && state.ui.sheet && state.ui.sheet.kind === "population") {
+      if (edictPaceButton.disabled) return;
+      setColonyEdictPace(state.ui.sheet.systemId, edictPaceButton.getAttribute("data-colony-edict-pace"));
+      return;
+    }
     const regionStep = event.target.closest("[data-region-step]");
     if (regionStep && state.ui.sheet && state.ui.sheet.kind === "population") {
       const step = String(regionStep.getAttribute("data-region-step") || "").split(":");

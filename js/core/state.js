@@ -106,6 +106,11 @@ function createInitialState(ethicId) {
          ensureColonyTrainingState(); null means "all pools at zero". */
       training: null,
       trainingReport: null,
+      /* An opt-in population-building policy (balanced / industrial /
+         scientific). null is manual management, the default. edictPace is the
+         shared buying pace used by every non-manual policy. */
+      edict: null,
+      edictPace: EDICT_PACE_DEFAULT,
       completedNow: false
     });
     if (next.colonized) createStartingPopulationBlocks(next);

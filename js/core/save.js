@@ -21,9 +21,12 @@ const SAVE_FORMAT = "stellar-dominion-save";
    is migrated into plain 2 x 2 regions and a colony stores which regions were
    opened. v6 adds the Training Center and the colony training record (the
    per-specialist effort split and its progress); a v2-v5 save loads with an
-   empty training record, so no center is assumed. v2-v5 files still load and
-   are normalised into this shape. v1 is rejected. */
-const SAVE_VERSION = 6;
+   empty training record, so no center is assumed. v7 adds the colony edict
+   (the opt-in population-building policy); a v2-v6 save loads as a manual
+   colony. v8 adds the shared buying pace (system.edictPace); a v2-v7 save
+   loads as a Conservative colony. v2-v7 files still load and are normalised
+   into this shape. v1 is rejected. */
+const SAVE_VERSION = 8;
 const SAVE_READ_VERSION_MIN = 2;
 const SAVE_STORAGE_KEY = "stellar-dominion-mvp3-save";
 
@@ -322,6 +325,10 @@ function normalizeSavedSystem(system) {
     system.training = null;
     system.trainingReport = null;
   }
+  /* v7 population edict and v8 buying pace. A v2-v6 save has no edict and
+     loads as a manual colony; a v2-v7 save has no pace and loads as
+     Conservative. An unknown id or pace is dropped rather than trusted. */
+  normalizeColonyEdict(system);
   delete system.growthProgress;
   delete system.populationUpkeep;
 }

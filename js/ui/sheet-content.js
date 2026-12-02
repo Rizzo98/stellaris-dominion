@@ -883,6 +883,14 @@ function infoTrainingText() {
     "Effort is capacity, not a stockpile: unassigned points idle, progress never decays, and training pauses while the colony has no generic worker.";
 }
 
+function infoEdictsText() {
+  const buffer = getColonyEdictHousingBuffer();
+  return "An edict is a standing policy for this colony's population grid. At the end of every turn the governor orders at most one population building from this sector's minerals, or opens one neighbouring region when every open block is full. " +
+    "The buying pace is shared by every policy: Conservative waits until the homes are already short, Standard projects one turn of growth and Cautious projects three. When the forecast says the colony needs room, the governor buys the smallest housing building the policy allows that covers the gap — Balanced offers the Housing Block, Industrial its Engineering School and Scientific its Academia, with the Housing Block as the fallback when a school cannot cover the gap or cannot be afforded. A school is no longer raised every turn: it waits for the pace to ask for room, so housing never stacks ahead of the population. Training Centers add no housing and are ordered whenever the training target still needs one. " +
+    "Housing need = max(0, forecast population + buffer − completed housing − housing under construction). Housing buffer: " + buffer + " spare home" + (buffer === 1 ? "" : "s") + " (CONFIG.economy.edicts.housingBuffer). Manual management orders nothing, ignores the pace and leaves the training split alone. " +
+    "A region opened by the governor is selected in the region viewer and confirmed at the end of the turn, exactly like a manual unlock. The governor never builds production buildings or changes crews and energy maintenance.";
+}
+
 function infoEnergyMaintenanceText() {
   const cfg = getEconomyConfig();
   return "The maintenance percentage is charged against the colony's full energy requirement, E = P^" + cfg.energyExponent +
@@ -1029,6 +1037,7 @@ function trainingPanelHTML(system, plan) {
   const promotions = plan.report && Array.isArray(plan.report.promotions)
     ? plan.report.promotions
     : [];
+  const edict = typeof getColonyEdictDef === "function" ? getColonyEdictDef(system) : null;
   const last = promotions.map(function (entry) {
     const def = getSpecializationDef(entry.id);
     return "+" + entry.count + " " + (entry.count === 1 ? def.name : def.plural).toUpperCase();
@@ -1045,6 +1054,11 @@ function trainingPanelHTML(system, plan) {
           " points retrain one generic worker · " + plan.workers +
           (plan.workers === 1 ? " worker" : " workers") + " available.") +
     "</p>" +
+    (edict
+      ? '<p class="training-note edict-managed">' + edict.emoji + " " + edict.label +
+        " edict manages this split. Set the colony to manual to edit it." +
+        ' <button type="button" class="edict-link" data-pop-subtab="edict">OPEN EDICT</button></p>'
+      : "") +
     '<div class="training-list">' +
       plan.slots.map(function (slot) { return trainingRowHTML(system, slot); }).join("") +
     "</div>" +
@@ -1052,7 +1066,7 @@ function trainingPanelHTML(system, plan) {
       '<span class="population-chip">🎓 ' + plan.used + "/" + plan.effort + " ASSIGNED</span>" +
       (plan.unspent > 0 ? '<span class="population-chip warn">⏸ ' + plan.unspent + " IDLE</span>" : "") +
       (last ? '<span class="population-chip good">⬆ ' + last + "</span>" : "") +
-      (plan.used > 0
+      (plan.used > 0 && !edict
         ? '<button type="button" class="training-reset" data-training-reset>RESET EFFORT</button>'
         : "") +
     "</div>" +
@@ -1129,7 +1143,8 @@ function populationTabsHTML(active) {
   const tabs = [
     { id: "population", label: "Distribution" },
     { id: "housing", label: "Regions" },
-    { id: "workforce", label: "Workforce" }
+    { id: "workforce", label: "Workforce" },
+    { id: "edict", label: "Edict" }
   ];
   return '<div class="sheet-tabs" role="tablist" aria-label="Population sections">' +
     tabs.map(function (tab) {
@@ -1310,12 +1325,192 @@ function populationWorkforceTabHTML(system, planet) {
   return parts.join("");
 }
 
-/* The population menu, now split into three short subtabs. The header keeps
-   the headline numbers; formulas and long explanations are one tap away. */
+/* ---------- colony edicts ----------
+   The fourth population subtab. It is a picker plus the live plan: the sheet
+   previews the exact order the next end-turn will place, so the player never
+   has to guess what a policy is about to spend. */
+
+function edictChoiceHTML(currentId, def) {
+  const target = def ? def.id : "manual";
+  const active = (currentId || null) === (def ? def.id : null);
+  return '<button class="edict-card' + (active ? " active" : "") + '" type="button"' +
+    ' data-colony-edict="' + target + '" aria-pressed="' + (active ? "true" : "false") + '">' +
+    '<span class="edict-icon" aria-hidden="true">' + (def ? def.emoji : EDICT_MANUAL.emoji) + "</span>" +
+    '<span class="edict-main">' +
+      '<span class="edict-name">' + (def ? def.name : EDICT_MANUAL.name) +
+        '<small>' + (active ? "ACTIVE" : "SELECT") + "</small>" +
+      "</span>" +
+      '<span class="edict-desc">' + (def ? def.summary : EDICT_MANUAL.summary) + "</span>" +
+    "</span>" +
+    (active ? '<span class="edict-check" aria-hidden="true">✓</span>' : "") +
+  "</button>";
+}
+
+function edictDemandRowHTML(entry, split) {
+  const points = split[entry.id] || 0;
+  const needed = entry.need > 0 || points > 0;
+  if (!needed) return "";
+  return '<div class="edict-demand-row' + (entry.need > 0 ? " wanted" : "") + '">' +
+    '<span class="edict-demand-icon" aria-hidden="true">' + entry.def.emoji + "</span>" +
+    '<span class="edict-demand-main">' +
+      '<span class="edict-demand-name">' + entry.def.label + "</span>" +
+      '<span class="edict-demand-meta">' + entry.specialists + " / " + entry.posts + " JOBS" +
+        (entry.need > 0 ? " · " + entry.need + " WANTED" : " · COVERED") + "</span>" +
+    "</span>" +
+    '<span class="edict-demand-split">' + points + " PT" + (points === 1 ? "" : "S") + "</span>" +
+  "</div>";
+}
+
+/* The live governor report. `order.kind` is building, region, blocked or idle;
+   a blocked order still names what it is waiting for and why. The forecast
+   chips make the buying pace visible: the order is triggered by the pace, not
+   by a hidden rule. */
+function edictPlanHTML(system, plan) {
+  const order = plan.order;
+  const housing = plan.housing;
+  const training = plan.training;
+  const split = training.split;
+  const forecast = housing.forecast || {
+    turns: 0,
+    need: housing.need,
+    population: housing.population,
+    growth: 0
+  };
+  const pace = plan.paceDef || getColonyEdictPaceDef(system);
+  const orderClass = order.kind === "blocked" ? " blocked" : order.kind === "idle" ? " idle" : " ready";
+  const demandRows = plan.demand.filter(function (entry) {
+    return entry.posts > 0 || (split[entry.id] || 0) > 0;
+  }).map(function (entry) {
+    return edictDemandRowHTML(entry, split);
+  }).join("");
+  const paceValue = forecast.turns > 0
+    ? "+" + forecast.turns + " TURN" + (forecast.turns === 1 ? "" : "S")
+    : "NOW";
+  const forecastNeed = forecast.need > 0
+    ? '<span class="population-chip warn" title="Homes the pace forecast still needs">📈 +' +
+      formatAmount(forecast.need) + " ROOM</span>"
+    : '<span class="population-chip good" title="Homes are ahead of the pace forecast">📈 ROOM OK</span>';
+  const forecastText = forecast.turns > 0
+    ? "The " + pace.name + " pace projects " + forecast.turns + " turn" + (forecast.turns === 1 ? "" : "s") +
+      " of growth: about +" + formatAmount(forecast.growth) + " people, so the colony " +
+      (forecast.need > 0
+        ? "needs " + formatAmount(forecast.need) + " more homes."
+        : "still has enough homes inside that window.")
+    : "The " + pace.name + " pace looks at the homes the colony has right now: " +
+      (forecast.need > 0
+        ? "it is short by " + formatAmount(forecast.need) + "."
+        : "it is not short.");
+  const solutionText = housing.solution
+    ? "Next housing choice: " + housing.solution.def.name + " (+" +
+      formatAmount(housing.solution.housing) + " housing in the target region)."
+    : "";
+  const parts = [];
+  parts.push('<div class="edict-plan">');
+  parts.push('<div class="edict-plan-chips">' +
+    '<span class="population-chip' + (housing.need > 0 ? " warn" : "") + '" title="Housing capacity / population">🏠 ' +
+      formatAmount(housing.capacity) + "/" + housing.population + "</span>" +
+    (housing.incoming > 0
+      ? '<span class="population-chip good" title="Housing already under construction">🚧 +' +
+        formatAmount(housing.incoming) + "</span>"
+      : "") +
+    '<span class="population-chip edict-pace-chip" title="' + pace.description + '">⏱ ' +
+      pace.label + " · " + paceValue + "</span>" +
+    forecastNeed +
+    (training.target > 0
+      ? '<span class="population-chip' + (training.needCenter ? " warn" : "") + '" title="Training Centers online plus ordered">🎓 ' +
+        training.total + "/" + training.target + "</span>"
+      : "") +
+    '<span class="population-chip" title="Generic workers available to retrain">👷 ' +
+      training.genericWorkers + " FREE</span>" +
+  "</div>");
+  parts.push('<p class="sheet-note edict-pace-note">' + forecastText +
+    (solutionText ? " " + solutionText : "") + "</p>");
+  parts.push('<div class="edict-order' + orderClass + '">' +
+    '<span class="edict-order-kicker">NEXT END-TURN</span>' +
+    '<b class="edict-order-title">' + order.text + "</b>" +
+    '<span class="edict-order-detail">' + order.detail + "</span>" +
+  "</div>");
+  if (demandRows) {
+    parts.push('<div class="edict-demand-list">' + demandRows + "</div>");
+  }
+  const splitRows = TRAINING_SPECIALIZATIONS.filter(function (id) { return (split[id] || 0) > 0; });
+  const splitText = splitRows.length
+    ? plan.def.name.toUpperCase() + " spends the " + training.effort + " training effort as " +
+      splitRows.map(function (id) {
+        return split[id] + " to " + getSpecializationDef(id).plural;
+      }).join(" · ") + "."
+    : training.effort > 0
+      ? "Every online Training Center is idle: no production building is asking for a specialist."
+      : "No Training Center is online yet.";
+  parts.push('<p class="sheet-note">' + splitText + "</p>");
+  parts.push("</div>");
+  return parts.join("");
+}
+
+function edictPaceChoiceHTML(currentId, def) {
+  const active = currentId === def.id;
+  const lead = def.leadTurns > 0
+    ? "+" + def.leadTurns + " TURN" + (def.leadTurns === 1 ? "" : "S")
+    : "WHEN SHORT";
+  return '<button class="edict-pace' + (active ? " active" : "") + '" type="button"' +
+    ' data-colony-edict-pace="' + def.id + '" aria-pressed="' + (active ? "true" : "false") + '">' +
+    '<span class="edict-pace-top"><b>' + def.label + '</b><small>' + lead + '</small></span>' +
+    '<span class="edict-pace-copy">' + def.summary + "</span>" +
+  "</button>";
+}
+
+function populationEdictTabHTML(system) {
+  const plan = getColonyEdictPlan(system);
+  const parts = [];
+  parts.push(
+    '<div class="sheet-section">' +
+      sheetSectionHeadingHTML("COLONY EDICT", "Colony edict", infoEdictsText(),
+        '<span class="slot-count">' + (plan.active ? plan.def.label : "MANUAL") + "</span>") +
+      '<div class="edict-list">' +
+        EDICT_ORDER.map(function (id) { return edictChoiceHTML(plan.id, EDICTS[id]); }).join("") +
+        edictChoiceHTML(plan.id, null) +
+      "</div>" +
+      '<p class="sheet-note">The governor acts at the end of the turn. It spends this sector\'s minerals and never touches production buildings, crews or energy maintenance.</p>' +
+    "</div>"
+  );
+  if (plan.active) {
+    parts.push(
+      '<div class="sheet-section">' +
+        sheetSectionHeadingHTML("BUYING PACE", "Buying pace", infoEdictsText(),
+          '<span class="slot-count">' + plan.paceDef.label + "</span>") +
+        '<div class="edict-pace-list">' +
+          EDICT_PACE_ORDER.map(function (id) {
+            return edictPaceChoiceHTML(plan.pace, EDICT_PACES[id]);
+          }).join("") +
+        "</div>" +
+        '<p class="sheet-note">Every policy uses the same pace. It only decides when a housing building is ordered; Training Centers are still raised whenever the training target needs one.</p>' +
+      "</div>"
+    );
+    parts.push(
+      '<div class="sheet-section">' +
+        sheetSectionHeadingHTML("AUTOMATION PLAN", "Automation plan", infoEdictsText()) +
+        edictPlanHTML(system, plan) +
+      "</div>"
+    );
+  } else {
+    parts.push(
+      '<div class="sheet-section">' +
+        sheetSectionHeadingHTML("MANUAL MANAGEMENT", "Manual management", infoEdictsText()) +
+        '<p class="sheet-note">No edict is set. Raise every population block and split the Training Center effort yourself. Choose a policy above to hand the grid to a governor; the buying pace is used only while an edict is active.</p>' +
+      "</div>"
+    );
+  }
+  return parts.join("");
+}
+
+/* The population menu, split into four short subtabs. The header keeps the
+   headline numbers; formulas and long explanations are one tap away. */
 function populationSheetHTML(system, subtab) {
   const planet = getPlanetBreakdown(system);
   const report = planet.populationMaintenance;
-  const active = subtab === "housing" || subtab === "workforce" ? subtab : "population";
+  const active = subtab === "housing" || subtab === "workforce" || subtab === "edict"
+    ? subtab
+    : "population";
   const parts = [];
   parts.push(populationHeroHTML(report));
   parts.push(populationTabsHTML(active));
@@ -1323,6 +1518,8 @@ function populationSheetHTML(system, subtab) {
     parts.push(populationHousingTabHTML(system, planet));
   } else if (active === "workforce") {
     parts.push(populationWorkforceTabHTML(system, planet));
+  } else if (active === "edict") {
+    parts.push(populationEdictTabHTML(system));
   } else {
     parts.push(populationTabHTML(system, planet));
   }

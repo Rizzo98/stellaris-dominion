@@ -35,6 +35,10 @@ function colonizeSystem(systemId) {
   system.economyReport = null;
   system.training = null;
   system.trainingReport = null;
+  /* A freshly founded colony starts under manual management with the shared
+     Conservative buying pace ready for the first edict. */
+  system.edict = null;
+  system.edictPace = EDICT_PACE_DEFAULT;
   system.completedNow = false;
   /* Every colony is founded with its starting population buildings (one
      Housing Block by default) and an all-worker population mix. */
@@ -98,36 +102,19 @@ function buildInSlot(systemId, slotIndex, type) {
    production slot. The order is paid from the colony's sector, runs for its own
    build time (a Housing Block 1 turn, the other four 2 turns) and immediately
    returns the player to the population menu so they can see the new block
-   under construction. */
+   under construction. Validation, the spend and the timed order live in
+   startPopulationBuildingOrder() (js/core/colony.js), shared with the colony
+   edict governor. */
 function buildPopulationBuilding(systemId, blockIndex, type) {
   if (state.phase !== "actions") return false;
   const system = getSystem(systemId);
   const def = getPopulationBuildingDef(type);
   if (!system || !def || !system.colonized) return false;
-  if (!isPopulationBlockBuildable(system, blockIndex)) {
-    toast("That population block is already occupied.");
+  const result = startPopulationBuildingOrder(system, blockIndex, type);
+  if (!result.ok) {
+    toast(result.reason);
     return false;
   }
-  const sector = getSector(system.sectorId);
-  const sectorName = sector ? sector.name : "this sector";
-  const stock = getSectorStock(system.sectorId, "minerals");
-  const cost = def.cost && def.cost.minerals ? def.cost.minerals : 0;
-  if (stock < cost) {
-    toast("Need " + cost + " minerals in " + sectorName + " (" + formatAmount(Math.max(0, stock)) + " held).");
-    return false;
-  }
-  spendSectorCost(system.sectorId, { minerals: cost });
-  const blocks = getPopulationBlocks(system);
-  /* A legacy grid can be shorter than its regions; opening a trailing slot
-     grows the storage to hold it. */
-  while (blocks.length <= blockIndex) blocks.push(null);
-  const buildTurns = getBuildingBuildTurns(type, 1);
-  blocks[blockIndex] = startConstructionJob({
-    type: type,
-    underConstruction: true,
-    bag: createPopulationBag()
-  }, buildTurns);
-  system.completedNow = false;
   renderAll();
   if (typeof openPopulationSheet === "function") openPopulationSheet(system.id, "housing");
   const region = getPopulationBlockRegion(system, blockIndex);
@@ -140,7 +127,7 @@ function buildPopulationBuilding(systemId, blockIndex, type) {
     : trainingEffort > 0
       ? " · +" + formatAmount(trainingEffort) + " training effort per turn"
       : " · +" + formatAmount(happiness) + " happiness";
-  toast(def.name + " under construction" + effect + ". Online " + formatConstructionTurnsAway(buildTurns) + ".");
+  toast(def.name + " under construction" + effect + ". Online " + formatConstructionTurnsAway(result.turns) + ".");
   return true;
 }
 
@@ -183,23 +170,13 @@ function unlockPopulationRegion(systemId, x, y) {
   if (!system || !system.colonized) return false;
   const targetX = Math.round(Number(x) || 0);
   const targetY = Math.round(Number(y) || 0);
-  const reason = getPopulationRegionUnlockBlockReason(system, targetX, targetY);
-  if (reason) {
-    toast(reason);
+  /* Adjacency, price and block-grid growth live in startPopulationRegionOrder()
+     (js/core/colony.js), shared with the colony edict governor. */
+  const result = startPopulationRegionOrder(system, targetX, targetY);
+  if (!result.ok) {
+    toast(result.reason);
     return false;
   }
-  const cost = getPopulationRegionUnlockCost(system, targetX, targetY);
-  if (!spendSectorCost(system.sectorId, { minerals: cost.minerals })) {
-    toast("Not enough minerals in this sector.");
-    return false;
-  }
-  const regions = getPopulationRegions(system);
-  regions.push(createPopulationRegionRecord(system, targetX, targetY));
-  const blocks = getPopulationBlocks(system);
-  /* Fill every earlier region to four slots before appending the new one, so
-     regionIndex * 4 + local stays true even for a migrated legacy grid. */
-  while (blocks.length < regions.length * POPULATION_REGION_BLOCKS) blocks.push(null);
-  system.completedNow = false;
   if (typeof setPopulationRegionView === "function") setPopulationRegionView(system, targetX, targetY);
   renderAll();
   /* Repaint in place when the player is already in the population sheet: a
@@ -210,9 +187,9 @@ function unlockPopulationRegion(systemId, x, y) {
   } else if (typeof openPopulationSheet === "function") {
     openPopulationSheet(system.id, "housing");
   }
-  const typeDef = getPopulationRegionTypeDef(getPopulationRegion(system, targetX, targetY).type);
+  const typeDef = result.typeDef;
   toast("Region " + targetX + "," + targetY + " opened · " + (typeDef ? typeDef.label : "Plain") +
-    " · " + cost.minerals + " ⛏ spent.");
+    " · " + result.cost.minerals + " ⛏ spent.");
   return true;
 }
 
@@ -426,11 +403,18 @@ function adjustColonyTraining(systemId, specializationId, delta) {
 }
 
 /* Return every point to the unassigned pool. Progress already banked in each
-   pool is kept, so clearing the assignment never wastes training. */
+   pool is kept, so clearing the assignment never wastes training. An active
+   edict owns the split, so the reset is refused with the same reason as the
+   steppers. */
 function resetColonyTraining(systemId) {
   if (state.phase !== "actions") return false;
   const system = getSystem(systemId);
   if (!system || !system.colonized) return false;
+  const edict = typeof getColonyEdictDef === "function" ? getColonyEdictDef(system) : null;
+  if (edict) {
+    toast("The " + edict.name + " edict manages this colony's training effort. Set the colony to manual to reset it.");
+    return false;
+  }
   const plan = getColonyTrainingPlan(system);
   if (!plan.effort) {
     toast("Build a Training Center to earn training effort.");
@@ -442,6 +426,53 @@ function resetColonyTraining(systemId) {
   renderAll();
   if (typeof refreshPopulationSheet === "function") refreshPopulationSheet();
   toast("Training effort returned to the unassigned pool.");
+  return true;
+}
+
+/* Set or clear one colony's population edict. The governor only acts at the
+   end of a turn, but the training split changes immediately so the sheet the
+   player is reading matches the standing policy. */
+function setColonyEdict(systemId, edictId) {
+  if (state.phase !== "actions") return false;
+  const system = getSystem(systemId);
+  if (!system || !system.colonized) return false;
+  const requested = edictId == null || edictId === "" || edictId === "manual"
+    ? null
+    : String(edictId);
+  if (requested && !EDICTS[requested]) return false;
+  if (getColonyEdictId(system) === requested) return true;
+  system.edict = requested;
+  system.edictPace = getColonyEdictPaceId(system);
+  if (requested) applyColonyEdictTraining(system);
+  renderAll();
+  if (state.ui.sheet && state.ui.sheet.kind === "population" && state.ui.sheet.systemId === system.id) {
+    if (typeof refreshOpenSheet === "function") refreshOpenSheet();
+  }
+  const def = requested ? EDICTS[requested] : null;
+  toast(def
+    ? def.name + " edict set on " + system.name +
+      ". The governor places one population order per end-turn."
+    : "Manual population management restored on " + system.name + ".");
+  return true;
+}
+
+/* Change one colony's buying pace. The pace is shared by every non-manual
+   policy; a manual colony keeps the stored value so the next edict inherits
+   it, but the governor ignores it while manual. */
+function setColonyEdictPace(systemId, paceId) {
+  if (state.phase !== "actions") return false;
+  const system = getSystem(systemId);
+  if (!system || !system.colonized) return false;
+  const requested = normalizeColonyEdictPace(paceId);
+  if (getColonyEdictPaceId(system) === requested) return true;
+  system.edictPace = requested;
+  renderAll();
+  if (state.ui.sheet && state.ui.sheet.kind === "population" && state.ui.sheet.systemId === system.id) {
+    if (typeof refreshOpenSheet === "function") refreshOpenSheet();
+  }
+  const def = EDICT_PACES[requested];
+  toast("Buying pace set to " + def.name + " on " + system.name +
+    (getColonyEdictId(system) ? "." : ". It applies when an edict is active."));
   return true;
 }
 

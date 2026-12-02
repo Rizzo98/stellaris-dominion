@@ -159,6 +159,7 @@
 }
 .population-chip.good{color:var(--green);border-color:rgba(142,230,163,.18)}
 .population-chip.warn{color:var(--gold);border-color:rgba(244,201,107,.22)}
+.population-chip.edict{color:var(--cyan);border-color:rgba(103,232,213,.32);background:rgba(10,30,33,.5)}
 .population-note{display:block;font-family:var(--mono);font-size:7.5px;line-height:1.55;color:var(--faint)}
 .population-open{
   display:flex;align-items:center;justify-content:space-between;gap:8px;

@@ -148,6 +148,13 @@ const DEBUG_FIELD_META = {
     max: 100,
     step: 1
   },
+  "config:economy.edicts.housingBuffer": {
+    label: "Edict housing buffer",
+    help: "Spare homes added to the edict's pace forecast. 0 keeps no cushion; 1 keeps one place ahead of the projected population, on top of the Conservative / Standard / Cautious lead.",
+    min: 0,
+    max: 20,
+    step: 1
+  },
   "config:economy.populationRegions.unlockBaseMinerals": {
     label: "Region unlock base ⛏",
     help: "Minerals for a region one step from the home region. The price is this value times unlockGrowth raised to (distance − 1).",

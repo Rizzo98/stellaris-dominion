@@ -243,6 +243,15 @@ const CONFIG = {
     training: {
       effortPerPromotion: 10
     },
+    /* Colony edicts automate population buildings. The governor runs at the
+       end of every turn for a colony whose edict is set; see
+       js/data/edicts.js for the three policies and js/core/colony-edicts.js
+       for the rules. housingBuffer is how many spare homes it keeps in front
+       of the population: 0 builds only when the population is already above
+       the capacity, 1 keeps one place open for the next growth roll. */
+    edicts: {
+      housingBuffer: 0
+    },
     /* UI copy only: the formula produces the number, the tier names it. */
     happinessTiers: [
       { id: "flourishing", label: "FLOURISHING", min: 90 },
