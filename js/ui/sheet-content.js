@@ -515,13 +515,14 @@ function buildSheetHTML(system, slotIndex) {
   BUILDING_ORDER.forEach(function (type) {
     const def = BUILDINGS[type];
     const cost = def.cost.minerals;
-    /* A building is laid down at the highest level the tech tree has
-       unlocked. A building that predates the tech keeps its old level until
-       it is refitted from its slot. */
+    /* New construction opens at the highest unlocked level this colony can
+       already crew. A building that predates the tech keeps its old level
+       until it is refitted from its slot. */
     const unlockedLevel = getBuildingUnlockedLevel(type);
-    const buildTurns = getBuildingBuildTurns(type, unlockedLevel);
-    const workers = getBuildingWorkers(type, unlockedLevel);
-    const minPopulation = getBuildingMinPopulation(type, unlockedLevel);
+    const buildLevel = getBuildingBuildLevel(system, type);
+    const buildTurns = getBuildingBuildTurns(type, buildLevel);
+    const workers = getBuildingWorkers(type, buildLevel);
+    const minPopulation = getBuildingMinPopulation(type, buildLevel);
     const canAfford = currentMinerals >= cost;
     const short = Math.max(0, cost - currentMinerals);
     const crewNow = workforce.availableWorkers;
@@ -530,15 +531,16 @@ function buildSheetHTML(system, slotIndex) {
          (minPopulation ? " · colony " + minPopulation + "+" : "") +
          (crewNow >= workers ? " · crew ready" : " · " + crewNow + " free now"))
       : "needs no workers";
-    const levelName = getBuildingLevelName(type, unlockedLevel);
-    const levelLine = " · builds at LVL " + unlockedLevel +
-      (levelName ? " (" + levelName + ")" : "");
+    const levelName = getBuildingLevelName(type, buildLevel);
+    const levelLine = " · builds at LVL " + buildLevel +
+      (levelName ? " (" + levelName + ")" : "") +
+      (buildLevel < unlockedLevel ? " · colony cap LVL " + buildLevel + " of " + unlockedLevel : "");
     parts.push(
       '<button class="build-option ' + (canAfford ? "" : "short") + '" data-build="' + type + '"' + (canAfford ? "" : " disabled") + ">" +
         '<span class="b-emoji" aria-hidden="true">' + def.emoji + "</span>" +
         '<span class="b-main">' +
           '<span class="b-name">' + def.name + "</span>" +
-          '<span class="b-yield">' + buildingYieldText(type, unlockedLevel) + "</span>" +
+          '<span class="b-yield">' + buildingYieldText(type, buildLevel) + "</span>" +
           '<span class="b-yield">' + def.desc + " · " + workforceLine + " · " + formatConstructionTurns(buildTurns) + levelLine + "</span>" +
         "</span>" +
         '<span class="b-cost">' + cost + " ⛏" +
@@ -548,6 +550,10 @@ function buildSheetHTML(system, slotIndex) {
     );
   });
   parts.push("</div>");
+  parts.push(
+    '<p class="sheet-note">A new production building opens at the highest unlocked level this colony can already crew, or level 1 when the colony is below every gate. ' +
+    "A higher researched level stays unlocked and can be refitted from the slot once the colony grows.</p>"
+  );
   parts.push(
     '<p class="sheet-note">Paid from ' + (sector ? sector.name : "this sector") +
     " and timed from the moment you order it. Minerals are local; move them with a trading center.</p>"
@@ -943,8 +949,8 @@ function infoOutputText() {
 }
 
 function infoConstructionText() {
-  return "Construction is paid from the sector ledger and runs for the building's own build time: production buildings 3 turns, the standard Housing Block 1 and the other population buildings 2. A building laid down at a researched level also pays the extra time for that level. A building can be laid down without free workers; it produces nothing until staffed. " +
-    "New construction starts at the level your Building techs unlocked. A standing building keeps its old level and keeps producing until you refit it: the refit reaches the highest unlocked level the colony can already crew in one order, costs half the build cost per level gained, and waits the difference between the target level's build time and the current one. A higher level whose population gate is not met is deferred instead of blocking a supported intermediate level. " +
+  return "Construction is paid from the sector ledger and runs for the building's own build time: production buildings 3 turns, the standard Housing Block 1 and the other population buildings 2. A building laid down at a higher level also pays the extra time for that level. A building can be laid down without free workers; it produces nothing until staffed. " +
+    "New construction starts at the highest level your colony can already crew, up to what your Building techs have unlocked. A researched level above the colony's population gate stays unlocked and can be refitted later. A standing building keeps its old level and keeps producing until you refit it: the refit reaches the highest unlocked level the colony can already crew in one order, costs half the build cost per level gained, and waits the difference between the target level's build time and the current one. A higher level whose population gate is not met is deferred instead of blocking a supported intermediate level. " +
     "Minerals are local; move them with a trading center.";
 }
 

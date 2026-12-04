@@ -71,10 +71,13 @@ function buildInSlot(systemId, slotIndex, type) {
     return;
   }
   spendSectorCost(system.sectorId, { minerals: def.cost.minerals });
-  /* New construction already carries every researched level: the refit button
-     exists for the buildings that were standing before the tech. A level above
-     1 also pays the extra construction time for that level. */
-  const builtLevel = getBuildingUnlockedLevel(type);
+  /* New construction opens at the highest unlocked level this colony can
+     already crew, not blindly at the tech cap: a facility below its level's
+     population gate produces nothing, so a fresh order must never land dead on
+     arrival. Higher levels stay unlocked and are reached by refit as the
+     colony grows. A level above 1 also pays its extra construction time. */
+  const unlockedLevel = getBuildingUnlockedLevel(type);
+  const builtLevel = getBuildingBuildLevel(system, type);
   const buildTurns = getBuildingBuildTurns(type, builtLevel);
   system.slots[slotIndex] = startConstructionJob({
     type: type,
@@ -91,11 +94,16 @@ function buildInSlot(systemId, slotIndex, type) {
   const workers = getBuildingWorkers(type, builtLevel);
   const minPopulation = getBuildingMinPopulation(type, builtLevel);
   const levelName = getBuildingLevelName(type, builtLevel);
+  const capNote = builtLevel < unlockedLevel
+    ? " This colony caps the order at LVL " + builtLevel + " of " + unlockedLevel +
+      " unlocked; refit it as the colony grows."
+    : "";
   toast(def.name + " under construction" +
     (builtLevel > 1 ? " at LVL " + builtLevel + (levelName ? " (" + levelName + ")" : "") : "") +
     ". Online " + formatConstructionTurnsAway(buildTurns) +
     (workers ? " — it needs " + workers + (workers === 1 ? " worker" : " workers") : "") +
-    (minPopulation ? " and a colony of at least " + minPopulation + "." : "."));
+    (minPopulation ? " and a colony of at least " + minPopulation + "." : ".") +
+    capNote);
 }
 
 /* A population building lives in the population menu's block grid, not in a

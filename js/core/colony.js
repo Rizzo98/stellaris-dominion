@@ -1491,7 +1491,25 @@ function resetFacilityCrewOrder(system, index) {
   return { ok: true, reason: null };
 }
 
-/* ---------- building refits ---------- */
+/* ---------- building levels and refits ---------- */
+
+/* A brand-new building is laid down at the highest unlocked level the colony
+   can already crew, so a build order can never create a facility that is dead
+   on arrival. The tech tree still raises the cap: with level 3 researched and
+   only 5 people, a new Mine opens at level 1 and is refitted to level 2 once
+   the colony reaches 15 and to level 3 at 40. Support buildings (Lab, Embassy)
+   have no population gate, so they still open at the unlocked cap. Level 1 is
+   the floor: a colony below even that gate can raise the building, but the
+   finished facility stays blocked until the colony grows enough to crew it. */
+function getBuildingBuildLevel(system, type) {
+  const unlocked = getBuildingUnlockedLevel(type);
+  const population = getColonyPopulation(system);
+  let level = 1;
+  for (let next = 1; next <= unlocked; next += 1) {
+    if (population >= getBuildingMinPopulation(type, next)) level = next;
+  }
+  return level;
+}
 
 /* A refit promotes a standing building to the highest researched level the
    colony can already crew; it runs for the difference between that level's

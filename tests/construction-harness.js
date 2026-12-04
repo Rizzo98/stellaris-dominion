@@ -9,11 +9,12 @@
    It covers the default build times (production buildings 3 turns, the
    Housing Block 1, the other population buildings 2, a gate 5, a stronghold
    4 and the remaining orbitals 3), the +2-turns-per-level rule, the
-   difference-based refit timer and its per-level price, the direct level-1 →
-   level-3 refit, the staged level-2-then-3 path when the colony cannot crew the
-   top level yet, completion at the correct end-turn, the building staying
-   online while a refit runs, the legacy no-readyTurn order, save/load of a
-   running job and the debug-console knobs that drive all of it.
+   population-capped build level, the difference-based refit timer and its
+   per-level price, the direct level-1 → level-3 refit, the staged
+   level-2-then-3 path when the colony cannot crew the top level yet, completion
+   at the correct end-turn, the building staying online while a refit runs, the
+   legacy no-readyTurn order, save/load of a running job and the debug-console
+   knobs that drive all of it.
    ============================================================ */
 
 const fs = require("fs");
@@ -366,7 +367,7 @@ function testSlotTiming() {
   includes(sheet, "timed from the moment you order it", "the build sheet explains the timer");
 }
 
-/* ---------- 3. a researched level costs its extra turns ---------- */
+/* ---------- 3. a researched level is capped by the colony population ---------- */
 
 function testHigherLevelBuild() {
   reset();
@@ -374,14 +375,46 @@ function testHigherLevelBuild() {
   const systemId = system.id;
   run("grantTech('mineTech1'); grantTech('mineTech2')");
   eq(run("getBuildingUnlockedLevel('mine')"), 3, "two building techs unlock level 3");
+  eq(run("getBuildingBuildLevel(getSystem(" + JSON.stringify(systemId) + "), 'mine')"), 1,
+    "a five-person colony can only crew level 1");
+
+  /* The picker must advertise the capped level, not the tech cap. */
+  const sheet = run("buildSheetHTML(getSystem(" + JSON.stringify(systemId) + "), 0)");
+  includes(sheet, "builds at LVL 1 (Primitive)", "the picker names the level the colony can crew");
+  includes(sheet, "colony cap LVL 1 of 3", "the picker names the higher researched cap");
+  includes(sheet, "3 turns", "the picker times the capped level, not the unlocked one");
+
   run("buildInSlot(" + JSON.stringify(systemId) + ", 0, 'mine')");
   const slot = system.slots[0];
-  eq(slot.level, 3, "new construction opens at the unlocked level");
-  eq(slot.readyTurn, 8, "a level 3 mine ordered on turn 1 is ready on turn 8");
-  eq(run("getConstructionTurnsLeft(getSystem(" + JSON.stringify(systemId) + ").slots[0])"), 7,
-    "seven turns are left");
+  eq(slot.level, 1, "new construction opens at the level the colony can crew");
+  eq(slot.readyTurn, 4, "a level 1 mine ordered on turn 1 is ready on turn 4");
+  eq(run("getConstructionTurnsLeft(getSystem(" + JSON.stringify(systemId) + ").slots[0])"), 3,
+    "three turns are left, not the unlocked level's seven");
   run("endTurnConstruction()");
   eq(slot.underConstruction, true, "it is still building after one end-turn");
+
+  /* When the colony grows, the same building can take the higher level. */
+  run("finishAllJobs()");
+  eq(run("getBuildingLevel(getSystem(" + JSON.stringify(systemId) + ").slots[0])"), 1,
+    "the finished mine stays at level 1");
+  run("state.systems.find(function (s) { return s.home; }).population = 20");
+  eq(run("getBuildingBuildLevel(getSystem(" + JSON.stringify(systemId) + "), 'mine')"), 2,
+    "at 20 population new construction would open at level 2");
+  eq(run("upgradeBuilding(" + JSON.stringify(systemId) + ", 0)"), true,
+    "the standing level 1 mine can be refitted once the colony grows");
+  eq(run("getSystem(" + JSON.stringify(systemId) + ").slots[0].refit.toLevel"), 2,
+    "the refit targets the newly supported level");
+
+  /* A supported unlocked level still pays its extra build time. */
+  reset();
+  const rich = run("emptyColony(20)");
+  const richId = rich.id;
+  run("grantTech('mineTech1'); grantTech('mineTech2')");
+  run("buildInSlot(" + JSON.stringify(richId) + ", 0, 'mine')");
+  eq(rich.slots[0].level, 2, "at 20 population new construction opens at level 2");
+  eq(rich.slots[0].readyTurn, 6, "a level 2 mine ordered on turn 1 is ready on turn 6");
+  eq(run("getConstructionTurnsLeft(getSystem(" + JSON.stringify(richId) + ").slots[0])"), 5,
+    "five turns are left at level 2");
 }
 
 /* ---------- 4. population buildings ---------- */

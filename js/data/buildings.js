@@ -35,11 +35,13 @@
    tech raises the level the building MAY be refitted to (2, 3 and 4). The
    refit is a manual order paid on the colony screen: a tech never upgrades a
    standing building by itself. A facility level also carries a minimum colony
-   population, and the refit lands on the highest unlocked level the colony can
-   already crew, so a working building is never promoted into a blocked
-   (zero-output) level and a supported intermediate level is never held back by
-   a higher gate. The rules live in core/colony.js
-   (getBuildingRefitTarget / getBuildingRefitPopulationReason).
+   population: a new building is laid down at the highest unlocked level the
+   colony can already crew, and the refit lands on the highest unlocked level
+   the colony can already crew. A working building is therefore never promoted
+   into a blocked (zero-output) level, a new order never creates one, and a
+   supported intermediate level is never held back by a higher gate. The rules
+   live in core/colony.js (getBuildingBuildLevel / getBuildingRefitTarget /
+   getBuildingRefitPopulationReason).
 
    Build time: buildTime is the number of turns a level-1 building takes to
    come online. Production buildings take 3, the standard Housing Block 1 and

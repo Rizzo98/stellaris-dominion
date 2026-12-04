@@ -482,16 +482,17 @@ function testBuildingLevels() {
   eq(run("getBuildingLevel(getSystem(" + JSON.stringify(systemId) + ").slots[1])"), 2,
     "the Lab reaches level 2 at 12 population");
 
-  /* A building laid down AFTER the tech opens at the unlocked level, which is
-     what makes the half-price refit a retrofit rather than a rebuild. */
+  /* A building laid down AFTER the tech opens at the highest unlocked level
+     the colony can already crew; the population cap wins over the tech cap.
+     At 12 people a Mine is level 1 even with level 4 researched. */
   run("setSectorStock('sec-core', 'minerals', 60)");
   run("buildInSlot(" + JSON.stringify(systemId) + ", 2, 'mine')");
-  eq(run("getBuildingLevel(getSystem(" + JSON.stringify(systemId) + ").slots[2])"), 4,
-    "new construction carries the researched level");
+  eq(run("getBuildingLevel(getSystem(" + JSON.stringify(systemId) + ").slots[2])"), 1,
+    "new construction is capped by the colony's population, not the tech cap");
   run("grantTech('labTech2')");
   run("buildInSlot(" + JSON.stringify(systemId) + ", 3, 'lab')");
   eq(run("getBuildingLevel(getSystem(" + JSON.stringify(systemId) + ").slots[3])"), 3,
-    "the lab opens at its own unlocked level");
+    "the lab opens at its own unlocked level because support buildings have no population gate");
 }
 
 /* ---------- ship refits ---------- */

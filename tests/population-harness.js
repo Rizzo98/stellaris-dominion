@@ -906,10 +906,21 @@ function testBuildSheet() {
   balanced(html, "div", "the build sheet keeps divs balanced");
   balanced(html, "button", "the build sheet keeps buttons balanced");
 
+  /* One tech unlocks level 2, but the 12-person fixture cannot crew its
+     15-person gate, so the picker keeps the order at level 1 and names the cap. */
   run("state.tech.done.push('mineTech1');");
   html = context.buildSheetHTML(system, 0);
+  includes(html, "needs 4 workers · colony 3+", "a capped build keeps the level 1 crew and gate");
+  includes(html, "builds at LVL 1 (Primitive)", "the build sheet caps the level to the colony's population");
+  includes(html, "colony cap LVL 1 of 2", "the build sheet names the researched cap");
+  includes(html, "+8 ⛏", "the capped build shows the level 1 output");
+
+  /* Grow past the gate: the same picker now offers the unlocked level. */
+  system.population = 20;
+  system.specializations = { worker: 20, scientist: 0, engineer: 0, bureaucrat: 0 };
+  html = context.buildSheetHTML(system, 0);
   includes(html, "needs 6 workers · colony 15+", "the level 2 facility crew and gate are shown");
-  includes(html, "builds at LVL 2 (Industrial)", "the build sheet names the unlocked level");
+  includes(html, "builds at LVL 2 (Industrial)", "the build sheet names the supported unlocked level");
   includes(html, "+16 ⛏", "the mine's level 2 output is shown");
 
   includes(context.buildingYieldText("mine", 1), "4 workers", "the yield text names the crew");
