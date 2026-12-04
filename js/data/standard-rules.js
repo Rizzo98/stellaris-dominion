@@ -4,7 +4,7 @@
    this file by hand: every debug edit published from the console replaces
    it, including these comments and the metadata below.
 
-   Published by @Rizzo98 on 2026-11-25T11:15:52.542Z.
+   Published by @Rizzo98 on 2026-12-04T11:09:54.554Z.
    js/core/run-rules.js applies it over the in-code tables before it
    captures RUN_RULE_DEFAULTS, so RESET, the tweak counter and every new
    match start from these values.
@@ -14,11 +14,11 @@ const STANDARD_RULES_META = {
   "schema": 1,
   "app": "Stellar Dominion MVP v3.0",
   "pushedBy": "Rizzo98",
-  "pushedAt": "2026-11-25T11:15:52.542Z",
-  "tweaks": 5,
-  "turn": 13,
-  "seed": 64031241,
-  "origin": "Pacifist"
+  "pushedAt": "2026-12-04T11:09:54.554Z",
+  "tweaks": 2,
+  "turn": 56,
+  "seed": 2886339632,
+  "origin": "Militarist"
 };
 
 const STANDARD_RULES = {
@@ -60,7 +60,7 @@ const STANDARD_RULES = {
     },
     "trade": {
       "maxHops": 4,
-      "maxAmount": 20,
+      "maxAmount": 100,
       "baseRoutes": 1
     },
     "gates": {
@@ -70,6 +70,9 @@ const STANDARD_RULES = {
       "buildingCostShare": 0.5,
       "shipMineralsPerLevel": 1,
       "repairMineralsPerHull": 0.5
+    },
+    "construction": {
+      "turnsPerLevel": 2
     },
     "planetSlots": {
       "sizes": [
@@ -120,11 +123,65 @@ const STANDARD_RULES = {
       "startingPopulationBuildings": [
         "housing"
       ],
+      "populationRegions": {
+        "unlockBaseMinerals": 10,
+        "unlockGrowth": 1.6,
+        "types": [
+          {
+            "id": "plain",
+            "label": "Plain",
+            "emoji": "🌾",
+            "weight": 50,
+            "description": "Open farmland. Every population building houses 10% more people.",
+            "housingBonus": 0.1,
+            "housingBuildings": [
+              "*"
+            ],
+            "happinessBonus": 0,
+            "happinessBuildings": []
+          },
+          {
+            "id": "mountains",
+            "label": "Mountains",
+            "emoji": "⛰️",
+            "weight": 25,
+            "description": "High valleys. Engineering Schools and Academia house 10% more people.",
+            "housingBonus": 0.1,
+            "housingBuildings": [
+              "engineering",
+              "academia"
+            ],
+            "happinessBonus": 0,
+            "happinessBuildings": []
+          },
+          {
+            "id": "archipelago",
+            "label": "Archipelago",
+            "emoji": "🏝️",
+            "weight": 25,
+            "description": "Island chains. Schola Iuris houses 10% more people and Theaters add 10% more happiness.",
+            "housingBonus": 0.1,
+            "housingBuildings": [
+              "schola"
+            ],
+            "happinessBonus": 0.1,
+            "happinessBuildings": [
+              "theater"
+            ]
+          }
+        ]
+      },
       "population": {
         "baseGrowthRate": 0.05,
         "energyExponent": 1.05,
         "happinessMax": 100,
         "samplingBagSize": 100
+      },
+      "training": {
+        "effortPerPromotion": 10
+      },
+      "edicts": {
+        "housingBuffer": 0
       },
       "happinessTiers": [
         {
@@ -256,7 +313,7 @@ const STANDARD_RULES = {
       "mapPaddingBottom": 24
     },
     "galaxy": {
-      "seed": 64031241,
+      "seed": 2886339632,
       "jumpEnergyCost": 2,
       "outerRings": 4,
       "ringOneMin": 4,
@@ -579,7 +636,9 @@ const STANDARD_RULES = {
         "facility": true,
         "maxLevel": 4,
         "energyUpkeep": 0,
-        "workers": 4
+        "workers": 4,
+        "specialization": "engineer",
+        "specialistBonus": 0.1
       },
       "power": {
         "id": "power",
@@ -594,7 +653,9 @@ const STANDARD_RULES = {
         "facility": true,
         "maxLevel": 4,
         "energyUpkeep": 0,
-        "workers": 4
+        "workers": 4,
+        "specialization": "engineer",
+        "specialistBonus": 0.1
       },
       "lab": {
         "id": "lab",
@@ -613,7 +674,9 @@ const STANDARD_RULES = {
         },
         "maxLevel": 4,
         "energyUpkeep": 1,
-        "workers": 1
+        "workers": 1,
+        "specialization": "scientist",
+        "specialistBonus": 0.2
       },
       "embassy": {
         "id": "embassy",
@@ -632,7 +695,112 @@ const STANDARD_RULES = {
         },
         "maxLevel": 4,
         "energyUpkeep": 2,
-        "workers": 1
+        "workers": 1,
+        "specialization": "bureaucrat",
+        "specialistBonus": 0.2
+      },
+      "housing": {
+        "id": "housing",
+        "name": "Housing Block",
+        "emoji": "🏠",
+        "desc": "Bunks, kitchens and a roof. The workhorse of colony growth.",
+        "cost": {
+          "minerals": 4
+        },
+        "buildTime": 1,
+        "populationBuilding": true,
+        "housing": 5,
+        "specialization": null,
+        "happiness": 0,
+        "maxLevel": 1,
+        "energyUpkeep": 0,
+        "workers": 0
+      },
+      "academia": {
+        "id": "academia",
+        "name": "Academia",
+        "emoji": "🎓",
+        "desc": "Lecture halls and laboratories. Grows scientists for the colony's labs.",
+        "cost": {
+          "minerals": 8
+        },
+        "buildTime": 2,
+        "populationBuilding": true,
+        "housing": 1,
+        "specialization": "scientist",
+        "happiness": 0,
+        "maxLevel": 1,
+        "energyUpkeep": 0,
+        "workers": 0
+      },
+      "engineering": {
+        "id": "engineering",
+        "name": "Engineering School",
+        "emoji": "⚙️",
+        "desc": "Workshops and drafting rooms. Grows engineers for the mines and power plants.",
+        "cost": {
+          "minerals": 8
+        },
+        "buildTime": 2,
+        "populationBuilding": true,
+        "housing": 2,
+        "specialization": "engineer",
+        "happiness": 0,
+        "maxLevel": 1,
+        "energyUpkeep": 0,
+        "workers": 0
+      },
+      "schola": {
+        "id": "schola",
+        "name": "Schola Iuris",
+        "emoji": "⚖️",
+        "desc": "Law, protocol and ledgers. Grows bureaucrats for the embassies.",
+        "cost": {
+          "minerals": 10
+        },
+        "buildTime": 2,
+        "populationBuilding": true,
+        "housing": 1,
+        "specialization": "bureaucrat",
+        "happiness": 0,
+        "maxLevel": 1,
+        "energyUpkeep": 0,
+        "workers": 0
+      },
+      "training": {
+        "id": "training",
+        "name": "Training Center",
+        "emoji": "🎓",
+        "desc": "Drill halls for the colony's workforce. Every completed center adds training effort the population menu spends to retrain workers into specialists.",
+        "cost": {
+          "minerals": 8
+        },
+        "buildTime": 2,
+        "populationBuilding": true,
+        "housing": 0,
+        "specialization": null,
+        "happiness": 0,
+        "trainingEffort": 1,
+        "maxLevel": 1,
+        "energyUpkeep": 0,
+        "workers": 0
+      },
+      "theater": {
+        "id": "theater",
+        "name": "Theater",
+        "emoji": "🎭",
+        "desc": "A stage, a crowd and a few hours of forgetting. Raises colony happiness.",
+        "cost": {
+          "minerals": 6
+        },
+        "buildTime": 2,
+        "populationBuilding": true,
+        "housing": 0,
+        "specialization": null,
+        "happiness": 10,
+        "maxLevel": 1,
+        "energyUpkeep": 0,
+        "workers": 0
       }
     },
     "anomalies": {
