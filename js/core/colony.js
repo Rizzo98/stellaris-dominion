@@ -1588,10 +1588,16 @@ function getSystemAttention(system) {
 /* A tech is blocked by the exclusive A/B choice, by an unfinished
    prerequisite in its own line, or by a global tech count (the final
    project). */
+function isTechExclusiveLocked(id) {
+  const tech = TECHS[id];
+  return !!(tech && tech.exclusive && state.tech.exclusiveChoice &&
+    state.tech.exclusiveChoice !== id);
+}
+
 function techLockReason(id) {
   const tech = TECHS[id];
   if (!tech || hasTech(id)) return null;
-  if (tech.exclusive && state.tech.exclusiveChoice && state.tech.exclusiveChoice !== id) {
+  if (isTechExclusiveLocked(id)) {
     return "Locked — " + TECHS[state.tech.exclusiveChoice].name + " selected";
   }
   const required = Array.isArray(tech.requiresTech) ? tech.requiresTech : [];

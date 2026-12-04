@@ -677,6 +677,80 @@ function completedTechCount() {
   return state && state.tech && Array.isArray(state.tech.done) ? state.tech.done.length : 0;
 }
 
+/* ---------- research queue ordering ---------- */
+
+/* The direct prerequisite chain of one technology. The queue enforces only
+   requiresTech order; global requiresTechs counts are a separate lock. */
+function getTechPrerequisiteIds(id) {
+  const tech = TECHS[id];
+  return tech && Array.isArray(tech.requiresTech) ? tech.requiresTech : [];
+}
+
+/* A prerequisite is satisfied for queue order when it is already researched,
+   currently running, or appears earlier in the supplied queue list. */
+function areTechQueuePrerequisitesMet(id, done, active, before) {
+  const doneList = Array.isArray(done) ? done : [];
+  const beforeList = Array.isArray(before) ? before : [];
+  return getTechPrerequisiteIds(id).every(function (requiredId) {
+    return doneList.indexOf(requiredId) !== -1 ||
+      active === requiredId ||
+      beforeList.indexOf(requiredId) !== -1;
+  });
+}
+
+function getMissingTechQueuePrerequisites(id, done, active, before) {
+  const doneList = Array.isArray(done) ? done : [];
+  const beforeList = Array.isArray(before) ? before : [];
+  return getTechPrerequisiteIds(id).filter(function (requiredId) {
+    return doneList.indexOf(requiredId) === -1 &&
+      active !== requiredId &&
+      beforeList.indexOf(requiredId) === -1;
+  });
+}
+
+/* Every entry must have its prerequisites done, active or earlier in the
+   list. Used after a swap and by save normalisation. */
+function isResearchQueueOrderValid(queue, done, active) {
+  const before = [];
+  for (let index = 0; index < queue.length; index += 1) {
+    const id = queue[index];
+    if (!TECHS[id]) return false;
+    if (!areTechQueuePrerequisitesMet(id, done, active, before)) return false;
+    before.push(id);
+  }
+  return true;
+}
+
+/* Repair an older or hand-edited queue: drop unknown, duplicate, completed
+   and active ids, then re-emit the rest in dependency order while preserving
+   the saved order as the tie-break. Entries whose prerequisites are nowhere
+   in the run are dropped because they could never start. */
+function normalizeResearchQueueOrder(queue, done, active) {
+  const pending = [];
+  (Array.isArray(queue) ? queue : []).forEach(function (id) {
+    if (!TECHS[id]) return;
+    if (pending.indexOf(id) !== -1) return;
+    if (Array.isArray(done) && done.indexOf(id) !== -1) return;
+    if (active === id) return;
+    pending.push(id);
+  });
+  const ordered = [];
+  let guard = 0;
+  while (pending.length && guard < 256) {
+    guard += 1;
+    let picked = -1;
+    for (let index = 0; index < pending.length; index += 1) {
+      if (areTechQueuePrerequisitesMet(pending[index], done, active, ordered)) {
+        picked = index;
+        break;
+      }
+    }
+    if (picked === -1) break;
+    ordered.push(pending.splice(picked, 1)[0]);
+  }
+  return ordered;
+}
+
 /* ---------- tech effect readers ---------- */
 
 /* Effects a tech declares as a flat number are summed over every completed

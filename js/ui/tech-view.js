@@ -1,8 +1,9 @@
 /* ============================================================
-   TECH VIEW — research banner, category switch and tech cards
-   The directorate is split into three categories (Buildings, Military,
-   Trade & Exploration). Each category groups its techs by the thing they
-   upgrade, and the final project is pinned below every category.
+   TECH VIEW — research banner, category switch, tech cards and the queue
+   entry point. The directorate is split into three categories (Buildings,
+   Military, Trade & Exploration). Each category groups its techs by the thing
+   they upgrade. The banner carries the active progress bar and opens the
+   dedicated research-queue sheet.
    ============================================================ */
 
 function getActiveTechCategory() {
@@ -37,6 +38,37 @@ function countCompletedTechs(ids) {
   return ids.filter(function (id) { return hasTech(id); }).length;
 }
 
+function getResearchProgressInfo(id) {
+  const tech = TECHS[id];
+  if (!tech) return null;
+  const stored = state.tech.progress && typeof state.tech.progress[id] === "number"
+    ? state.tech.progress[id]
+    : 0;
+  const progress = clamp(stored, 0, tech.cost);
+  return {
+    tech: tech,
+    progress: progress,
+    remaining: Math.max(0, tech.cost - progress),
+    percent: tech.cost > 0 ? (progress / tech.cost) * 100 : 100
+  };
+}
+
+/* A rough end-turn countdown for the banner and queue sheet. The banked
+   stockpile is spent before the next income arrives, so it is discounted from
+   the remaining points first; the rest is divided by the current science rate.
+   A stockpile that covers the project reads as ready next turn. */
+function getResearchEtaText(id, income) {
+  const info = getResearchProgressInfo(id);
+  if (!info) return "";
+  if (info.remaining <= 0) return "READY TO COMPLETE";
+  const banked = Math.max(0, state.resources.research || 0);
+  const remaining = Math.max(0, info.remaining - banked);
+  if (remaining <= 0) return "READY NEXT TURN";
+  if (!(income > 0)) return "NO SCIENCE INCOME";
+  const turns = Math.max(1, Math.ceil(remaining / income));
+  return "~" + turns + (turns === 1 ? " TURN LEFT" : " TURNS LEFT");
+}
+
 /* Why a researched refit may still be waiting on an asset. The card explains
    the manual step so the category text and the colony/fleet buttons agree. */
 function techRefitNote(tech, done) {
@@ -60,6 +92,9 @@ function techCategoryTabHTML(category) {
   const active = getActiveTechCategory() === category.id;
   const activeTechId = state.tech.active;
   const runningHere = activeTechId && TECHS[activeTechId] && TECHS[activeTechId].category === category.id;
+  const queuedHere = getResearchQueue().filter(function (id) {
+    return TECHS[id] && TECHS[id].category === category.id;
+  }).length;
   return (
     '<button class="tech-category' + (active ? " active" : "") + (runningHere ? " running" : "") + '"' +
       ' type="button" role="tab" aria-selected="' + (active ? "true" : "false") + '"' +
@@ -68,7 +103,8 @@ function techCategoryTabHTML(category) {
       '<span class="tech-category-main">' +
         '<span class="tech-category-name">' + category.label + '</span>' +
         '<span class="tech-category-meta">' + done + " / " + ids.length + ' COMPLETE' +
-          (runningHere ? " · ACTIVE PROJECT" : "") + '</span>' +
+          (runningHere ? " · ACTIVE" : "") +
+          (queuedHere ? " · " + queuedHere + " QUEUED" : "") + '</span>' +
       '</span>' +
     '</button>'
   );
@@ -79,15 +115,26 @@ function techCardHTML(id) {
   if (!tech) return "";
   const done = hasTech(id);
   const active = state.tech.active === id;
+  const queuedIndex = getQueuedResearchIndex(id);
+  const queued = queuedIndex !== -1;
   const lockReason = techLockReason(id);
-  const progress = done ? tech.cost : (state.tech.progress[id] || 0);
-  const statusClass = done ? "done" : active ? "active" : lockReason ? "locked" : "";
+  const exclusiveLocked = isTechExclusiveLocked(id);
+  const canQueue = canAddResearchToQueue(id);
+  const missingPrereqs = !canQueue && !exclusiveLocked ? getMissingQueuePrerequisiteNames(id) : [];
+  const queueBlockedTitle = missingPrereqs.length
+    ? missingPrereqs.join(", ") + " must be completed or queued first."
+    : "";
+  const info = getResearchProgressInfo(id);
+  const progress = done ? tech.cost : info ? info.progress : 0;
+  const percent = done ? 100 : info ? info.percent : 0;
+  const statusClass = done ? "done" : active ? "active" : queued ? "queued" : lockReason ? "locked" : "";
   const metaParts = [tech.cost + " 🔬"];
   if (!done) metaParts.push("⚡ " + getTechEnergyUpkeep(id) + " UPKEEP");
   if (tech.tier) metaParts.push("TIER " + ["I", "II", "III"][tech.tier - 1]);
   if (tech.exclusive) metaParts.push("MUTUALLY EXCLUSIVE");
   if (tech.requiresTechs) metaParts.push("REQUIRES " + tech.requiresTechs + " TECHS");
   if (tech.final) metaParts.push("FINAL PROJECT");
+  if (queued) metaParts.push("QUEUE #" + (queuedIndex + 1));
 
   const cards = [];
   cards.push('<article class="tech-card ' + statusClass + '">');
@@ -98,8 +145,8 @@ function techCardHTML(id) {
         "<h3>" + tech.name + "</h3>" +
         '<span class="tech-meta">' + metaParts.join(" · ") + "</span>" +
       "</div>" +
-      '<span class="tech-state ' + (done ? "done" : active ? "active" : lockReason ? "locked" : "") + '">' +
-        (done ? "COMPLETE" : active ? "ACTIVE" : lockReason ? "LOCKED" : "READY") +
+      '<span class="tech-state ' + statusClass + '">' +
+        (done ? "COMPLETE" : active ? "ACTIVE" : queued ? "QUEUED" : lockReason ? "LOCKED" : "READY") +
       "</span>" +
     "</div>"
   );
@@ -108,29 +155,44 @@ function techCardHTML(id) {
   const refitNote = techRefitNote(tech, done);
   if (refitNote) cards.push('<p class="tech-refit-note">🔧 ' + refitNote + "</p>");
 
-  if (active || progress > 0) {
-    const percent = clamp((progress / tech.cost) * 100, 0, 100);
+  if (active || queued || progress > 0) {
     cards.push(
       '<div class="tech-progress">' +
-        '<div class="tech-progress-head"><span>PROGRESS</span><span><b>' + progress + "</b> / " + tech.cost + "</span></div>" +
+        '<div class="tech-progress-head"><span>PROGRESS · <b>' + Math.round(percent) + '%</b></span>' +
+          '<span><b>' + progress + "</b> / " + tech.cost + "</span></div>" +
         '<div class="progress-track"><div class="progress-fill" style="width:' + percent.toFixed(1) + '%"></div></div>' +
       "</div>"
     );
   }
 
   cards.push('<div class="tech-footer">');
-  if (lockReason) {
-    cards.push('<span class="tech-lock-reason">🔒 ' + lockReason + "</span>");
-    cards.push('<button class="tech-button" disabled>LOCKED</button>');
-  } else if (done) {
+  if (done) {
     cards.push('<span class="tech-lock-reason text-good">Researched</span>');
     cards.push('<button class="tech-button done" disabled>COMPLETE</button>');
   } else if (active) {
     cards.push('<span class="tech-lock-reason">Points auto-invested</span>');
     cards.push('<button class="tech-button active" disabled>RESEARCHING</button>');
+  } else if (queued) {
+    cards.push('<span class="tech-lock-reason' + (lockReason ? "" : " text-cyan") + '">' +
+      (lockReason ? "🔒 " + lockReason : "Queued #" + (queuedIndex + 1)) + "</span>");
+    cards.push('<button class="tech-button queued" disabled>QUEUED</button>');
+  } else if (lockReason) {
+    cards.push('<span class="tech-lock-reason">🔒 ' + lockReason + "</span>");
+    if (exclusiveLocked) {
+      cards.push('<button class="tech-button" disabled>LOCKED</button>');
+    } else if (canQueue) {
+      cards.push('<button class="tech-button queue-locked" data-tech="' + id + '"' +
+        ' title="Its prerequisite is active or queued; this joins the queue behind it.">QUEUE</button>');
+    } else {
+      cards.push('<button class="tech-button queue-locked" disabled' +
+        (queueBlockedTitle ? ' title="' + queueBlockedTitle + '"' : "") + ">QUEUE</button>");
+    }
   } else {
-    cards.push('<span class="tech-lock-reason">No action cost</span>');
-    cards.push('<button class="tech-button" data-tech="' + id + '">RESEARCH</button>');
+    cards.push('<span class="tech-lock-reason">' +
+      (state.tech.active ? "Joins the queue" : "No action cost") + "</span>");
+    cards.push('<button class="tech-button" data-tech="' + id + '"' +
+      (canQueue ? "" : " disabled") + ">" +
+      (state.tech.active ? "QUEUE" : "RESEARCH") + "</button>");
   }
   cards.push("</div>");
   cards.push("</article>");
@@ -158,11 +220,23 @@ function techGroupHTML(groupId) {
   );
 }
 
+function researchQueueButtonHTML() {
+  const count = getResearchQueue().length;
+  return (
+    '<button class="tech-queue-btn" type="button" data-tech-queue-open aria-haspopup="dialog"' +
+      ' aria-label="Open the research queue, ' + count + ' queued">' +
+      '<span class="tech-queue-label"><span aria-hidden="true">☰</span> RESEARCH QUEUE</span>' +
+      '<span class="tech-queue-count">' + count + (count === 1 ? " PROJECT" : " PROJECTS") + "</span>" +
+    "</button>"
+  );
+}
+
 function renderTechView() {
   const econ = getEconomy();
   const activeTech = state.tech.active ? TECHS[state.tech.active] : null;
   const categoryId = getActiveTechCategory();
   const category = TECH_CATEGORIES.find(function (entry) { return entry.id === categoryId; });
+  const queueCount = getResearchQueue().length;
   const banner = [];
 
   banner.push(
@@ -172,22 +246,42 @@ function renderTechView() {
     "</div>"
   );
   if (activeTech) {
-    const progress = state.tech.progress[activeTech.id];
+    const info = getResearchProgressInfo(activeTech.id);
     const upkeep = getTechEnergyUpkeep(activeTech.id);
     banner.push('<div class="active-line">ACTIVE · ' + activeTech.name +
       '<span class="tech-upkeep">⚡ ' + upkeep + " / TURN</span></div>");
+    banner.push(
+      '<div class="research-progress">' +
+        '<div class="research-progress-head">' +
+          '<span>PROGRESS · <b>' + Math.round(info.percent) + '%</b></span>' +
+          '<span><b>' + info.progress + "</b> / " + activeTech.cost + " 🔬</span>" +
+        "</div>" +
+        '<div class="progress-track research-progress-track">' +
+          '<div class="progress-fill" style="width:' + info.percent.toFixed(1) + '%"></div>' +
+        "</div>" +
+        '<div class="research-progress-foot">' +
+          "<span>" + (econ.income.research > 0
+            ? formatSigned(econ.income.research) + " 🔬 / TURN · " + getResearchEtaText(activeTech.id, econ.income.research)
+            : "NO SCIENCE INCOME") + "</span>" +
+          "<span>" + queueCount + " QUEUED</span>" +
+        "</div>" +
+      "</div>"
+    );
+    banner.push(researchQueueButtonHTML());
     const activeCategory = TECH_CATEGORIES.find(function (entry) { return entry.id === activeTech.category; });
     const elsewhere = activeCategory && activeCategory.id !== categoryId
       ? " It sits under " + activeCategory.label + "."
       : "";
     banner.push(
-      '<div class="banner-note">' + progress + " / " + activeTech.cost +
-      " points invested. This project draws " + upkeep + " energy upkeep from the capital sector each turn until it completes. New research flows here automatically. Starting another project pauses this one." +
+      '<div class="banner-note">' + info.progress + " / " + activeTech.cost +
+      " points invested. This project draws " + upkeep + " energy upkeep from the capital sector each turn until it completes. New research flows here automatically; when it finishes, the first ready queued project starts on the same turn." +
       elsewhere + "</div>"
     );
   } else {
     banner.push('<div class="active-line">NO ACTIVE PROJECT</div>');
-    banner.push('<div class="banner-note">Research is banked until you start a project. Starting has no action cost, but an active project adds an energy upkeep on the capital sector each turn.</div>');
+    banner.push(researchQueueButtonHTML());
+    banner.push('<div class="banner-note">Research is banked until you start a project. Click a ready technology to start it, or queue it for later; starting has no action cost, but an active project adds an energy upkeep on the capital sector each turn.' +
+      (queueCount ? " The queue is waiting for a prerequisite to unlock." : "") + "</div>");
   }
   els.researchBanner.innerHTML = banner.join("");
 

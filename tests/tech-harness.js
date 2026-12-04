@@ -52,6 +52,8 @@ const files = [
   "js/core/trade.js",
   "js/core/economy.js",
   "js/ui/tech-view.js",
+  "js/ui/sheet-content.js",
+  "js/ui/nav.js",
   "js/ui/battle-view.js",
   "js/ui/planet-screen.js",
   "js/game/planet-nav.js",
@@ -168,6 +170,7 @@ function createContext() {
       state.ethic = null;
       state.empires = [];
       state.tech.active = null;
+      state.tech.queue = [];
       state.tech.progress = {};
       TECH_ORDER.forEach(function (id) { state.tech.progress[id] = 0; });
       state.tech.done = [];
@@ -750,16 +753,27 @@ function testTradeRoutes() {
 
 function testTechGating() {
   run("freshTech()");
-  eq(run("startResearch('mineTech2')"), undefined, "starting a locked tech runs its guard");
+  eq(run("startResearch('mineTech2')"), undefined,
+    "a tech whose prerequisite is neither done nor queued is refused");
   ok(run("toastMessages.join(' ').indexOf('Deep Core Drilling I') !== -1"),
-    "the lock reason names the missing prerequisite");
-  eq(run("hasTech('mineTech2')"), false, "a locked tech is not researched");
+    "the refusal names the missing prerequisite");
+  eq(run("hasTech('mineTech2')"), false, "a refused tech is not researched");
+  eq(run("state.tech.active"), null, "a refused tech does not start");
+  eq(run("getQueuedResearchIndex('mineTech2')"), -1, "a refused tech is not left in the queue");
+  eq(run("canAddResearchToQueue('mineTech2')"), false, "the missing prerequisite blocks the queue action");
 
   run("grantTech('mineTech1')");
   eq(run("techLockReason('mineTech2')"), null, "the prerequisite unlocks the next tech");
+  eq(run("canAddResearchToQueue('mineTech2')"), true, "the completed prerequisite allows the queue action");
+  eq(run("startResearch('mineTech2')"), true, "the now-reachable tech starts");
+  eq(run("state.tech.active"), "mineTech2", "the reachable tech becomes active");
+  run("state.tech.active = null;");
 
   run("grantTech('planetaryDefense')");
   ok(run("techLockReason('diplomacyNetwork') !== null"), "the exclusive partner stays locked");
+  eq(run("isTechExclusiveLocked('diplomacyNetwork')"), true, "the exclusive lock is identified as permanent");
+  eq(run("startResearch('diplomacyNetwork')"), undefined, "the permanent exclusive partner cannot be queued");
+  eq(run("isTechQueued('diplomacyNetwork')"), false, "the refused exclusive partner is not left in the queue");
   run("grantTech('tradeRouteTech1')");
   eq(run("techLockReason('tradeRouteTech2')"), null, "a chained tech is reachable once its parent is done");
 }
@@ -966,6 +980,215 @@ function testSectorGateJump() {
   ok(locked.indexOf("under construction") !== -1, "the locked sheet explains that the gate is still building");
 }
 
+/* ---------- research queue ---------- */
+
+function testResearchQueue() {
+  run("freshTech()");
+  eq(run("getResearchQueue().length"), 0, "a fresh directorate has an empty queue");
+
+  eq(run("startResearch('mineTech1')"), true, "an idle directorate starts the clicked project");
+  eq(run("state.tech.active"), "mineTech1", "the clicked tech becomes the active project");
+  eq(run("getResearchQueue().length"), 0, "a project started at once is not left in the queue");
+
+  eq(run("startResearch('powerTech1')"), true, "clicking another tech while busy queues it");
+  eq(run("state.tech.active"), "mineTech1", "the running project keeps the active slot");
+  eq(run("getQueuedResearchIndex('powerTech1')"), 0, "the second choice waits at position 1");
+  ok(run("toastMessages.join(' ').indexOf('queued at #1') !== -1"), "the toast names the queue position");
+  eq(run("startResearch('powerTech1')"), undefined, "a duplicate queue request is ignored");
+  eq(run("getResearchQueue().length"), 1, "the duplicate did not create a second row");
+
+  run("renderTechView()");
+  const html = run("els.techList.innerHTML");
+  ok(html.indexOf("QUEUED") !== -1, "a queued card carries its queue state");
+  ok(html.indexOf("QUEUE #1") !== -1, "the card names its queue position");
+  ok(html.indexOf('data-tech="powerTech1"') === -1, "a queued tech has no second action button");
+  const banner = run("els.researchBanner.innerHTML");
+  ok(banner.indexOf("research-progress") !== -1, "the banner renders a progress bar for the active project");
+  ok(banner.indexOf("data-tech-queue-open") !== -1, "the banner offers the queue menu button");
+  ok(banner.indexOf("1 QUEUED") !== -1, "the banner counts the waiting projects");
+
+  /* One point short: the completion pass must promote the queue entry in the
+     same turn, not merely leave it waiting for the next end-turn. */
+  run("state.tech.progress['mineTech1'] = TECHS.mineTech1.cost - 1;");
+  run("state.resources.research = 1;");
+  run("investResearchStock()");
+  eq(run("hasTech('mineTech1')"), true, "the active project completes");
+  eq(run("state.tech.active"), "powerTech1", "the next queue entry starts on the same turn");
+  eq(run("getResearchQueue().length"), 0, "the promoted project leaves the queue");
+  eq(run("state.resources.research"), 0, "the leftover point is spent on the next project");
+
+  run("state.tech.queue = ['radarTech1', 'gateTech1'];");
+  eq(run("moveResearchInQueue('gateTech1', -1)"), true, "a queue row can swap up");
+  eq(run("getResearchQueue().join(',')"), "gateTech1,radarTech1", "the swap changes the order");
+  eq(run("moveResearchInQueue('gateTech1', -1)"), false, "the first row cannot move up");
+  eq(run("getResearchQueue().join(',')"), "gateTech1,radarTech1", "the refused swap leaves the order");
+  eq(run("moveResearchInQueue('radarTech1', 1)"), false, "the last row cannot move down");
+  eq(run("removeResearchFromQueue('gateTech1')"), true, "a queue row can be removed");
+  eq(run("getResearchQueue().join(',')"), "radarTech1", "the removed row is gone");
+  eq(run("removeResearchFromQueue('gateTech1')"), false, "removing a missing row is refused");
+}
+
+function testResearchChainQueue() {
+  run("freshTech()");
+  run("startResearch('mineTech1')");
+  run("startResearch('mineTech2')");
+  run("startResearch('mineTech3')");
+  eq(run("getResearchQueue().join(',')"), "mineTech2,mineTech3",
+    "a whole locked chain can be queued behind the active project");
+
+  run("state.tech.progress['mineTech1'] = TECHS.mineTech1.cost - 1;");
+  run("state.resources.research = 1;");
+  run("investResearchStock()");
+  eq(run("state.tech.active"), "mineTech2", "the first chain link starts when its prerequisite completes");
+  eq(run("getResearchQueue().join(',')"), "mineTech3", "the rest of the chain stays queued");
+
+  run("state.tech.progress['mineTech2'] = TECHS.mineTech2.cost - 1;");
+  run("state.resources.research = 1;");
+  run("investResearchStock()");
+  eq(run("state.tech.active"), "mineTech3", "the next chain link starts without another tap");
+  eq(run("getResearchQueue().length"), 0, "the chain empties as each link starts");
+}
+
+function testResearchQueueRemovalKeepsDependencies() {
+  run("freshTech()");
+  run("startResearch('mineTech1')");
+  run("startResearch('mineTech2')");
+  run("startResearch('mineTech3')");
+  eq(run("getResearchQueue().join(',')"), "mineTech2,mineTech3",
+    "the chain is queued behind the active project");
+
+  eq(run("removeResearchFromQueue('mineTech3')"), true, "a dependent row can be removed on its own");
+  eq(run("getResearchQueue().join(',')"), "mineTech2", "removing the dependent leaves its prerequisite");
+
+  eq(run("startResearch('mineTech3')"), true, "the dependent can be queued again");
+  eq(run("getResearchQueue().join(',')"), "mineTech2,mineTech3", "the chain is whole again");
+  eq(run("removeResearchFromQueue('mineTech2')"), true, "the prerequisite row can be removed");
+  eq(run("getResearchQueue().length"), 0, "its dependent is removed with it");
+  ok(run("toastMessages.join(' ').indexOf('dependent') !== -1"),
+    "the toast explains that a dependent project was removed too");
+}
+
+function testEndTurnPromotesQueue() {
+  run("freshTech()");
+  run("CONFIG.baseIncome.research = 2;");
+  run("state.stability = 100; state.events.nextTurn = 999; state.currentEvent = null;");
+  run("startResearch('mineTech1'); startResearch('powerTech1');");
+  run("state.tech.progress['mineTech1'] = TECHS.mineTech1.cost - 1; state.resources.research = 0;");
+  run("endTurn()");
+  eq(run("state.turn"), 2, "the end-turn pipeline advanced the turn");
+  eq(run("hasTech('mineTech1')"), true, "the active project completed from this turn's science");
+  eq(run("state.tech.active"), "powerTech1", "the next queue entry started in the same end-turn");
+  eq(run("state.tech.progress['powerTech1']"), 1, "the leftover science flowed into the new project");
+  eq(run("getResearchQueue().length"), 0, "the promoted project left the queue");
+  run("CONFIG.baseIncome.research = 0;");
+}
+
+function testResearchQueueSkipsLockedEntries() {
+  run("freshTech()");
+  run("grantTech('planetaryDefense')");
+  run("state.tech.queue = ['diplomacyNetwork', 'radarTech1'];");
+  run("state.tech.active = null;");
+  eq(run("startNextQueuedResearch()"), "radarTech1",
+    "a locked queue entry is skipped for the first ready one");
+  eq(run("state.tech.active"), "radarTech1", "the ready entry becomes active");
+  eq(run("getResearchQueue().join(',')"), "diplomacyNetwork",
+    "the locked entry stays in the queue instead of blocking it");
+  eq(run("techLockReason('diplomacyNetwork') !== null"), true,
+    "the exclusive partner stays locked while its rival is researched");
+}
+
+function testResearchQueueUI() {
+  run("freshTech()");
+  run("state.tech.progress['mineTech1'] = 5;");
+  run("startResearch('mineTech1')");
+  run("startResearch('powerTech1')");
+  eq(run("getResearchEtaText('mineTech1', 2)"), "~7 TURNS LEFT",
+    "the ETA divides the remaining points by the science rate");
+  run("state.resources.research = 13;");
+  eq(run("getResearchEtaText('mineTech1', 2)"), "READY NEXT TURN",
+    "a banked stockpile that covers the project reads as ready next turn");
+  run("state.resources.research = 12;");
+  eq(run("getResearchEtaText('mineTech1', 0)"), "NO SCIENCE INCOME",
+    "a short stockpile with no income reads as no science income");
+  run("state.resources.research = 0;");
+  const sheet = run("researchQueueSheetHTML()");
+  ok(sheet.indexOf("ACTIVE PROJECT") !== -1, "the queue menu names the active section");
+  ok(sheet.indexOf("Deep Core Drilling I") !== -1, "the queue menu lists the active project");
+  ok(sheet.indexOf("28%") !== -1, "the active project reports its progress percent");
+  ok(sheet.indexOf('data-tech-queue-up="powerTech1"') !== -1, "a queue row has a move-up control");
+  ok(sheet.indexOf('data-tech-queue-down="powerTech1"') !== -1, "a queue row has a move-down control");
+  ok(sheet.indexOf('data-tech-queue-remove="powerTech1"') !== -1, "a queue row has a remove control");
+  ok(sheet.indexOf('data-tech-queue-add="labTech1"') !== -1, "the add list offers a ready tech");
+  ok(sheet.indexOf('data-tech-queue-add="mineTech2"') !== -1,
+    "the add list offers the next link of a chain whose prerequisite is active");
+  ok(sheet.indexOf('data-tech-queue-add="mineTech3"') === -1,
+    "the add list stops before a chain link whose prerequisite is neither active nor queued");
+  ok(sheet.indexOf("No other technology is ready.") === -1, "the add list is populated");
+
+  const lockedCard = run("techCardHTML('mineTech2')");
+  ok(lockedCard.indexOf('data-tech="mineTech2"') !== -1, "a locked card with an active prerequisite offers the queue action");
+  ok(lockedCard.indexOf(">QUEUE<") !== -1, "the locked card's action is labelled QUEUE");
+  ok(lockedCard.indexOf("disabled>LOCKED") === -1, "the locked card no longer has a dead button");
+
+  const blockedCard = run("techCardHTML('mineTech3')");
+  ok(blockedCard.indexOf('data-tech="mineTech3"') === -1,
+    "a card whose prerequisite is neither done nor queued has no active queue action");
+  ok(blockedCard.indexOf(">QUEUE<") !== -1, "the blocked action is still labelled QUEUE");
+  ok(blockedCard.indexOf("disabled>QUEUE<") !== -1 || blockedCard.indexOf(" disabled") !== -1,
+    "the blocked queue action is disabled");
+  eq(run("canAddResearchToQueue('mineTech3')"), false,
+    "the blocked chain link cannot be added to the queue");
+  eq(run("startResearch('mineTech3')"), undefined,
+    "the blocked chain link is refused even if the action is forced");
+  eq(run("getResearchQueue().join(',')"), "powerTech1",
+    "the refused chain link does not enter the queue");
+
+  run("startResearch('mineTech2')");
+  const chainedSheet = run("researchQueueSheetHTML()");
+  ok(chainedSheet.indexOf('data-tech-queue-add="mineTech3"') !== -1,
+    "the next chain link appears once its prerequisite is queued");
+  eq(run("getResearchQueue().join(',')"), "powerTech1,mineTech2",
+    "the queue keeps the chain in dependency order");
+
+  eq(run("startResearch('mineTech3')"), true, "the next chain link queues after its prerequisite");
+  eq(run("getResearchQueue().join(',')"), "powerTech1,mineTech2,mineTech3",
+    "the chain stays in order at the back of the queue");
+  const queuedBeforeSwap = run("getResearchQueue().join(',')");
+  eq(run("canMoveResearchInQueue('mineTech3', -1)"), false,
+    "Deep Core Drilling III cannot move above its prerequisite");
+  eq(run("canMoveResearchInQueue('mineTech2', 1)"), false,
+    "Deep Core Drilling II cannot move below its dependent");
+  eq(run("moveResearchInQueue('mineTech3', -1)"), false,
+    "the blocked swap is refused");
+  eq(run("getResearchQueue().join(',')"), queuedBeforeSwap,
+    "the refused swap leaves the queue order unchanged");
+  eq(run("canMoveResearchInQueue('mineTech2', -1)"), true,
+    "a swap that keeps every prerequisite earlier remains allowed");
+
+  run("renderTechView()");
+  const banner = run("els.researchBanner.innerHTML");
+  ok(banner.indexOf("28%") !== -1, "the banner reports the same progress percent");
+  ok(banner.indexOf("research-progress-track") !== -1, "the banner draws the wide progress track");
+  ok(banner.indexOf("0 QUEUED") === -1, "the banner does not hide the waiting project");
+}
+
+function testIdleResearchWarning() {
+  run("freshTech()");
+  eq(run("hasIdleResearchWarning()"), false, "no science income means no warning");
+  run("CONFIG.baseIncome.research = 2;");
+  eq(run("hasIdleResearchWarning()"), true, "idle with science income raises the warning");
+  run("startResearch('mineTech1')");
+  eq(run("hasIdleResearchWarning()"), false, "an active project clears the warning");
+  run("state.tech.active = null;");
+  run("state.tech.queue = ['mineTech1'];");
+  eq(run("hasIdleResearchWarning()"), true, "a queued but unstarted project still warns");
+  run("CONFIG.baseIncome.research = 0;");
+  eq(run("hasIdleResearchWarning()"), false, "the warning follows the live science income");
+  run("state.phase = 'ended'; CONFIG.baseIncome.research = 2;");
+  eq(run("hasIdleResearchWarning()"), false, "an ended run does not warn");
+  run("CONFIG.baseIncome.research = 0; state.phase = 'actions';");
+}
+
 /* ---------- run ---------- */
 
 testCatalogue();
@@ -976,6 +1199,13 @@ testRadarTechs();
 testGateOps();
 testTradeRoutes();
 testTechGating();
+testResearchQueue();
+testResearchChainQueue();
+testResearchQueueRemovalKeepsDependencies();
+testEndTurnPromotesQueue();
+testResearchQueueSkipsLockedEntries();
+testResearchQueueUI();
+testIdleResearchWarning();
 testTechViewUI();
 testColonyRefitUI();
 testShipYardUI();

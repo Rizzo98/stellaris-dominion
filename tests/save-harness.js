@@ -179,6 +179,7 @@ function testSnapshotRoundTrip() {
     "state.tech.progress[TECH_ORDER[0]] = TECHS[TECH_ORDER[0]].cost;" +
     "state.tech.active = TECH_ORDER[1];" +
     "state.tech.progress[TECH_ORDER[1]] = 3;" +
+    "state.tech.queue = [TECH_ORDER[2], TECH_ORDER[3]];" +
     "state.shipSerial = 9;" +
     "markHexExplored(1, 1, 'sec-core');" +
     "getSector('sec-core').economy.energy = 21;" +
@@ -257,6 +258,8 @@ function testSnapshotRoundTrip() {
   eq(restored.phase, "actions", "the restored run is ready for actions");
   eq(restored.ui.activeTab, "tech", "the open tab is restored");
   eq(restored.ui.techCategory, "military", "the open tech category is restored");
+  eq(restored.tech.queue.join(","), [run("TECH_ORDER[2]"), run("TECH_ORDER[3]")].join(","),
+    "the research queue survives in order");
   eq(restored.ui.mapMode, "sector", "the sector map reopens on the same sector");
   eq(restored.ui.mapLayers.charted, true, "layer preferences are restored");
   eq(restored.rng.getState(), raw.rngStreams.events, "the event stream resumes at the saved position");
@@ -445,6 +448,39 @@ function testTurnContinuation() {
   eq(run("state.turn"), 4, "the restored run advanced from turn 3 to turn 4");
 }
 
+/* ---------- research queue normalisation ---------- */
+
+function testResearchQueueRestore() {
+  reset("militarist");
+  run("state.tech.done.push(TECH_ORDER[0]);" +
+    "state.tech.active = TECH_ORDER[1];" +
+    "state.tech.queue = [TECH_ORDER[2], TECH_ORDER[2], 'not-a-tech', TECH_ORDER[0], TECH_ORDER[1], TECH_ORDER[3]];");
+  const restored = restoreFromText(snapshotText());
+  eq(restored.tech.queue.join(","), [run("TECH_ORDER[2]"), run("TECH_ORDER[3]")].join(","),
+    "restore drops duplicate, unknown, completed and active queue entries");
+
+  const raw = JSON.parse(snapshotText());
+  delete raw.state.tech.queue;
+  context.__legacyQueueSave = raw;
+  run("state = restoreSaveSnapshot(__legacyQueueSave); state.phase = 'actions';");
+  ok(Array.isArray(run("state.tech.queue")), "an older save gets a queue array");
+  eq(run("state.tech.queue.length"), 0, "an older save opens with an empty queue");
+}
+
+function testResearchQueueDependencyRestore() {
+  reset("militarist");
+  run("state.tech.done = []; state.tech.active = 'mineTech1';" +
+    "state.tech.queue = ['mineTech3', 'mineTech2'];");
+  let restored = restoreFromText(snapshotText());
+  eq(restored.tech.queue.join(","), "mineTech2,mineTech3",
+    "a saved out-of-order chain is rebuilt in dependency order");
+
+  run("state.tech.active = null; state.tech.queue = ['mineTech3'];");
+  restored = restoreFromText(snapshotText());
+  eq(restored.tech.queue.length, 0,
+    "a queued tech whose prerequisite is neither done nor active is dropped");
+}
+
 /* ---------- v3 population migration ---------- */
 
 function testLegacyPopulationMigration() {
@@ -485,6 +521,8 @@ testEventPhaseRestore();
 testTransientUiReset();
 testValidation();
 testMetadataAndFileName();
+testResearchQueueRestore();
+testResearchQueueDependencyRestore();
 testLegacyPopulationMigration();
 testTurnContinuation();
 

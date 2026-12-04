@@ -173,6 +173,12 @@ function bindEvents() {
     startResearch(button.getAttribute("data-tech"));
   });
 
+  // The research banner button opens the dedicated queue menu.
+  els.researchBanner.addEventListener("click", function (event) {
+    if (!event.target.closest("[data-tech-queue-open]")) return;
+    openResearchQueueSheet();
+  });
+
   // Empire tab: rival dossiers + planet list.
   function handleEmpireClick(event) {
     const rivalButton = event.target.closest("[data-rival-sheet]");
@@ -374,6 +380,26 @@ function bindEvents() {
 
   // Build sheet actions.
   els.sheetBody.addEventListener("click", function (event) {
+    const queueAdd = event.target.closest("[data-tech-queue-add]");
+    if (queueAdd && state.ui.sheet && state.ui.sheet.kind === "research-queue") {
+      startResearch(queueAdd.getAttribute("data-tech-queue-add"));
+      return;
+    }
+    const queueRemove = event.target.closest("[data-tech-queue-remove]");
+    if (queueRemove && state.ui.sheet && state.ui.sheet.kind === "research-queue") {
+      removeResearchFromQueue(queueRemove.getAttribute("data-tech-queue-remove"));
+      return;
+    }
+    const queueUp = event.target.closest("[data-tech-queue-up]");
+    if (queueUp && state.ui.sheet && state.ui.sheet.kind === "research-queue") {
+      moveResearchInQueue(queueUp.getAttribute("data-tech-queue-up"), -1);
+      return;
+    }
+    const queueDown = event.target.closest("[data-tech-queue-down]");
+    if (queueDown && state.ui.sheet && state.ui.sheet.kind === "research-queue") {
+      moveResearchInQueue(queueDown.getAttribute("data-tech-queue-down"), 1);
+      return;
+    }
     const jumpButton = event.target.closest("[data-jump-sector]");
     if (jumpButton && state.ui.sheet && state.ui.sheet.kind === "gate-jump") {
       if (!jumpButton.disabled) {

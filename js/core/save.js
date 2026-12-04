@@ -364,6 +364,7 @@ function normalizeRestoredState(game) {
   game.events = Object.assign(createEventState(), game.events || {});
   game.tech = Object.assign({
     active: null,
+    queue: [],
     progress: {},
     done: [],
     exclusiveChoice: null
@@ -374,6 +375,13 @@ function normalizeRestoredState(game) {
   });
   if (!Array.isArray(game.tech.done)) game.tech.done = [];
   if (game.tech.active && !TECHS[game.tech.active]) game.tech.active = null;
+  /* A queue is optional in older saves. Rebuild it in dependency order and
+     drop unknown, duplicate, completed, active or unsatisfiable entries. */
+  game.tech.queue = normalizeResearchQueueOrder(
+    game.tech.queue,
+    game.tech.done,
+    game.tech.active
+  );
   game.military = Object.assign(createMilitaryState(game.galaxy.seed), game.military || {});
   delete game.military.rng;
   if (!Array.isArray(game.military.log)) game.military.log = [];

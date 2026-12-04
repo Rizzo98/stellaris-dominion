@@ -1999,3 +1999,148 @@ function planetDetailsHTML(system) {
   parts.push('<p class="sheet-note">Local production above is before empire modifiers and only includes staffed work. Completed buildings pay their energy upkeep even without workers, and that upkeep is charged to this sector. Population maintenance is resolved first: the colony buys the energy its percentage share covers from this ledger, while housing comes from completed population buildings. Infrastructure upkeep is paid from what is left. Energy and minerals stay local; research and influence go to the empire stockpile. Open the population card on the colony screen to change energy maintenance and build population blocks; open the production card to pin crews, place specialists and change auto substitution.</p>');
   return parts.join("");
 }
+
+/* ---------- research queue ---------- */
+
+/* The queue sheet owns everything the TECH tab only summarises: the active
+   project with its progress, the ordered waiting list and a one-tap add list
+   of every currently unlocked technology. */
+function researchQueueSheetHTML() {
+  const queue = getResearchQueue();
+  const activeId = state.tech.active;
+  const activeTech = activeId ? TECHS[activeId] : null;
+  const econ = getEconomy();
+  const income = econ.income.research;
+  const addable = getAddableResearchIds();
+  const parts = [];
+
+  parts.push(
+    '<div class="sheet-summary research-queue-summary">' +
+      '<span class="big-icon" aria-hidden="true">🧪</span>' +
+      '<span class="big-value">' + queue.length + "</span>" +
+      '<span class="big-delta">QUEUED · 🔬 ' + state.resources.research +
+        " · " + formatSigned(income) + "/TURN</span>" +
+    "</div>"
+  );
+
+  parts.push('<div class="sheet-section"><h3>ACTIVE PROJECT</h3>');
+  if (activeTech) {
+    const info = getResearchProgressInfo(activeTech.id);
+    parts.push(
+      '<div class="research-active-card">' +
+        '<div class="research-active-head">' +
+          '<span class="research-active-emoji" aria-hidden="true">' + activeTech.emoji + "</span>" +
+          '<span class="research-active-name">' + activeTech.name + "</span>" +
+          '<span class="tech-state active">ACTIVE</span>' +
+        "</div>" +
+        '<div class="tech-progress">' +
+          '<div class="tech-progress-head">' +
+            '<span>PROGRESS · <b>' + Math.round(info.percent) + "%</b></span>" +
+            '<span><b>' + info.progress + "</b> / " + activeTech.cost + " 🔬</span>" +
+          "</div>" +
+          '<div class="progress-track research-progress-track">' +
+            '<div class="progress-fill" style="width:' + info.percent.toFixed(1) + '%"></div>' +
+          "</div>" +
+        "</div>" +
+        '<div class="research-active-meta">' +
+          "<span>" + getResearchEtaText(activeTech.id, income) + "</span>" +
+          "<span>⚡ " + getTechEnergyUpkeep(activeTech.id) + " / TURN</span>" +
+        "</div>" +
+      "</div>"
+    );
+  } else {
+    parts.push(
+      '<p class="queue-empty">No project is running. ' +
+        (queue.length
+          ? "The queue is waiting for a prerequisite to unlock."
+          : "Pick a technology below or on the TECH tab to begin.") +
+      "</p>"
+    );
+  }
+  parts.push("</div>");
+
+  parts.push('<div class="sheet-section"><h3>WAITING QUEUE · ' + queue.length + "</h3>");
+  if (!queue.length) {
+    parts.push('<p class="queue-empty">Nothing is waiting. A finished project leaves the directorate idle until you choose another; the TECH tab icon turns orange when science is accumulating with no project running.</p>');
+  } else {
+    parts.push('<div class="research-queue-list">' +
+      queue.map(function (id, index) { return researchQueueRowHTML(id, index, queue.length); }).join("") +
+    "</div>");
+    parts.push('<p class="queue-note">Use ↑ and ↓ to swap a project with its neighbour. A row cannot move above a prerequisite it still needs, and removing a prerequisite also removes the queued projects that depend on it. The first ready entry starts on the turn the active project completes.</p>');
+  }
+  parts.push("</div>");
+
+  parts.push('<div class="sheet-section"><h3>ADD RESEARCH</h3>');
+  if (!addable.length) {
+    parts.push('<p class="queue-empty">No other technology is ready. Finish or queue a prerequisite and the next level appears here.</p>');
+  } else {
+    TECH_CATEGORIES.forEach(function (category) {
+      const ids = addable.filter(function (id) { return TECHS[id].category === category.id; });
+      if (!ids.length) return;
+      parts.push(
+        '<div class="research-add-group">' +
+          '<div class="research-add-group-head">' + category.emoji + " " + category.label + "</div>" +
+          ids.map(researchQueueAddRowHTML).join("") +
+        "</div>"
+      );
+    });
+    parts.push('<p class="queue-note">The list offers a technology only when its prerequisites are complete or already active/queued before it. A waiting entry starts automatically when its prerequisite completes.</p>');
+  }
+  parts.push("</div>");
+
+  parts.push('<p class="sheet-note">Clicking a ready technology card on the TECH tab also adds it here; with no project running it starts at once. A card whose prerequisite is active or queued can be queued too, but a card missing its prerequisite keeps QUEUE disabled. The active project draws its energy upkeep from the capital sector every turn, and every point of science produced goes into it before the next queue entry is touched.</p>');
+  return parts.join("");
+}
+
+function researchQueueRowHTML(id, index, total) {
+  const tech = TECHS[id];
+  if (!tech) return "";
+  const info = getResearchProgressInfo(id);
+  const lockReason = techLockReason(id);
+  const category = TECH_CATEGORIES.find(function (entry) { return entry.id === tech.category; });
+  const categoryLabel = category ? category.label : (tech.category || "").toUpperCase();
+  return (
+    '<div class="research-queue-row' + (lockReason ? " locked" : "") + '">' +
+      '<span class="research-queue-index" aria-hidden="true">' + (index + 1) + "</span>" +
+      '<span class="research-queue-main">' +
+        '<span class="research-queue-name">' + tech.emoji + " " + tech.name + "</span>" +
+        '<span class="research-queue-meta">' + tech.cost + " 🔬 · " + categoryLabel +
+          (lockReason ? " · WAITING" : "") + "</span>" +
+        (info.progress > 0
+          ? '<span class="research-queue-track"><span style="width:' + info.percent.toFixed(1) + '%"></span></span>'
+          : "") +
+        (lockReason ? '<span class="research-queue-lock">🔒 ' + lockReason + "</span>" : "") +
+      "</span>" +
+      '<span class="research-queue-actions">' +
+        '<button class="research-queue-btn" type="button" data-tech-queue-up="' + id + '"' +
+          ' aria-label="Move ' + tech.name + ' up" title="Move up"' +
+          (canMoveResearchInQueue(id, -1) ? "" : " disabled") + ">↑</button>" +
+        '<button class="research-queue-btn" type="button" data-tech-queue-down="' + id + '"' +
+          ' aria-label="Move ' + tech.name + ' down" title="Move down"' +
+          (canMoveResearchInQueue(id, 1) ? "" : " disabled") + ">↓</button>" +
+        '<button class="research-queue-btn remove" type="button" data-tech-queue-remove="' + id + '"' +
+          ' aria-label="Remove ' + tech.name + ' from the queue" title="Remove">×</button>' +
+      "</span>" +
+    "</div>"
+  );
+}
+
+function researchQueueAddRowHTML(id) {
+  const tech = TECHS[id];
+  if (!tech) return "";
+  const category = TECH_CATEGORIES.find(function (entry) { return entry.id === tech.category; });
+  const lockReason = techLockReason(id);
+  return (
+    '<button class="research-add-row' + (lockReason ? " waiting" : "") + '" type="button" data-tech-queue-add="' + id + '"' +
+      ' aria-label="Add ' + tech.name + ' to the research queue">' +
+      '<span class="research-add-emoji" aria-hidden="true">' + tech.emoji + "</span>" +
+      '<span class="research-add-main">' +
+        '<span class="research-add-name">' + tech.name + "</span>" +
+        '<span class="research-add-meta">' + tech.cost + " 🔬 · " +
+          (category ? category.label : "TECHNOLOGY") + (lockReason ? " · LOCKED UNTIL PREREQUISITE" : "") + "</span>" +
+      "</span>" +
+      '<span class="research-add-action' + (lockReason ? " waiting" : "") + '">' +
+        (lockReason ? "+ WAIT" : "+ ADD") + "</span>" +
+    "</button>"
+  );
+}

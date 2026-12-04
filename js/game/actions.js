@@ -752,27 +752,207 @@ function buildShipAtSpaceport(typeId) {
   toast(type.name + " laid down. " + (buildTime === 1 ? "Ready next turn." : "Ready in " + buildTime + " turns."));
 }
 
-function investResearchStock() {
-  if (!state.tech.active) return;
-  const id = state.tech.active;
+/* ---------- research queue ---------- */
+
+/* The queue is the list of projects waiting behind the active one, kept in
+   dependency order: a technology may join only if every direct prerequisite
+   is already researched, currently running, or queued before it. Promotions
+   still scan for the first ready entry, so a transiently locked row never
+   blocks a ready one from an older save. */
+function getResearchQueue() {
+  if (!state || !state.tech) return [];
+  if (!Array.isArray(state.tech.queue)) state.tech.queue = [];
+  return state.tech.queue;
+}
+
+function getQueuedResearchIndex(id) {
+  return getResearchQueue().indexOf(id);
+}
+
+function isTechQueued(id) {
+  return getQueuedResearchIndex(id) !== -1;
+}
+
+/* The missing direct prerequisites for an append, in tech names, for the
+   disabled card's tooltip. */
+function getMissingQueuePrerequisiteNames(id) {
+  if (!state || !state.tech) return [];
+  return getMissingTechQueuePrerequisites(
+    id,
+    state.tech.done,
+    state.tech.active,
+    getResearchQueue()
+  ).map(function (requiredId) {
+    return TECHS[requiredId] ? TECHS[requiredId].name : requiredId;
+  });
+}
+
+/* A technology can join at the back of the queue when it is still unbuilt, is
+   not running or already waiting, is not permanently exclusive-locked, and
+   every prerequisite is done, active or already queued. The proposed queue is
+   validated as a whole so a hand-edited or legacy order cannot be extended
+   with an entry that would put a dependent before its prerequisite. */
+function canAddResearchToQueue(id) {
+  if (!state || !state.tech || !TECHS[id]) return false;
+  if (hasTech(id) || state.tech.active === id || isTechQueued(id)) return false;
+  if (isTechExclusiveLocked(id)) return false;
+  const queue = getResearchQueue();
+  if (!areTechQueuePrerequisitesMet(id, state.tech.done, state.tech.active, queue)) return false;
+  const proposed = queue.concat([id]);
+  return isResearchQueueOrderValid(proposed, state.tech.done, state.tech.active);
+}
+
+function getAddableResearchIds() {
+  return TECH_ORDER.filter(canAddResearchToQueue);
+}
+
+/* A neighbouring swap is allowed only when the resulting queue still has
+   every prerequisite before its dependents. This is what disables the up
+   arrow on Deep Core Drilling III while II sits directly above it. */
+function canMoveResearchInQueue(id, direction) {
+  if (!state || !state.tech) return false;
+  const step = direction < 0 ? -1 : 1;
+  const queue = getResearchQueue();
+  const index = queue.indexOf(id);
+  const target = index + step;
+  if (index === -1 || target < 0 || target >= queue.length) return false;
+  const proposed = queue.slice();
+  proposed[index] = proposed[target];
+  proposed[target] = id;
+  return isResearchQueueOrderValid(proposed, state.tech.done, state.tech.active);
+}
+
+/* Promote the first ready queue entry into the active slot. Returns the id it
+   started, or null when nothing can run yet. Completed or vanished entries
+   are discarded as they are encountered. */
+function startNextQueuedResearch() {
+  if (!state || !state.tech) return null;
+  if (state.tech.active) return state.tech.active;
+  const queue = getResearchQueue();
+  let chosen = -1;
+  for (let index = 0; index < queue.length; index += 1) {
+    const id = queue[index];
+    if (!TECHS[id] || hasTech(id)) {
+      queue.splice(index, 1);
+      index -= 1;
+      continue;
+    }
+    if (techLockReason(id)) continue;
+    chosen = index;
+    break;
+  }
+  if (chosen === -1) return null;
+  const id = queue.splice(chosen, 1)[0];
   const tech = TECHS[id];
-  const current = state.tech.progress[id] || 0;
-  const need = Math.max(0, tech.cost - current);
-  const available = Math.max(0, state.resources.research);
-  const spend = Math.min(need, available);
-  state.resources.research -= spend;
-  state.tech.progress[id] = current + spend;
-  if (state.tech.progress[id] >= tech.cost) {
-    completeTech(id);
+  if (tech.exclusive && !state.tech.exclusiveChoice) {
+    state.tech.exclusiveChoice = id;
+  }
+  state.tech.active = id;
+  return id;
+}
+
+function refreshResearchQueueSheet() {
+  if (typeof refreshOpenSheet !== "function") return;
+  if (state.ui.sheet && state.ui.sheet.kind === "research-queue") refreshOpenSheet();
+}
+
+/* Removing a project also removes the later queue entries that depended on
+   it. The queue therefore stays valid: a dependent can never remain queued
+   after the prerequisite it needs has been taken out. */
+function removeResearchFromQueue(id) {
+  if (state.phase !== "actions") return false;
+  const queue = getResearchQueue();
+  const index = queue.indexOf(id);
+  if (index === -1) return false;
+  const removed = queue.splice(index, 1);
+  let guard = 0;
+  let changed = true;
+  while (changed && guard < 256) {
+    guard += 1;
+    changed = false;
+    for (let row = queue.length - 1; row >= 0; row -= 1) {
+      if (areTechQueuePrerequisitesMet(queue[row], state.tech.done, state.tech.active, queue.slice(0, row))) {
+        continue;
+      }
+      removed.push(queue.splice(row, 1)[0]);
+      changed = true;
+    }
+  }
+  renderAll();
+  refreshResearchQueueSheet();
+  const name = TECHS[id] ? TECHS[id].name : "the project";
+  if (removed.length > 1) {
+    toast("Removed " + name + " and " + (removed.length - 1) + " dependent " +
+      (removed.length === 2 ? "project" : "projects") + " from the research queue.");
+  } else {
+    toast("Removed " + name + " from the research queue.");
+  }
+  return true;
+}
+
+/* Swap one queue entry with its neighbour. A swap that would place a
+   technology above its prerequisite is refused, as are the boundary moves. */
+function moveResearchInQueue(id, direction) {
+  if (state.phase !== "actions") return false;
+  if (!canMoveResearchInQueue(id, direction)) return false;
+  const step = direction < 0 ? -1 : 1;
+  const queue = getResearchQueue();
+  const index = queue.indexOf(id);
+  const target = index + step;
+  queue[index] = queue[target];
+  queue[target] = id;
+  renderAll();
+  refreshResearchQueueSheet();
+  return true;
+}
+
+/* Research stock flows into the active project. When that project completes,
+   the next ready queue entry starts immediately and receives any points left
+   over in the same turn. The loop is bounded because each pass either spends
+   points, starts a project or completes one. */
+function investResearchStock() {
+  let guard = 0;
+  while (guard < 256) {
+    guard += 1;
+    if (state.phase === "ended") return;
+    if (!state.tech.active) {
+      if (!startNextQueuedResearch()) return;
+    }
+    const id = state.tech.active;
+    const tech = TECHS[id];
+    if (!tech || hasTech(id)) {
+      state.tech.active = null;
+      continue;
+    }
+    const current = state.tech.progress[id] || 0;
+    const need = Math.max(0, tech.cost - current);
+    if (need <= 0) {
+      completeTech(id);
+      continue;
+    }
+    const available = Math.max(0, state.resources.research || 0);
+    if (available <= 0) return;
+    const spend = Math.min(need, available);
+    state.resources.research -= spend;
+    state.tech.progress[id] = current + spend;
+    if (state.tech.progress[id] >= tech.cost) {
+      completeTech(id);
+      continue;
+    }
+    return;
   }
 }
 
 function completeTech(id) {
   if (hasTech(id)) return;
   const tech = TECHS[id];
+  if (!tech) return;
   state.tech.progress[id] = tech.cost;
   state.tech.done.push(id);
   if (state.tech.active === id) state.tech.active = null;
+  const queue = getResearchQueue();
+  const queuedIndex = queue.indexOf(id);
+  if (queuedIndex !== -1) queue.splice(queuedIndex, 1);
   if (tech.exclusive && !state.tech.exclusiveChoice) state.tech.exclusiveChoice = id;
   /* Strongholds are static platforms, so a hull tech bolts its new plating on
      immediately instead of leaving every standing platform looking damaged.
@@ -791,23 +971,52 @@ function completeTech(id) {
   toast("Researched: " + tech.name + ".");
 }
 
+/* The card action. With no project running the technology starts at once and
+   spends the banked stock; otherwise it joins the queue. A click therefore
+   always means "work on this next", whether the directorate is idle or busy. */
 function startResearch(id) {
   if (state.phase !== "actions") return;
   const tech = TECHS[id];
   if (!tech || hasTech(id)) return;
+  if (state.tech.active === id) {
+    toast("Already researching " + tech.name + ".");
+    return;
+  }
+  if (isTechQueued(id)) {
+    toast(tech.name + " is already queued.");
+    return;
+  }
   const lockReason = techLockReason(id);
-  if (lockReason) {
+  /* A prerequisite lock is temporary and can be queued in advance; the
+     exclusive A/B choice is permanent, so that partner is refused outright. */
+  if (isTechExclusiveLocked(id)) {
     toast(lockReason);
     return;
   }
-  if (tech.exclusive && !state.tech.exclusiveChoice) {
-    state.tech.exclusiveChoice = id;
+  if (!canAddResearchToQueue(id)) {
+    const missing = getMissingQueuePrerequisiteNames(id);
+    if (missing.length) {
+      toast(missing.join(", ") + " must be completed or queued before " + tech.name + ".");
+    } else {
+      toast(techLockReason(id) || "That research cannot join the queue yet.");
+    }
+    renderAll();
+    refreshResearchQueueSheet();
+    return;
   }
-  state.tech.active = id;
-  investResearchStock();
+  const wasIdle = !state.tech.active;
+  getResearchQueue().push(id);
+  if (wasIdle) investResearchStock();
   if (state.phase === "ended") return;
   renderAll();
-  if (!hasTech(id)) {
+  refreshResearchQueueSheet();
+  if (hasTech(id)) return;
+  if (state.tech.active === id) {
     toast("Research focus: " + tech.name + ".");
+  } else if (lockReason) {
+    toast(tech.name + " queued — " + lockReason + ".");
+  } else {
+    toast(tech.name + " queued at #" + (getQueuedResearchIndex(id) + 1) + ".");
   }
+  return true;
 }

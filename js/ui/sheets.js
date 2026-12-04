@@ -149,6 +149,19 @@ function openEventDeckSheet() {
   });
 }
 
+/* The research queue is its own menu: the active project's progress, the
+   ordered waiting list and a one-tap add list. The banner button and every
+   queued card action repaint it in place through refreshOpenSheet(). */
+function openResearchQueueSheet() {
+  if (state.phase !== "actions") return;
+  showSheet({
+    kind: "research-queue",
+    kicker: "RESEARCH DIRECTORATE · TURN " + state.turn,
+    title: "Research queue",
+    body: researchQueueSheetHTML()
+  });
+}
+
 /* The run archive: browser quick-save plus portable JSON save files. The
    same sheet is the only load entry once a run is already open. */
 function openSaveSheet() {
@@ -282,6 +295,8 @@ function refreshOpenSheet(options) {
     body = productionBuildingsSheetHTML(system);
   } else if (sheet.kind === "building") {
     body = buildingDetailSheetHTML(system, sheet.slotIndex);
+  } else if (sheet.kind === "research-queue") {
+    body = researchQueueSheetHTML();
   } else {
     return;
   }

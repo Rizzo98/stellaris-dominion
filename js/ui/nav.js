@@ -2,10 +2,33 @@
    NAV — tab switching and view visibility
    ============================================================ */
 
+/* The TECH tab warns while science is produced but nothing is researching.
+   The active project clears it immediately; an idle directorate with no
+   science income stays quiet because the stockpile is not growing. */
+function hasIdleResearchWarning() {
+  if (!state || !state.tech) return false;
+  if (state.phase === "start" || state.phase === "ended") return false;
+  if (state.tech.active) return false;
+  return getEconomy().income.research > 0;
+}
+
 function renderNav() {
+  const idleResearch = hasIdleResearchWarning();
   document.querySelectorAll(".nav-tab[data-tab]").forEach(function (button) {
-    button.classList.toggle("active", button.getAttribute("data-tab") === state.ui.activeTab);
-    button.setAttribute("aria-current", button.getAttribute("data-tab") === state.ui.activeTab ? "page" : "false");
+    const tab = button.getAttribute("data-tab");
+    button.classList.toggle("active", tab === state.ui.activeTab);
+    button.setAttribute("aria-current", tab === state.ui.activeTab ? "page" : "false");
+    if (tab === "tech") {
+      button.classList.toggle("research-alert", idleResearch);
+      button.setAttribute("aria-label", idleResearch
+        ? "Tech — no research running, science is accumulating"
+        : "Tech");
+      if (idleResearch) {
+        button.setAttribute("title", "No research is running and science is accumulating. Open TECH to start or queue a project.");
+      } else {
+        button.removeAttribute("title");
+      }
+    }
   });
 
   ["map", "tech", "empire"].forEach(function (tab) {

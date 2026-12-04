@@ -183,6 +183,10 @@ function createInitialState(ethicId) {
     shipSerial: startingFleet.length,
     tech: {
       active: null,
+      /* Projects waiting behind the active one. The first entry whose
+         prerequisites are met starts on the same turn the previous project
+         completes; locked entries wait in place instead of blocking the queue. */
+      queue: [],
       progress: TECH_ORDER.reduce(function (map, id) {
         map[id] = 0;
         return map;

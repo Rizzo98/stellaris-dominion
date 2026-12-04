@@ -313,6 +313,33 @@
   background:rgba(52,44,24,.3);
 }
 .research-banner .banner-note{font-size:10px;line-height:1.45;color:var(--muted)}
+.research-banner .research-progress{
+  display:flex;flex-direction:column;gap:4px;
+  border:1px solid rgba(124,184,255,.18);border-radius:9px;
+  padding:7px 8px;background:rgba(12,24,39,.55);
+}
+.research-progress-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-family:var(--mono);font-size:7px;letter-spacing:.05em;color:var(--faint)}
+.research-progress-head b{color:var(--text);font-weight:750}
+.progress-track.research-progress-track{height:8px;background:#16273a}
+.research-progress-foot{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-family:var(--mono);font-size:6.6px;letter-spacing:.035em;color:var(--faint)}
+.research-progress-foot span:first-child{color:var(--cyan)}
+.tech-queue-btn{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  min-height:38px;border:1px solid rgba(124,184,255,.3);border-radius:9px;
+  padding:8px 10px;background:rgba(24,44,67,.55);
+  font-family:var(--mono);font-size:7.5px;font-weight:750;letter-spacing:.07em;color:var(--blue);
+}
+.tech-queue-btn:active{transform:scale(.99)}
+.tech-queue-label{display:inline-flex;align-items:center;gap:5px}
+.tech-queue-count{
+  font-size:6.6px;letter-spacing:.04em;color:var(--muted);
+  border:1px solid var(--line-bright);border-radius:999px;padding:2px 6px;
+  background:rgba(10,20,32,.6);
+}
+.tech-card.queued{border-color:rgba(244,201,107,.3);background:linear-gradient(150deg,rgba(43,38,23,.5),rgba(12,22,36,.9))}
+.tech-state.queued{color:var(--gold);border-color:rgba(244,201,107,.3)}
+.tech-button.queued{background:rgba(52,44,24,.5);border-color:rgba(244,201,107,.28);color:var(--gold)}
+.tech-button.queue-locked{background:rgba(52,44,24,.35);border-color:rgba(244,201,107,.24);color:var(--gold)}
 .tech-list{display:flex;flex-direction:column;gap:8px}
 .tech-card{
   border:1px solid var(--line);border-radius:13px;
@@ -322,7 +349,7 @@
 }
 .tech-card.active{border-color:rgba(124,184,255,.48);background:linear-gradient(150deg,rgba(23,48,71,.7),rgba(12,22,36,.9))}
 .tech-card.done{border-color:rgba(103,232,213,.26);background:rgba(15,34,33,.38)}
-.tech-card.locked{opacity:.62}
+.tech-card.locked{opacity:.78}
 .tech-head{display:flex;align-items:flex-start;gap:8px}
 .tech-emoji{font-size:19px;line-height:1.15;flex:0 0 auto}
 .tech-title-wrap{min-width:0;flex:1 1 auto;display:flex;flex-direction:column;gap:2px}
