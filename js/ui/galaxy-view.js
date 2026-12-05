@@ -18,6 +18,55 @@ function galaxyRingArcPath(fromSector, toSector) {
     " 0 0 1 " + to.x.toFixed(2) + " " + to.y.toFixed(2);
 }
 
+/* A claimed sector wears a ring in its owners' colours. A sector can hold
+   colonies of more than one empire (the player may settle an unowned system
+   inside a rival's sector), so every owner gets an arc sized by its share of
+   the colonies. A single owner draws one uninterrupted ring. */
+function galaxyClaimRing(pos, owners) {
+  if (!owners || !owners.length) return "";
+  const radius = 19.3;
+  const cx = pos.x.toFixed(2);
+  const cy = pos.y.toFixed(2);
+  if (owners.length === 1) {
+    return '<circle class="node-claim" cx="' + cx + '" cy="' + cy + '" r="' + radius +
+      '" stroke="' + owners[0].empire.color + '"></circle>';
+  }
+  const total = owners.reduce(function (sum, owner) { return sum + owner.colonies; }, 0) || 1;
+  const circumference = 2 * Math.PI * radius;
+  let share = 0;
+  return owners.map(function (owner) {
+    const start = -90 + share * 360;
+    share += owner.colonies / total;
+    const length = Math.max(1.2, (circumference * owner.colonies) / total - 1.4);
+    return '<circle class="node-claim segment" cx="' + cx + '" cy="' + cy + '" r="' + radius +
+      '" stroke="' + owner.empire.color +
+      '" stroke-dasharray="' + length.toFixed(2) + " " + (circumference - length).toFixed(2) +
+      '" transform="rotate(' + start.toFixed(2) + " " + cx + " " + cy + ')"></circle>';
+  }).join("");
+}
+
+/* The legend only names colony owners the player has charted: the map fog
+   must not leak an empire colour through the key. */
+function renderGalaxyColonyLegend() {
+  if (!els.galaxyColonyLegend) return;
+  const owners = getKnownColonyOwners();
+  if (!owners.length) {
+    els.galaxyColonyLegend.innerHTML = "";
+    return;
+  }
+  els.galaxyColonyLegend.innerHTML = '<span class="legend-item legend-colony-label">CLAIM</span>' +
+    owners.map(function (owner) {
+      const you = owner.empire.id === "player";
+      const name = you ? "YOU" : owner.empire.short.toUpperCase();
+      const title = (you ? "Your empire" : owner.empire.name) + " · " +
+        owner.colonies + (owner.colonies === 1 ? " colony" : " colonies") +
+        " in " + owner.sectors + (owner.sectors === 1 ? " sector" : " sectors");
+      return '<span class="legend-item colony-legend-item" title="' + title + '" aria-label="' + title + '">' +
+        '<span class="legend-dot colony-swatch" style="--swatch:' + owner.empire.color + '"></span>' + name +
+      "</span>";
+    }).join("");
+}
+
 /* ---------- galaxy layers (trade view) ---------- */
 
 function isGalaxyLayerEnabled(layerId) {
@@ -347,6 +396,9 @@ function renderGalaxy() {
     const rivalColonies = infoKnown ? getSectorRivalColonyCount(sector.id) : 0;
     const rivalVisible = infoKnown && !!(rivalPresent || rivalColonies);
     const rivalEmpire = rivalVisible ? getDominantRivalEmpire(sector.id) : null;
+    /* A claim needs a chart. An unconquered name or an uncharted neighbour
+       must not advertise which empire holds the sector. */
+    const colonyOwners = infoKnown ? getSectorColonyOwners(sector.id) : [];
     /* Power readouts — yours and any hostile power — are only published where
        a ship, colony or structure of yours is active right now. An explored
        but empty sector hides the numbers while keeping the rival flag. */
@@ -370,6 +422,12 @@ function renderGalaxy() {
     if (infoKnown) classes.push("visited");
     else classes.push("uncharted");
     if (rivalVisible) classes.push("rival");
+    if (colonyOwners.length) {
+      classes.push("claimed");
+      if (colonyOwners.some(function (owner) { return owner.empire.id === "player"; })) {
+        classes.push("claim-player");
+      }
+    }
     if (isCurrent) classes.push("current");
     else if (isNeighbor) classes.push("neighbor");
     if (isTradeCenter) classes.push("trade-center");
@@ -399,6 +457,12 @@ function renderGalaxy() {
       (infoKnown ? ", visited" : ", uncharted") +
       ", " + charted + " of " + totalHexes + " hexes charted";
     if (colonies) aria += ", " + colonies + (colonies === 1 ? " colony" : " colonies");
+    if (colonyOwners.length) {
+      aria += ", colony claim " + colonyOwners.map(function (owner) {
+        return owner.colonies + (owner.colonies === 1 ? " colony" : " colonies") +
+          " of " + (owner.empire.id === "player" ? "your empire" : owner.empire.name);
+      }).join(" and ");
+    }
     if (fleets) aria += ", " + fleets + (fleets === 1 ? " ship" : " ships");
     if (powerVisible && power) aria += ", sector power " + power;
     if (sites) aria += ", " + sites + (sites === 1 ? " survey site" : " survey sites") + " charted";
@@ -434,10 +498,15 @@ function renderGalaxy() {
     const nodeAttrs = ' data-sector="' + sector.id + '"' +
       (jumpable ? ' data-jump-sector="' + sector.id + '"' : "") +
       (jumpable || !gateJump ? ' tabindex="0" role="button"' : ' tabindex="-1" aria-disabled="true"');
-    const rivalStyle = rivalEmpire ? ' style="--rival-color:' + rivalEmpire.color + '"' : "";
+    const styleBits = [];
+    if (rivalEmpire) styleBits.push("--rival-color:" + rivalEmpire.color);
+    if (colonyOwners.length) styleBits.push("--owner-color:" + colonyOwners[0].empire.color);
+    const rivalStyle = styleBits.length ? ' style="' + styleBits.join(";") + '"' : "";
+    const claimRing = galaxyClaimRing(pos, colonyOwners);
     pieces.push(
       '<g class="' + classes.join(" ") + '"' + nodeAttrs + ' aria-label="' + aria + '"' + rivalStyle + ">" +
         '<circle class="node-halo" cx="' + pos.x + '" cy="' + pos.y + '" r="21"></circle>' +
+        claimRing +
         '<circle class="node-core" cx="' + pos.x + '" cy="' + pos.y + '" r="16"></circle>' +
         '<text class="node-icon" x="' + pos.x + '" y="' + (pos.y + 0.5) + '">' + icon + "</text>" +
         (nameKnown
@@ -463,6 +532,7 @@ function renderGalaxy() {
   });
 
   els.galaxyGraph.innerHTML = pieces.join("");
+  renderGalaxyColonyLegend();
   els.galaxySectorCount.textContent = String(galaxy.sectors.length);
   els.galaxySeed.textContent = "SEED " + galaxy.seed + " · " + galaxy.sectors.length +
     " SECTORS · " + galaxy.outerRings + (galaxy.outerRings === 1 ? " RING" : " RINGS");

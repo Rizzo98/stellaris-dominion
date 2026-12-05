@@ -787,6 +787,53 @@ function testRangedBattleReadout() {
     "two civilian hulls sharing a hex are not a battle");
 }
 
+/* Arrival grace: a hostile that entered the sector this turn holds its
+   landing hex for the turn. Patrols wait one turn before flying at it, and the
+   battle forecast must not promise an intercept that will not happen. */
+function testArrivalGrace() {
+  reset();
+  const pair = findAdjacentEmptyPair();
+  ok(!!pair, "found adjacent empty hexes for the arrival-grace test");
+  const stationKey = pair.pr + "," + pair.pc;
+  const hostileKey = pair.hr + "," + pair.hc;
+  clearSectorFleets();
+  run("(function(){ const s=getSector('sec-core'); const e=state.empires[0];" +
+    "  s.fleets['" + stationKey + "']=[createShip('corvette',{id:'arrival-a',name:'Watch',patrol:true})];" +
+    "  const rival=createShip('corvette',{id:'arrival-r',name:'Newcomer',owner:e.id});" +
+    "  rival.arrivedSectorTurn=state.turn; rival.arrivedSectorId=s.id;" +
+    "  s.rivalFleets['" + hostileKey + "']=[rival];" +
+    "})()");
+  ok(run("isShipInArrivalGrace(getRivalFleetAt(" + pair.hr + "," + pair.hc + ")[0], 'sec-core')"),
+    "the incoming hull carries an active arrival tag");
+  const arrivalReadout = run("getHexBattleReadout('sec-core'," + pair.hr + "," + pair.hc + ")");
+  ok(arrivalReadout && arrivalReadout.intercept === 1,
+    "the readout previews the patrol response that the next resolution will make");
+
+  run("resolveMilitaryTurn()");
+  eq(run("getFleetAt(" + pair.pr + "," + pair.pc + ").length"), 1,
+    "the patrol holds its station on the arrival turn");
+  eq(run("getFleetAt(" + pair.pr + "," + pair.pc + ")[0].patrolTargetKey"), undefined,
+    "the patrol stores no intercept target while the hull is arriving");
+  eq(run("getRivalFleetAt(" + pair.hr + "," + pair.hc + ")[0].hull"), 5,
+    "the arriving hostile takes no patrol fire on its first turn");
+  eq(run("getFleetAt(" + pair.pr + "," + pair.pc + ")[0].hull"), 5,
+    "the patrol takes no return fire on the arrival turn");
+
+  run("state.turn += 1;");
+  const nextReadout = run("getHexBattleReadout('sec-core'," + pair.hr + "," + pair.hc + ")");
+  ok(nextReadout && nextReadout.intercept === 1,
+    "the next turn projects the patrol intercept");
+  run("resolveMilitaryTurn()");
+  eq(run("getFleetAt(" + pair.pr + "," + pair.pc + ").length"), 0,
+    "the patrol leaves its station on the turn after arrival");
+  eq(run("getFleetAt(" + pair.hr + "," + pair.hc + ").find(function (ship) { return ship.id === 'arrival-a'; }).hull"), 3,
+    "the interceptor fights in the arrival hex on the next turn");
+  eq(run("getRivalFleetAt(" + pair.hr + "," + pair.hc + ").find(function (ship) { return ship.id === 'arrival-r'; }).hull"), 3,
+    "the arrived hostile takes the patrol's fire on the next turn");
+  ok(!run("isShipInArrivalGrace(getRivalFleetAt(" + pair.hr + "," + pair.hc + ")[0], 'sec-core')"),
+    "the arrival tag expires after its turn");
+}
+
 /* Fleet icons: a same-type fleet keeps its own hull icon, a mixed hex falls
    back to the generic ship icon, and the composition label stays deterministic. */
 function testFleetIcons() {
@@ -831,6 +878,7 @@ try {
   testRaidCountdown();
   testAiGrowth();
   testRaidMovement();
+  testArrivalGrace();
   testFleetIcons();
   testBattleReadout();
   testRangedBattleReadout();

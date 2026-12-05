@@ -468,6 +468,13 @@ function jumpFleetToSector(targetId, context) {
   const landingKey = getLandingHexFor(target, fromSector.id);
   const landingPos = parseHexKey(landingKey);
   markHexExplored(landingPos.row, landingPos.col, target.id);
+  /* The arrival turn is remembered for the same one-turn response rule the
+     rival fleets follow. The player's jump happens during a free-action turn,
+     so the next turn's patrol response is already the turn after arrival. */
+  moving.forEach(function (ship) {
+    ship.arrivedSectorTurn = state.turn;
+    ship.arrivedSectorId = target.id;
+  });
   target.fleets[landingKey] = (target.fleets[landingKey] || []).concat(moving);
 
   state.ui.activeSector = target.id;

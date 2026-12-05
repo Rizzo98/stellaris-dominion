@@ -152,6 +152,69 @@ function getEmpireForSystem(system) {
   return system && system.owner ? getEmpire(system.owner) : null;
 }
 
+function getPlayerEmpire() {
+  return PLAYER_EMPIRE;
+}
+
+/* A colony is a player-owned colonised system (no owner field) or a rival
+   system carrying an empire id. Rivals never set system.colonized, so both
+   checks are needed before a map or galaxy view may call a system a colony. */
+function isColonySystem(system) {
+  return !!system && (system.colonized === true || !!system.owner);
+}
+
+function getSystemColonyEmpire(system) {
+  if (!isColonySystem(system)) return null;
+  if (system.owner && system.owner !== "player") return getEmpire(system.owner);
+  return getPlayerEmpire();
+}
+
+/* One entry per empire holding a colony in a sector, with its colony count.
+   The player is a normal owner so the galaxy map can colour the home cluster
+   the same way it colours a rival's. The list is ordered by colony count,
+   then the player, then empire id, which keeps ring segments deterministic. */
+function getSectorColonyOwners(sectorId) {
+  const found = {};
+  if (!state || !state.systems) return [];
+  state.systems.forEach(function (system) {
+    if (system.sectorId !== sectorId || !isColonySystem(system)) return;
+    const empire = getSystemColonyEmpire(system);
+    if (!empire) return;
+    if (!found[empire.id]) found[empire.id] = { empire: empire, colonies: 0 };
+    found[empire.id].colonies += 1;
+  });
+  return Object.keys(found).map(function (id) { return found[id]; }).sort(function (a, b) {
+    if (a.colonies !== b.colonies) return b.colonies - a.colonies;
+    if (a.empire.id === "player") return -1;
+    if (b.empire.id === "player") return 1;
+    return a.empire.id.localeCompare(b.empire.id);
+  });
+}
+
+/* Every colony owner the player has actually charted. The galaxy legend uses
+   this so an uncharted rival can never leak its name or colour through the
+   legend. Player colonies are always charted by definition. */
+function getKnownColonyOwners() {
+  const found = {};
+  if (!state || !state.galaxy) return [];
+  state.galaxy.sectors.forEach(function (sector) {
+    if (!sectorHasCharts(sector)) return;
+    getSectorColonyOwners(sector.id).forEach(function (owner) {
+      if (!found[owner.empire.id]) {
+        found[owner.empire.id] = { empire: owner.empire, colonies: 0, sectors: 0 };
+      }
+      found[owner.empire.id].colonies += owner.colonies;
+      found[owner.empire.id].sectors += 1;
+    });
+  });
+  return Object.keys(found).map(function (id) { return found[id]; }).sort(function (a, b) {
+    if (a.empire.id === "player") return -1;
+    if (b.empire.id === "player") return 1;
+    if (a.empire.ring !== b.empire.ring) return a.empire.ring - b.empire.ring;
+    return a.empire.id.localeCompare(b.empire.id);
+  });
+}
+
 function getEmpireArchetype(empire) {
   if (!empire) return RIVAL_ARCHETYPES.opportunist;
   return RIVAL_ARCHETYPES[empire.archetype] || RIVAL_ARCHETYPES.opportunist;

@@ -163,6 +163,9 @@ function createContext() {
     function renderAll() { renderTopbar(); renderGalaxy(); renderMap(); }
 
     function freshFog() {
+      els.sectorMap.innerHTML = "";
+      els.galaxyGraph.innerHTML = "";
+      els.galaxyColonyLegend.innerHTML = "";
       state = createInitialState(null);
       state.phase = "actions";
       state.ethic = null;
@@ -220,10 +223,51 @@ function createContext() {
 
     function nodeMarkup(sectorId) {
       const html = els.galaxyGraph.innerHTML;
-      const start = html.indexOf('data-sector="' + sectorId + '"');
-      if (start === -1) return "";
-      const next = html.indexOf('data-sector="', start + 1);
-      return html.slice(start, next === -1 ? html.length : next);
+      const marker = html.indexOf('data-sector="' + sectorId + '"');
+      if (marker === -1) return "";
+      const start = html.lastIndexOf("<g", marker);
+      const next = html.indexOf('<g class="galaxy-node', start + 1);
+      return html.slice(start === -1 ? marker : start, next === -1 ? html.length : next);
+    }
+
+    function hexMarkup(key) {
+      const html = els.sectorMap.innerHTML;
+      const marker = html.indexOf('data-hex="' + key + '"');
+      if (marker === -1) return "";
+      const start = html.lastIndexOf("<g", marker);
+      const nextMarker = html.indexOf('data-hex="', marker + 1);
+      const end = nextMarker === -1 ? html.length : html.lastIndexOf("<g", nextMarker);
+      return html.slice(start === -1 ? marker : start, end);
+    }
+
+    function unchartedEmptyKey(sectorId) {
+      const sector = getSector(sectorId);
+      const explored = getExploredHexes(sectorId);
+      for (let row = 0; row < CONFIG.sector.rows; row += 1) {
+        for (let col = 0; col < CONFIG.sector.cols; col += 1) {
+          const key = hexKey(row, col);
+          if (explored.has(key)) continue;
+          if (getSystemAtHex(row, col, sectorId)) continue;
+          if (!sector || sector.structures[key]) continue;
+          return key;
+        }
+      }
+      return null;
+    }
+
+    function rivalWithCapital() {
+      const empire = state.empires[0];
+      const system = getSystem(empire.capitalSystemId);
+      return {
+        id: empire.id,
+        name: empire.name,
+        short: empire.short,
+        color: empire.color,
+        sectorId: empire.sectorId,
+        row: system.row,
+        col: system.col,
+        key: hexKey(system.row, system.col)
+      };
     }
 
     function lastToast() {
@@ -236,6 +280,170 @@ function createContext() {
 const context = createContext();
 function run(code) {
   return vm.runInContext(code, context);
+}
+
+/* ---------- colony claims and map colours ---------- */
+
+function testGalaxyClaims() {
+  run("freshFog(); renderGalaxy();");
+  const homeId = run("getCurrentSector().id");
+  const playerColor = run("PLAYER_EMPIRE.color");
+  const homeHtml = run("nodeMarkup(" + JSON.stringify(homeId) + ")");
+  ok(homeHtml.indexOf("node-claim") !== -1,
+    "the home sector wears the player's colony claim ring");
+  ok(homeHtml.indexOf('stroke="' + playerColor + '"') !== -1,
+    "the player claim ring uses the player colour");
+  ok(homeHtml.indexOf("claimed") !== -1,
+    "a sector with a colony carries the claimed class");
+  const playerLegend = run("els.galaxyColonyLegend.innerHTML");
+  ok(playerLegend.indexOf("YOU") !== -1, "the legend names the player's colony colour");
+  ok(playerLegend.indexOf(playerColor) !== -1, "the player's swatch uses the player colour");
+
+  const rival = run("rivalWithCapital()");
+  ok(run("nodeMarkup(" + JSON.stringify(rival.sectorId) + ").indexOf('node-claim')") === -1,
+    "an uncharted rival colony does not colour its galaxy node");
+  ok(run("nodeMarkup(" + JSON.stringify(rival.sectorId) + ").indexOf('--owner-color')") === -1,
+    "an uncharted rival colony leaks no owner colour");
+  ok(run("els.galaxyColonyLegend.innerHTML.indexOf(" + JSON.stringify(rival.short.toUpperCase()) + ")") === -1,
+    "an uncharted rival never enters the colony legend");
+
+  run("markHexExplored(" + rival.row + ", " + rival.col + ", " + JSON.stringify(rival.sectorId) + "); renderGalaxy();");
+  const rivalHtml = run("nodeMarkup(" + JSON.stringify(rival.sectorId) + ")");
+  ok(rivalHtml.indexOf("node-claim") !== -1,
+    "charting the capital colours the rival sector with its claim ring");
+  ok(rivalHtml.indexOf('stroke="' + rival.color + '"') !== -1,
+    "the rival claim ring uses that empire's colour");
+  ok(rivalHtml.indexOf("--owner-color:" + rival.color) !== -1,
+    "the rival node publishes its owner colour variable");
+  const rivalLegend = run("els.galaxyColonyLegend.innerHTML");
+  ok(rivalLegend.indexOf(rival.short.toUpperCase()) !== -1,
+    "a charted rival colony enters the colony legend");
+  ok(rivalLegend.indexOf(rival.color) !== -1,
+    "the rival legend swatch uses the empire colour");
+
+  const extra = run("(function () {" +
+    "  const system = state.systems.find(function (entry) {" +
+    "    return entry.sectorId === " + JSON.stringify(rival.sectorId) + " && !entry.owner && !entry.colonized;" +
+    "  });" +
+    "  if (!system) return null;" +
+    "  system.colonized = true;" +
+    "  return { key: hexKey(system.row, system.col) };" +
+    "})()");
+  ok(extra, "the rival sector has an unowned system for a mixed claim");
+  run("renderGalaxy();");
+  const mixedHtml = run("nodeMarkup(" + JSON.stringify(rival.sectorId) + ")");
+  eq((mixedHtml.match(/node-claim/g) || []).length, 2,
+    "a sector with two colony owners draws one claim arc per owner");
+  ok(mixedHtml.indexOf("node-claim segment") !== -1,
+    "mixed claims split the ring into segments");
+  ok(mixedHtml.indexOf('stroke="' + playerColor + '"') !== -1,
+    "the player's arc keeps the player colour");
+  ok(mixedHtml.indexOf('stroke="' + rival.color + '"') !== -1,
+    "the rival's arc keeps the empire colour");
+  const mixedLegend = run("els.galaxyColonyLegend.innerHTML");
+  ok(mixedLegend.indexOf("YOU") !== -1 && mixedLegend.indexOf(rival.short.toUpperCase()) !== -1,
+    "the legend lists both colony owners");
+  eq(run("getKnownColonyOwners()[0].empire.id"), "player",
+    "the known-owner list keeps the player first");
+
+  /* Hostile ships are presence, not ownership: only a colony draws a claim. */
+  run("freshFog();");
+  const neutral = run("(function () {" +
+    "  const sector = state.galaxy.sectors.find(function (entry) {" +
+    "    return !entry.home && !getSectorColonyOwners(entry.id).length;" +
+    "  });" +
+    "  return sector ? sector.id : null;" +
+    "})()");
+  ok(neutral, "a sector without colonies is available");
+  run("markHexExplored(0, 0, " + JSON.stringify(neutral) + "); renderGalaxy();");
+  eq(run("nodeMarkup(" + JSON.stringify(neutral) + ").indexOf('node-claim')"), -1,
+    "a charted sector without a colony draws no claim ring");
+  run("getSector(" + JSON.stringify(neutral) + ").rivalFleets['1,1'] = " +
+    "[createShip('corvette', { owner: state.empires[0].id })]; renderGalaxy();");
+  eq(run("nodeMarkup(" + JSON.stringify(neutral) + ").indexOf('node-claim')"), -1,
+    "hostile ships do not paint a colony claim");
+}
+
+function testSectorEnemyIcons() {
+  run("freshFog(); openSectorView(getCurrentSector().id);");
+  const setup = run("(function () {" +
+    "  const sector = getCurrentSector();" +
+    "  const key = unchartedEmptyKey(sector.id);" +
+    "  if (!key) return null;" +
+    "  const empire = state.empires[0];" +
+    "  const pos = parseHexKey(key);" +
+    "  sector.rivalFleets[key] = [createShip('corvette', { id: 'fog-enemy', owner: empire.id })];" +
+    "  renderMap();" +
+    "  return { key: key, row: pos.row, col: pos.col, sectorId: sector.id, color: empire.color };" +
+    "})()");
+  ok(setup, "an uncharted empty hex is available for the enemy-icon test");
+  eq(run("hexMarkup(" + JSON.stringify(setup.key) + ").indexOf('enemy-badge')"), -1,
+    "a hostile ship in an unexplored hex draws no icon");
+
+  run("markHexExplored(" + setup.row + ", " + setup.col + ", " + JSON.stringify(setup.sectorId) + "); renderMap();");
+  const html = run("hexMarkup(" + JSON.stringify(setup.key) + ")");
+  ok(html.indexOf("fleet-badge enemy fleet-corvette") !== -1,
+    "a hostile corvette wears its own hull class");
+  ok(html.indexOf("enemy-badge-icon") !== -1,
+    "the hostile badge draws a hull icon");
+  ok(html.indexOf("🚀") !== -1, "the hostile corvette uses the corvette icon");
+  ok(html.indexOf("--rival-color:" + setup.color) !== -1,
+    "the hostile icon rim uses the empire colour");
+  eq((html.match(/enemy-badge-count/g) || []).length, 1,
+    "the hostile badge keeps a single ship count");
+
+  run("(function () {" +
+    "  const sector = getSector(" + JSON.stringify(setup.sectorId) + ");" +
+    "  sector.rivalFleets[" + JSON.stringify(setup.key) + "].push(" +
+    "    createShip('science', { owner: state.empires[0].id }));" +
+    "  renderMap();" +
+    "})()");
+  const mixed = run("hexMarkup(" + JSON.stringify(setup.key) + ")");
+  ok(mixed.indexOf("fleet-mixed") !== -1,
+    "a mixed hostile fleet falls back to the generic hull icon");
+  ok(mixed.indexOf(run("SHIP_FLEET_ICON.emoji")) !== -1,
+    "the generic ship icon marks the mixed hostile fleet");
+  eq(run("hexMarkup(" + JSON.stringify(setup.key) + ").match(/enemy-badge-icon/g).length"), 1,
+    "a mixed hostile fleet still draws one badge");
+}
+
+function testSectorColonyBadges() {
+  run("freshFog(); openSectorView(getCurrentSector().id);");
+  const home = run("(function () {" +
+    "  const system = state.systems.find(function (entry) { return entry.home; });" +
+    "  return { key: hexKey(system.row, system.col) };" +
+    "})()");
+  const homeHtml = run("hexMarkup(" + JSON.stringify(home.key) + ")");
+  ok(homeHtml.indexOf("colony-badge") !== -1,
+    "the player capital wears a colony pin");
+  ok(homeHtml.indexOf("colony-badge-house") !== -1,
+    "the colony pin draws the settlement house");
+  ok(homeHtml.indexOf("colony-badge-door") !== -1,
+    "the colony pin cuts a door into the settlement house");
+  ok(homeHtml.indexOf("--owner-color:" + run("PLAYER_EMPIRE.color")) !== -1,
+    "the player's colony pin uses the player colour");
+  eq(run("isColonySystem(getSystem('" + run("state.systems.find(function (entry) { return entry.home; }).id") + "'))"), true,
+    "the home capital reads as a colony through the shared helper");
+  eq(run("getSectorColonyOwners(getCurrentSector().id)[0].empire.id"), "player",
+    "the home sector's colony owner is the player");
+  ok(homeHtml.indexOf("CAPITAL") !== -1, "the capital keeps its CAPITAL label");
+
+  const rival = run("rivalWithCapital()");
+  run("state.ui.activeSector = " + JSON.stringify(rival.sectorId) + "; state.ui.mapMode = 'sector'; renderMap();");
+  eq(run("hexMarkup(" + JSON.stringify(rival.key) + ").indexOf('colony-badge')"), -1,
+    "a rival colony is hidden until its hex is charted");
+
+  run("markHexExplored(" + rival.row + ", " + rival.col + ", " + JSON.stringify(rival.sectorId) + ");" +
+    "state.ui.activeSector = " + JSON.stringify(rival.sectorId) + "; state.ui.mapMode = 'sector'; renderMap();");
+  const rivalHtml = run("hexMarkup(" + JSON.stringify(rival.key) + ")");
+  ok(rivalHtml.indexOf("colony-badge") !== -1,
+    "a charted rival colony wears a colony pin");
+  ok(rivalHtml.indexOf("rival-system") !== -1,
+    "the rival colony keeps its hostile system styling");
+  ok(rivalHtml.indexOf("--owner-color:" + rival.color) !== -1,
+    "the rival colony pin uses the empire colour");
+  ok(rivalHtml.indexOf("COLONY") !== -1,
+    "the rival colony reads as a colony rather than a generic signal");
 }
 
 /* ---------- galaxy map ---------- */
@@ -587,6 +795,10 @@ function testGateJumpMap() {
   eq(run("state.ui.activeSector"), targetId, "the fleet arrives in the chosen sector");
   eq(run("findShipLocation('map-jump').sectorId"), targetId,
     "the selected hull is moved by the jump");
+  eq(run("findShipLocation('map-jump').ship.arrivedSectorId"), targetId,
+    "the player jump stamps the arrival sector");
+  eq(run("findShipLocation('map-jump').ship.arrivedSectorTurn"), run("state.turn"),
+    "the player jump stamps the arrival turn");
   eq(run("state.ui.gateJump"), null, "the jump closes destination mode");
   eq(run("getSectorStock(" + JSON.stringify(setup.sectorId) + ", 'energy')"),
     energyBefore - run("CONFIG.galaxy.jumpEnergyCost"),
@@ -616,6 +828,9 @@ function testGateJumpMap() {
   eq(run("state.ui.selectedHex"), blocked.key, "the closed blocked map returns to its hex");
 }
 
+testGalaxyClaims();
+testSectorEnemyIcons();
+testSectorColonyBadges();
 testGalaxyNamesAndPower();
 testOpenSectorGate();
 testKnownUnchartedSectorView();

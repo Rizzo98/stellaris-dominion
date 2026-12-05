@@ -10,6 +10,17 @@
    ring-1 neighbours are small and rim empires are large.
    ============================================================ */
 
+/* The player is an empire too: a colony needs an owner colour on the galaxy
+   map and in the sector dossier. The player's claim colour deliberately stays
+   out of RIVAL_EMPIRE_POOL so a magenta claim never reads as a rival's. */
+const PLAYER_EMPIRE = {
+  id: "player",
+  name: "Your Empire",
+  short: "You",
+  emoji: "✦",
+  color: "#ff7ac8"
+};
+
 const RIVAL_ARCHETYPES = {
   marauder: {
     id: "marauder",

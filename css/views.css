@@ -252,6 +252,18 @@
 .system-group:focus-visible .system-poly{stroke:var(--cyan);stroke-width:2}
 .system-glow{fill:none;stroke:rgba(103,232,213,.28);stroke-width:5;opacity:0;transition:opacity .2s ease}
 .system-group.colony .system-glow{opacity:1}
+/* A settlement pin in the owner's colour: a dark disc, an empire-coloured
+   ring and a tiny house. It marks every charted colony, player or rival. */
+.colony-badge{pointer-events:none}
+.colony-badge .colony-badge-ring{
+  fill:rgba(6,12,20,.94);
+  stroke:var(--owner-color,#ff7ac8);
+  stroke-width:1.2;
+  filter:drop-shadow(0 0 2.4px var(--owner-color,#ff7ac8));
+}
+.colony-badge .colony-badge-house{fill:var(--owner-color,#ff7ac8)}
+.colony-badge .colony-badge-door{fill:rgba(6,12,20,.92)}
+.colony-badge.capital .colony-badge-ring{stroke-width:1.5}
 .sys-emoji{font-size:14.5px;text-anchor:middle;dominant-baseline:middle;pointer-events:none}
 .sys-name{
   font-family:var(--mono);font-size:7.3px;font-weight:800;letter-spacing:.04em;
@@ -551,14 +563,19 @@
 @keyframes anomalyPulse{0%,100%{opacity:.55}50%{opacity:1}}
 
 /* ---------- rival fleets, patrol zones and hostile routes ---------- */
-.fleet-badge.enemy circle{
+.fleet-badge.enemy .enemy-badge-ring{
   fill:#1a0d14;
   stroke:var(--rival-color,var(--red));
-  stroke-width:1.2;
+  stroke-width:1.35;
+  filter:drop-shadow(0 0 2.6px var(--rival-color,var(--red)));
 }
-.fleet-badge.enemy text{
-  font-size:6.7px;
-  fill:var(--rival-color,#ffb3b3);
+.fleet-badge.enemy .enemy-badge-icon{
+  font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;
+  font-size:8.6px;text-anchor:middle;dominant-baseline:central;
+}
+.fleet-badge.enemy .enemy-badge-count{
+  font-family:var(--mono);font-size:6.4px;font-weight:800;letter-spacing:-.04em;
+  text-anchor:middle;dominant-baseline:central;fill:var(--rival-color,#ffb3b3);
 }
 .enemy-route-line{
   fill:none;stroke:rgba(255,122,122,.62);stroke-width:1.35;

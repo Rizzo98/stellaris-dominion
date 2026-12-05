@@ -139,6 +139,18 @@ function ensureShipPatrolStation(ship, sectorId, row, col) {
   return getShipPatrolStation(ship, sectorId);
 }
 
+/* A lane jump lands a hull on its destination port during the turn. Patrols
+   respond from the next turn, so an arrival is allowed to hold the threshold
+   first. The grace only stops response flights: a patrol already sharing the
+   landing hex still fights a normal in-hex engagement. */
+function isShipInArrivalGrace(ship, sectorId) {
+  if (!ship || !state) return false;
+  if (typeof ship.arrivedSectorTurn !== "number") return false;
+  if (ship.arrivedSectorTurn !== state.turn) return false;
+  if (sectorId && ship.arrivedSectorId && ship.arrivedSectorId !== sectorId) return false;
+  return true;
+}
+
 /* The temporary outbound line: station -> hull's current hex. It disappears
    as soon as the corvette is back on station. */
 function getPatrolExcursion(ship, sectorId, currentKey) {
@@ -179,9 +191,10 @@ function getHostileShipsAtKey(sector, ship, key) {
 /* The closest hostile hull inside the station's patrol radius. Warships win
    ties over civilian hulls, then the lower row/column keeps the pick
    deterministic. */
-function findPatrolTarget(sector, ship, station, fromRow, fromCol) {
+function findPatrolTarget(sector, ship, station, fromRow, fromCol, options) {
   const radius = getShipPatrolRadius(ship);
   if (!sector || radius <= 0) return null;
+  const allowArrivals = !!(options && options.allowArrivals);
   const seen = new Set();
   let best = null;
   function consider(key) {
@@ -190,7 +203,9 @@ function findPatrolTarget(sector, ship, station, fromRow, fromCol) {
     const pos = parseHexKey(key);
     if (!isInsideSector(pos.row, pos.col)) return;
     if (hexDistance(station.row, station.col, pos.row, pos.col) > radius) return;
-    const hostiles = getHostileShipsAtKey(sector, ship, key);
+    const hostiles = getHostileShipsAtKey(sector, ship, key).filter(function (other) {
+      return allowArrivals || !isShipInArrivalGrace(other, sector.id);
+    });
     if (!hostiles.length) return;
     const military = hostiles.some(function (other) {
       const type = SHIP_TYPES[other.type];
@@ -388,9 +403,10 @@ function canPatrolInterceptHex(sector, ship, entry, row, col) {
      battery and does not drag the corvette off station. */
   if (!getHostileShipsAtKey(sector, ship, hexKey(row, col)).length) return false;
   if (hexDistance(station.row, station.col, row, col) > getShipPatrolRadius(ship)) return false;
-  /* Show the intercept on the hex the corvette will actually choose, not on
-     every hostile hex inside its zone. */
-  const target = findPatrolTarget(sector, ship, station, station.row, station.col);
+  /* The readout forecasts the next resolution. A hull that arrived on this
+     turn is still allowed into the projection: the actual response flight is
+     deferred by one turn in findPatrolTarget(), not hidden from the player. */
+  const target = findPatrolTarget(sector, ship, station, station.row, station.col, { allowArrivals: true });
   if (!target || target.key !== hexKey(row, col)) return false;
   return hexDistance(entry.row, entry.col, row, col) <= getShipSpeed(ship);
 }

@@ -123,6 +123,19 @@
   text-anchor:middle;fill:var(--gold);
 }
 
+/* Colony claim ring: one arc per empire holding a colony in the sector. The
+   ring sits inside the halo and outside the core, so current/home/rival node
+   styling keeps working underneath it. */
+.galaxy-node .node-claim{
+  fill:none;stroke-width:2.1;stroke-linecap:round;
+  opacity:.92;pointer-events:none;
+  filter:drop-shadow(0 0 2.4px rgba(255,255,255,.14));
+}
+.galaxy-node.claimed .node-halo{stroke-width:1.2}
+.galaxy-node.claim-player:not(.current) .node-halo{stroke:rgba(255,122,200,.28)}
+.galaxy-node.claimed .node-label-bg{
+  stroke:var(--owner-color,rgba(255,255,255,.25));stroke-opacity:.3;stroke-width:.7;
+}
 .galaxy-node.visited .node-core{fill:rgba(15,29,44,.96);stroke:rgba(124,184,255,.5)}
 .galaxy-node.visited .node-icon{fill:#9cc3e6}
 .galaxy-node.home .node-core{stroke:var(--gold);fill:rgba(40,33,18,.9)}
@@ -170,6 +183,14 @@
 .legend-dot.charted{background:rgba(124,184,255,.15);border-color:var(--blue)}
 .legend-dot.power{background:rgba(244,201,107,.2);border-color:var(--gold);box-shadow:0 0 5px rgba(244,201,107,.24)}
 .legend-dot.uncharted{background:#080d15;border-color:#2b4059;border-style:dashed}
+.legend-colony-label{color:rgba(237,244,255,.58);letter-spacing:.08em}
+.legend-colony-set{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}
+.colony-legend-item{color:var(--muted)}
+.legend-dot.colony-swatch{
+  width:8px;height:8px;background:transparent;
+  border:2px solid var(--swatch,#ff7ac8);
+  opacity:.92;box-shadow:0 0 5px var(--swatch,#ff7ac8);
+}
 .legend-line{
   width:14px;height:0;display:inline-block;
   border-top:1px solid rgba(103,232,213,.6);

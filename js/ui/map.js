@@ -127,15 +127,43 @@ function anomalyMarker(x, y, anomaly, compact) {
   );
 }
 
-/* Hostile ships are drawn in their empire's colour. Only charted hexes
-   reveal them; the badge sits opposite the friendly fleet badge. */
+/* Hostile ships wear their own hull icon inside an empire-coloured ring. The
+   hull tells the player what is coming; the rim tells them whose it is. Only
+   charted hexes reveal them, and the badge sits opposite the friendly fleet
+   badge so the two counts never collide. */
 function enemyBadge(x, y, ships, empire) {
   if (!ships.length) return "";
   const color = empire ? empire.color : "#ff7a7a";
+  const iconKey = getFleetIconKey(ships);
+  const icon = getFleetIconEmoji(ships);
+  const count = String(ships.length);
+  const twoDigits = count.length > 1;
+  const iconX = twoDigits ? -4.2 : -2.8;
+  const countX = twoDigits ? 4.6 : 3.8;
   return (
-    '<g class="fleet-badge enemy" aria-hidden="true" style="--rival-color:' + color + '">' +
-      '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="8.3"></circle>' +
-      '<text x="' + x.toFixed(1) + '" y="' + (y + 0.3).toFixed(1) + '">⚔' + ships.length + "</text>" +
+    '<g class="fleet-badge enemy fleet-' + iconKey + '" transform="translate(' + x.toFixed(1) + " " + y.toFixed(1) + ')" ' +
+      'aria-hidden="true" style="--rival-color:' + color + '">' +
+      '<circle class="enemy-badge-ring" cx="0" cy="0" r="9.2"></circle>' +
+      '<text class="enemy-badge-icon" x="' + iconX.toFixed(1) + '" y="0.3">' + icon + "</text>" +
+      '<text class="enemy-badge-count" x="' + countX.toFixed(1) + '" y="0.4">' + count + "</text>" +
+    "</g>"
+  );
+}
+
+/* A colony we charted always wears a small settlement pin in its owner's
+   colour. The planet emoji still says what the world is; the house says
+   somebody lives there. A rival colony on a charted hex draws the same pin in
+   that empire's colour. */
+function colonyBadge(x, y, empire, capital) {
+  const color = empire ? empire.color : "#ff7a7a";
+  const cx = x.toFixed(1);
+  const cy = y.toFixed(1);
+  return (
+    '<g class="colony-badge' + (capital ? " capital" : "") + '" transform="translate(' + cx + " " + cy + ')" ' +
+      'aria-hidden="true" style="--owner-color:' + color + '">' +
+      '<circle class="colony-badge-ring" cx="0" cy="0" r="7.4"></circle>' +
+      '<path class="colony-badge-house" d="M -3.6 1.9 L -3.6 -0.6 L 0 -3.9 L 3.6 -0.6 L 3.6 1.9 Z"></path>' +
+      '<rect class="colony-badge-door" x="-1.15" y="0.2" width="2.3" height="1.7" rx="0.35"></rect>' +
     "</g>"
   );
 }
@@ -466,6 +494,8 @@ function renderMap() {
       const rivalFleet = charted ? (sector.rivalFleets ? sector.rivalFleets[key] || [] : []) : [];
       const battle = charted ? getHexBattleReadout(sector.id, row, col) : null;
       const rivalSystemEmpire = system && system.owner ? getEmpire(system.owner) : null;
+      const colonySystem = isColonySystem(system);
+      const colonyEmpire = colonySystem ? getSystemColonyEmpire(system) : null;
       const rivalFleetEmpire = rivalFleet.length ? getEmpire(rivalFleet[0].owner) : null;
       const structure = charted && sector.structures ? sector.structures[key] : null;
       const structureDef = structure ? STRUCTURE_TYPES[structure.type] : null;
@@ -480,6 +510,7 @@ function renderMap() {
       const isOrigin = !!move && move.from === key;
       const classList = ["hex-group"];
       if (system) classList.push("system-group", system.colonized ? "colony" : "unclaimed");
+      if (colonySystem) classList.push("has-colony", system.owner ? "colony-rival" : "colony-player");
       if (rivalSystemEmpire) classList.push("rival-system");
       if (rivalFleet.length) classList.push("has-rival-fleet");
       if (rivalFleetEmpire) classList.push("rival-fleet-" + rivalFleetEmpire.id);
@@ -507,9 +538,9 @@ function renderMap() {
         label = "Unexplored hex " + (row + 1) + ", " + (col + 1);
       } else if (system) {
         label = system.name + (system.colonized
-          ? ", colonized system"
+          ? (system.home ? ", your capital colony" : ", your colony")
           : rivalSystemEmpire
-            ? ", rival system held by " + rivalSystemEmpire.name
+            ? ", rival colony of " + rivalSystemEmpire.name
             : ", charted system");
       } else {
         label = "Charted empty hex " + (row + 1) + ", " + (col + 1);
@@ -570,7 +601,10 @@ function renderMap() {
       if (isWaypoint) label += ", stop " + (stopIndex + 1) + " of the planned journey";
       if (isDestination) label += ", route destination";
 
-      const rivalStyle = rivalColor ? ' style="--rival-color:' + rivalColor + '"' : "";
+      const styleBits = [];
+      if (rivalColor) styleBits.push("--rival-color:" + rivalColor);
+      if (colonyEmpire) styleBits.push("--owner-color:" + colonyEmpire.color);
+      const rivalStyle = styleBits.length ? ' style="' + styleBits.join(";") + '"' : "";
       pieces.push('<g class="' + classList.join(" ") + '" data-hex="' + key + '" tabindex="0" role="button" aria-label="' + label + '"' + rivalStyle + ">");
 
       if (system) {
@@ -590,7 +624,10 @@ function renderMap() {
         }
         pieces.push('<text class="sys-name" x="' + center.x.toFixed(1) + '" y="' + (center.y + 13).toFixed(1) + '">' + system.name.toUpperCase() + "</text>");
         pieces.push('<text class="sys-type' + (rivalSystemEmpire ? " rival-type" : "") + '" x="' + center.x.toFixed(1) + '" y="' + (center.y + 23).toFixed(1) + '">' +
-          (system.colonized ? (system.home ? "CAPITAL" : "COLONY") : rivalSystemEmpire ? "RIVAL" : "SIGNAL") + "</text>");
+          (colonySystem ? (system.home ? "CAPITAL" : "COLONY") : "SIGNAL") + "</text>");
+        if (colonySystem) {
+          pieces.push(colonyBadge(center.x + 15, center.y - 4, colonyEmpire, !!system.home));
+        }
         if (rivalSystemEmpire) {
           pieces.push('<text class="sys-rival-flag" x="' + (center.x + 18).toFixed(1) + '" y="' + (center.y + 23).toFixed(1) + '">⚑</text>');
         }

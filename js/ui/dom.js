@@ -43,6 +43,7 @@ const els = {
   gateMapOps: byId("gate-map-ops"),
   gateMapCancel: byId("gate-map-cancel"),
   galaxyJumpLegend: byId("galaxy-jump-legend"),
+  galaxyColonyLegend: byId("galaxy-colony-legend"),
   galaxyStage: byId("galaxy-stage"),
   galaxySpace: byId("galaxy-space"),
   galaxyGraph: byId("galaxy-graph"),

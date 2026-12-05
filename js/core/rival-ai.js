@@ -596,7 +596,10 @@ function advanceRivalFleets() {
     if (!target) return;
     const targetKey = getLandingHexFor(target, jump.fromSectorId);
     target.rivalFleets[targetKey] = (target.rivalFleets[targetKey] || []).concat(ship);
+    /* The arrival turn is logged on the hull itself. Defensive patrols read it
+       and wait one turn before flying at the new contact. */
     ship.arrivedSectorTurn = state.turn;
+    ship.arrivedSectorId = target.id;
   });
 }
 
