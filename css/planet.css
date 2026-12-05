@@ -591,31 +591,6 @@ button.structure-card[aria-expanded="true"] .structure-card-chevron{
 .structure-build-option .b-emoji{border-color:rgba(198,168,255,.26)}
 .structure-build-option .b-cost{color:var(--violet)}
 
-/* ---------- gate jump lanes ---------- */
-.jump-list{display:flex;flex-direction:column;gap:6px}
-.jump-row{
-  width:100%;display:flex;align-items:center;gap:9px;text-align:left;
-  border:1px solid var(--line);border-radius:10px;padding:8px 10px;
-  background:rgba(12,22,35,.8);
-  transition:border-color .15s ease,background .15s ease,transform .1s ease;
-}
-.jump-row:active{transform:scale(.99);border-color:rgba(103,232,213,.4)}
-.jump-row:disabled{opacity:.42}
-.jump-dir{
-  flex:0 0 auto;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;
-  border:1px solid rgba(103,232,213,.28);background:rgba(13,35,38,.6);
-  font-family:var(--mono);font-size:12px;color:var(--cyan);
-}
-.jump-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
-.jump-name{font-family:var(--mono);font-size:8.5px;font-weight:750;letter-spacing:.06em;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.jump-meta{font-family:var(--mono);font-size:6.6px;letter-spacing:.05em;color:var(--faint)}
-.jump-cost{
-  flex:0 0 auto;border:1px solid rgba(244,201,107,.28);border-radius:6px;
-  padding:3px 6px;background:rgba(52,44,24,.35);
-  font-family:var(--mono);font-size:7px;font-weight:750;color:var(--gold);white-space:nowrap;
-}
-.jump-cost.short{color:var(--red);border-color:rgba(255,122,122,.32);background:rgba(60,25,29,.32)}
-.jump-section .fleet-section-head h3{color:var(--cyan)}
 /* ---------- survey sites ---------- */
 .anomaly-section .planet-section-head h3{color:var(--violet)}
 .anomaly-card{

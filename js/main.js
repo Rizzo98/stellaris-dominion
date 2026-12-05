@@ -65,19 +65,31 @@ function bindEvents() {
     });
   }
 
-  // Galaxy graph: every node is a sector.
-  els.galaxyGraph.addEventListener("click", function (event) {
-    const node = event.target.closest("[data-sector]");
+  // Galaxy graph: every node is a sector, except in gate-jump mode where only
+  // the highlighted lanes accept a click and start the jump at once.
+  function activateGalaxyNode(node) {
     if (!node) return;
+    if (state.ui.gateJump) {
+      const targetId = node.getAttribute("data-jump-sector");
+      if (targetId) performGateJumpFromMap(targetId);
+      return;
+    }
     openSectorView(node.getAttribute("data-sector"));
+  }
+  els.galaxyGraph.addEventListener("click", function (event) {
+    activateGalaxyNode(event.target.closest("[data-sector]"));
   });
   els.galaxyGraph.addEventListener("keydown", function (event) {
     if (event.key !== "Enter" && event.key !== " ") return;
     const node = event.target.closest("[data-sector]");
     if (!node) return;
+    if (state.ui.gateJump && !node.getAttribute("data-jump-sector")) return;
     event.preventDefault();
-    openSectorView(node.getAttribute("data-sector"));
+    activateGalaxyNode(node);
   });
+  if (els.gateMapCancel) {
+    els.gateMapCancel.addEventListener("click", function () { cancelGateJumpMap(); });
+  }
   els.sectorBack.addEventListener("click", openGalaxyView);
 
   // Sector map layers: VIEW opens an anchored layer menu.
@@ -114,6 +126,7 @@ function bindEvents() {
 
   // Ledger rows on the galaxy trade panel and the empire tab open a sector.
   function handleSectorRowClick(event) {
+    if (state.ui.gateJump) return;
     const button = event.target.closest("[data-open-sector]");
     if (!button) return;
     openSectorView(button.getAttribute("data-open-sector"));
@@ -355,7 +368,7 @@ function bindEvents() {
         return;
       }
       if (event.target.closest("[data-fleet-jump-menu]")) {
-        openGateJumpSheet();
+        openGateJumpMap();
         return;
       }
       if (event.target.closest("[data-fleet-patrol]")) {
@@ -398,15 +411,6 @@ function bindEvents() {
     const queueDown = event.target.closest("[data-tech-queue-down]");
     if (queueDown && state.ui.sheet && state.ui.sheet.kind === "research-queue") {
       moveResearchInQueue(queueDown.getAttribute("data-tech-queue-down"), 1);
-      return;
-    }
-    const jumpButton = event.target.closest("[data-jump-sector]");
-    if (jumpButton && state.ui.sheet && state.ui.sheet.kind === "gate-jump") {
-      if (!jumpButton.disabled) {
-        const targetId = jumpButton.getAttribute("data-jump-sector");
-        closeSheet();
-        jumpFleetToSector(targetId);
-      }
       return;
     }
     const quickMoveShip = event.target.closest("[data-quick-move-ship]");
@@ -682,6 +686,10 @@ function bindEvents() {
     if (els.galaxyLayerMenu && !els.galaxyLayerMenu.classList.contains("hidden")) {
       closeGalaxyLayerMenu();
       if (els.galaxyViewBtn) els.galaxyViewBtn.focus();
+      return;
+    }
+    if (state.ui.gateJump) {
+      cancelGateJumpMap();
       return;
     }
     if (state.ui.sheet) closeSheet();

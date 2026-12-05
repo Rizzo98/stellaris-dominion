@@ -263,6 +263,7 @@ function endTurn() {
   if (state.phase !== "actions" || state.currentEvent) return;
   hideToast();
   state.ui.move = null;
+  state.ui.gateJump = null;
   state.ui.shipSelection = [];
   closeSheet();
   const runId = state.runId;

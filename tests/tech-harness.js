@@ -912,21 +912,29 @@ function testGateOpsUI() {
   run("freshTech()");
   run("addStructure('sec-core', '0,0', 'gate', true)");
   run("addShip('sec-core', '0,0', 'corvette', 'gate-ui')");
+  run("setSectorStock('sec-core', 'energy', 20)");
   run("state.ui.selectedHex = '0,0'");
   run("state.ui.shipSelection = ['gate-ui']");
-  let html = run("gateJumpSheetHTML('sec-core', 0, 0)");
-  ok(html.indexOf("OPS") !== -1, "the jump sheet reports the ops left");
-  ok(html.indexOf("1 / 1") !== -1 || html.indexOf("1 / 2") !== -1, "the ops counter shows used and cap");
-  ok(html.indexOf("DESTINATIONS") !== -1, "the jump sheet lists destinations");
+  let info = run("fleetGateJumpContext('sec-core', 0, 0)");
+  ok(info.gateReady, "an operational gate unlocks the jump context");
+  eq(info.gateLabel, "1:1", "the context names the sector's gate hex");
+  eq(info.selectedCount, 1, "the context counts the selected hulls");
+  eq(info.jumpTargets.length, run("getSector('sec-core').neighbors.length"),
+    "every adjacent lane becomes a map destination");
+  ok(info.jumpTargets.every(function (target) {
+    return !!target.sectorId && !!target.landingCoord && target.landingCoord.indexOf(":") !== -1 && !!target.meta;
+  }), "each destination carries its id, landing hex and chart meta");
+  ok(run("getGateJumpPreview() === null"), "no map preview exists outside destination mode");
 
   run("consumeGateOp('sec-core')");
-  html = run("gateJumpSheetHTML('sec-core', 0, 0)");
-  ok(html.indexOf("0 / 1") !== -1 || html.indexOf("0 / 2") !== -1, "a spent gate shows zero ops");
-  ok(html.indexOf("spent every jump op") !== -1, "the spent gate explains the limit");
+  info = run("fleetGateJumpContext('sec-core', 0, 0)");
+  eq(info.gateOps.left, 0, "a spent gate shows zero ops");
+  eq(info.disabledReason, "No jump ops left this turn.", "the spent gate explains the limit");
 
   run("grantTech('gateTech1')");
-  html = run("gateJumpSheetHTML('sec-core', 0, 0)");
-  ok(html.indexOf("/ 2 OPS") !== -1, "the jump sheet reports the researched cap");
+  info = run("fleetGateJumpContext('sec-core', 0, 0)");
+  eq(info.gateOps.cap, 2, "the context reports the researched op cap");
+  eq(info.gateOps.left, 1, "Gate Throughput restores the second op");
 
   const dock = run("fleetActionDockHTML(0, 0)");
   ok(dock.indexOf("data-fleet-jump-menu") !== -1, "GATE JUMP is one of the anchored fleet actions");
@@ -934,6 +942,7 @@ function testGateOpsUI() {
     "the dock has four equal action buttons");
   ok(dock.indexOf("data-fleet-move") !== -1 && dock.indexOf("data-fleet-patrol") !== -1 &&
     dock.indexOf("data-fleet-stand-down") !== -1, "move, patrol and stand-down share the dock");
+  ok(dock.indexOf("choose a jump lane") !== -1, "the dock button points at the galaxy map");
 }
 
 function testTradeEditorUI() {
@@ -962,22 +971,54 @@ function testSectorGateJump() {
   run("addShip('sec-core', '2,2', 'corvette', 'far-jump')");
   run("setSectorStock('sec-core', 'energy', 20)");
   run("state.ui.activeSector = 'sec-core'; state.ui.selectedHex = '2,2'; state.ui.shipSelection = ['far-jump'];");
-  const sheet = run("gateJumpSheetHTML('sec-core', 2, 2)");
-  ok(sheet.indexOf("GATE JUMP") !== -1, "a gate in the sector unlocks the jump sheet from another hex");
-  ok(sheet.indexOf("GATE 1:1") !== -1, "the jump sheet names the sector's gate hex");
+  const info = run("fleetGateJumpContext('sec-core', 2, 2)");
+  ok(info.gateReady, "a gate in the sector unlocks the jump context from another hex");
+  eq(info.gateLabel, "1:1", "the context names the sector's gate hex");
+  eq(run("openGateJumpMap()"), true, "GATE JUMP opens the galaxy destination mode");
+  eq(run("state.ui.mapMode"), "galaxy", "destination mode is the galaxy map");
+  eq(run("state.ui.activeSector"), "sec-core", "the origin sector stays current");
+  eq(run("state.ui.selectedHex"), null, "the sector hex is cleared while the map owns the choice");
+  eq(run("state.ui.gateJump.sectorId"), "sec-core", "the map snapshots the origin sector");
+  eq(run("state.ui.gateJump.hexKey"), "2,2", "the map snapshots the origin hex");
+  eq(run("state.ui.gateJump.shipIds.join(',')"), "far-jump", "the map snapshots the selected hulls");
+  const preview = run("getGateJumpPreview()");
+  ok(preview.canChoose, "the preview offers the reachable lanes");
+  ok(preview.targetsById[run("getSector('sec-core').neighbors[0]")],
+    "every lane neighbour is an allowed destination");
+
   const neighbour = run("getSector('sec-core').neighbors[0]");
-  run("jumpFleetToSector(" + JSON.stringify(neighbour) + ")");
+  const offLane = run("(function () {" +
+    "  return state.galaxy.sectors.map(function (sector) { return sector.id; })" +
+    "    .find(function (id) { return getSector('sec-core').neighbors.indexOf(id) === -1; });" +
+    "})()");
+  eq(run("performGateJumpFromMap(" + JSON.stringify(offLane) + ")"), false,
+    "a node that is not a jump lane is refused");
+  eq(run("performGateJumpFromMap(" + JSON.stringify(neighbour) + ")"), true,
+    "clicking a highlighted destination starts the jump");
   eq(run("findShipLocation('far-jump').sectorId"), neighbour,
     "the fleet jumps from a hex that does not hold the gate");
+  eq(run("state.ui.gateJump"), null, "a successful jump leaves destination mode");
+  eq(run("getSectorStock('sec-core', 'energy')"), 18, "the jump burns the origin's energy");
+  eq(run("state.ui.mapMode"), "sector", "the destination fleet tab opens after the jump");
 
   /* A gate that is still being built stays locked, with a concrete reason. */
   run("freshTech()");
   run("addStructure('sec-core', '0,0', 'gate', false)");
   run("addShip('sec-core', '2,2', 'corvette', 'building-jump')");
   run("state.ui.activeSector = 'sec-core'; state.ui.selectedHex = '2,2'; state.ui.shipSelection = ['building-jump'];");
-  const locked = run("gateJumpSheetHTML('sec-core', 2, 2)");
-  ok(locked.indexOf("GATE LOCKED") !== -1, "an unfinished gate keeps the sheet locked");
-  ok(locked.indexOf("under construction") !== -1, "the locked sheet explains that the gate is still building");
+  const locked = run("fleetGateJumpContext('sec-core', 2, 2)");
+  ok(!locked.gateReady, "an unfinished gate keeps the jump context locked");
+  eq(locked.jumpTargets.length, 0, "a locked gate offers no map destinations");
+  eq(run("openGateJumpMap()"), true, "the map still opens so the lock can be explained");
+  const lockedPreview = run("getGateJumpPreview()");
+  ok(lockedPreview.blockedReason.indexOf("under construction") !== -1,
+    "the locked banner explains that the gate is still building");
+  eq(lockedPreview.canChoose, false, "a locked gate makes every node inert");
+  run("cancelGateJumpMap()");
+  eq(run("state.ui.gateJump"), null, "CANCEL leaves destination mode");
+  eq(run("state.ui.mapMode"), "sector", "CANCEL returns to the sector screen");
+  eq(run("state.ui.selectedHex"), "2,2", "CANCEL restores the origin hex");
+  eq(run("state.ui.shipSelection.join(',')"), "building-jump", "CANCEL restores the ship selection");
 }
 
 /* ---------- research queue ---------- */

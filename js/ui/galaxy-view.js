@@ -204,6 +204,50 @@ function renderGalaxyTradePanel(summary) {
   els.galaxyTradePanel.innerHTML = parts.join("");
 }
 
+/* The gate-jump banner is the order line of the destination mode. It names
+   the origin, the selected hulls, the price and the remaining ops, explains
+   any block and owns CANCEL. */
+function renderGateJumpBanner(info) {
+  if (!els.gateMapBanner) return;
+  if (!info) {
+    els.gateMapBanner.classList.add("hidden");
+    els.gateMapBanner.classList.remove("blocked");
+    if (els.galaxyJumpLegend) els.galaxyJumpLegend.classList.add("hidden");
+    if (els.galaxyPanel) els.galaxyPanel.classList.remove("gate-jump-mode");
+    return;
+  }
+  els.gateMapBanner.classList.remove("hidden");
+  els.gateMapBanner.classList.toggle("blocked", !!info.blockedReason);
+  /* The legend only advertises clickable targets; a blocked map keeps its
+     candidate rings but hides the promise that they accept a click. */
+  if (els.galaxyJumpLegend) els.galaxyJumpLegend.classList.toggle("hidden", !info.canChoose);
+  if (els.galaxyPanel) els.galaxyPanel.classList.add("gate-jump-mode");
+  if (els.gateMapKicker) {
+    els.gateMapKicker.textContent = "GATE JUMP · " + getSectorLabel(info.sector).toUpperCase();
+  }
+  if (els.gateMapText) {
+    els.gateMapText.textContent = info.blockedReason ||
+      (info.jumpTargets.length
+        ? "Choose a highlighted sector to jump."
+        : "No jump lane leaves this sector.");
+  }
+  if (els.gateMapSub) {
+    const bits = [];
+    bits.push(info.selectedCount + (info.selectedCount === 1 ? " SHIP" : " SHIPS"));
+    bits.push(info.jumpCost + " ⚡ EACH");
+    bits.push("GATE " + info.gateLabel + " · HEX " + info.originCoord);
+    if (info.gateReady) bits.push(info.gateOps.left + " / " + info.gateOps.cap + " OPS");
+    bits.push("LANDS ON THE LANE PORT");
+    els.gateMapSub.textContent = bits.join(" · ");
+  }
+  if (els.gateMapOps) {
+    els.gateMapOps.textContent = info.gateReady
+      ? info.gateOps.left + " / " + info.gateOps.cap + " OPS"
+      : "LOCKED";
+    els.gateMapOps.classList.toggle("bad", !info.gateReady || !info.canJumpOps);
+  }
+}
+
 function renderGalaxy() {
   if (!state.galaxy) return;
   const galaxy = state.galaxy;
@@ -212,8 +256,14 @@ function renderGalaxy() {
   const totalHexes = getTotalHexes();
   const currentId = current ? current.id : null;
   const currentRing = current ? current.ring : -1;
+  /* In destination mode the map is read-only except for the origin's jump
+     lanes. The snapshot is validated by getGateJumpPreview() on every paint. */
+  const gateJump = typeof getGateJumpPreview === "function" ? getGateJumpPreview() : null;
 
   els.galaxyGraph.setAttribute("viewBox", "0 0 " + layout.width + " " + galaxyGraphHeight());
+  els.galaxyStage.setAttribute("aria-label", gateJump
+    ? "Galaxy map in gate-jump mode. Only highlighted jump-target sectors can be clicked."
+    : "Scrollable galaxy map. Scroll or drag in both directions.");
   els.galaxySpace.style.width = layout.width + "px";
   els.galaxySpace.style.height = layout.height + "px";
 
@@ -309,6 +359,11 @@ function renderGalaxy() {
     /* Names are a lighter fog than charts: a charted sector publishes its own
        name and the names one lane out. */
     const nameKnown = isSectorNameKnown(sector);
+    const gateTarget = gateJump && gateJump.targetsById
+      ? gateJump.targetsById[sector.id] || null
+      : null;
+    const gateOrigin = !!gateJump && sector.id === gateJump.sectorId;
+    const jumpable = !!(gateTarget && gateJump.canChoose);
 
     const classes = ["galaxy-node"];
     if (sector.home) classes.push("home");
@@ -318,6 +373,12 @@ function renderGalaxy() {
     if (isCurrent) classes.push("current");
     else if (isNeighbor) classes.push("neighbor");
     if (isTradeCenter) classes.push("trade-center");
+    if (gateJump) {
+      if (gateOrigin) classes.push("jump-origin");
+      else if (jumpable) classes.push("jump-target");
+      else if (gateTarget) classes.push("jump-candidate");
+      else classes.push("jump-inactive");
+    }
 
     const icon = sector.home ? "★" : rivalVisible ? "⚑" : infoKnown ? "◈" : "?";
     /* A known name is not a chart. Only a charted sector publishes what is
@@ -348,10 +409,34 @@ function renderGalaxy() {
         (rivalColonies ? ", " + rivalColonies + " rival " + (rivalColonies === 1 ? "colony" : "colonies") : "");
     }
     if (isTradeCenter) aria += ", " + tradeCenters[sector.id] + " trading center";
+    if (jumpable) {
+      aria = "Gate jump to " + gateTarget.name + ", lands at hex " + gateTarget.landingCoord +
+        ", costs " + gateJump.jumpCost + " energy.";
+    } else if (gateJump) {
+      if (gateTarget) aria += ", jump unavailable: " + gateJump.blockedReason;
+      else if (gateOrigin) aria += ", jump origin";
+      else aria += ", not a jump lane";
+    }
 
+    /* A compact JUMP badge under the node makes the lane destination and its
+       price legible without a list. Non-target nodes never get the tag. */
+    let jumpTag = "";
+    if (jumpable) {
+      const jumpLabel = "🌀 " + gateJump.jumpCost + "⚡ · " + gateTarget.landingCoord;
+      const jumpWidth = Math.max(34, jumpLabel.length * 3.25 + 8);
+      jumpTag = '<g class="node-jump-tag" aria-hidden="true">' +
+        '<rect x="' + (pos.x - jumpWidth / 2).toFixed(1) + '" y="' + (pos.y + 45) +
+          '" width="' + jumpWidth.toFixed(1) + '" height="11" rx="3.5"></rect>' +
+        '<text x="' + pos.x + '" y="' + (pos.y + 52.6) + '">' + jumpLabel + "</text>" +
+        "</g>";
+    }
+
+    const nodeAttrs = ' data-sector="' + sector.id + '"' +
+      (jumpable ? ' data-jump-sector="' + sector.id + '"' : "") +
+      (jumpable || !gateJump ? ' tabindex="0" role="button"' : ' tabindex="-1" aria-disabled="true"');
     const rivalStyle = rivalEmpire ? ' style="--rival-color:' + rivalEmpire.color + '"' : "";
     pieces.push(
-      '<g class="' + classes.join(" ") + '" data-sector="' + sector.id + '" tabindex="0" role="button" aria-label="' + aria + '"' + rivalStyle + ">" +
+      '<g class="' + classes.join(" ") + '"' + nodeAttrs + ' aria-label="' + aria + '"' + rivalStyle + ">" +
         '<circle class="node-halo" cx="' + pos.x + '" cy="' + pos.y + '" r="21"></circle>' +
         '<circle class="node-core" cx="' + pos.x + '" cy="' + pos.y + '" r="16"></circle>' +
         '<text class="node-icon" x="' + pos.x + '" y="' + (pos.y + 0.5) + '">' + icon + "</text>" +
@@ -360,6 +445,7 @@ function renderGalaxy() {
             '<text class="node-name" x="' + pos.x + '" y="' + (pos.y + 32) + '">' + sector.name.toUpperCase() + "</text>" +
             '<text class="node-meta" x="' + pos.x + '" y="' + (pos.y + 41) + '">' + meta + "</text>"
           : "") +
+        jumpTag +
         (power
           ? '<g class="node-power" aria-hidden="true">' +
               '<rect class="node-power-bg" x="' + (pos.x - 18) + '" y="' + (pos.y - 33) + '" width="36" height="11" rx="3.5"></rect>' +
@@ -391,6 +477,10 @@ function renderGalaxy() {
   }
   renderGalaxyLayerMenu(tradeOverlay.summary);
   renderGalaxyTradePanel(tradeOverlay.summary);
+  /* The trade ledger is a sector navigator, so it must not compete with the
+     jump lanes while destination mode is open. */
+  if (gateJump) els.galaxyTradePanel.classList.add("hidden");
+  renderGateJumpBanner(gateJump);
   const sectorMode = state.ui.mapMode === "sector";
   els.galaxyPanel.classList.toggle("hidden", sectorMode);
   els.sectorPanel.classList.toggle("hidden", !sectorMode);
@@ -399,7 +489,12 @@ function renderGalaxy() {
 function scrollGalaxyToCurrentSector() {
   const sector = getCurrentSector();
   if (!sector || state.ui.mapMode !== "galaxy" || state.ui.activeTab !== "map") return;
-  window.requestAnimationFrame(function () {
+  /* Harness DOM stubs have no animation frame clock; run the scroll callback
+     synchronously there, and keep the browser's next-frame timing otherwise. */
+  const schedule = typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+    ? function (callback) { window.requestAnimationFrame(callback); }
+    : function (callback) { callback(); };
+  schedule(function () {
     const stage = els.galaxyStage;
     const node = els.galaxyGraph.querySelector('[data-sector="' + sector.id + '"]');
     if (!stage || !node || !stage.clientWidth || !stage.clientHeight) return;

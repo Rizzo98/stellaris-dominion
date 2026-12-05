@@ -122,23 +122,6 @@ function openPatrolCoverageSheet(sectorId, row, col) {
   });
 }
 
-/* The GATE JUMP dock button is a launcher: the sheet owns the destination
-   list, the ops budget and the selected-ship count. */
-function openGateJumpSheet() {
-  if (state.phase !== "actions" || !state.ui.selectedHex) return;
-  const sector = getCurrentSector();
-  if (!sector) return;
-  const pos = parseHexKey(state.ui.selectedHex);
-  showSheet({
-    kind: "gate-jump",
-    sectorId: sector.id,
-    hexKey: state.ui.selectedHex,
-    kicker: "FLEET OPERATIONS · " + sector.name.toUpperCase(),
-    title: "Gate jump",
-    body: gateJumpSheetHTML(sector.id, pos.row, pos.col)
-  });
-}
-
 function openEventDeckSheet() {
   if (state.phase === "start" || state.phase === "ended") return;
   showSheet({

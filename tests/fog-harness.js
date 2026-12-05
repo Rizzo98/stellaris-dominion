@@ -10,7 +10,7 @@
    meta and no power chip; clicking it is refused; a named-but-uncharted
    sector opens as pure fog with dash summary tiles and no landing lanes; a
    charted sector draws its lanes and real counts but hides player power
-   until a ship or colony is there; and the topbar, gate-jump rows and rival
+   until a ship or colony is there; and the topbar, gate-jump destinations and rival
    dispatches obey the same fog.
    ============================================================ */
 
@@ -480,7 +480,7 @@ function testLandingNamesAndDispatches() {
     "charting the home sector restores the name in the dispatch text");
 }
 
-/* ---------- gate jump rows ---------- */
+/* ---------- gate jump destinations ---------- */
 
 function testJumpRows() {
   run("freshFog();");
@@ -497,21 +497,123 @@ function testJumpRows() {
     "  });" +
     "  return { row: pos.row, col: pos.col, sectorId: home.id, rivalId: rival ? rival.id : null, rivalPower: rival ? getSectorRivalPower(rival.id) : 0 };" +
     "})()");
-  ok(setup.rivalId, "an uncharted neighbour with hostile power is available for the jump rows");
-  const html = run("gateJumpSheetHTML(" + JSON.stringify(setup.sectorId) + ", " + setup.row + ", " + setup.col + ")");
-  ok(html.indexOf("⚔ " + setup.rivalPower) === -1,
-    "the jump list does not publish unseen hostile power");
-  ok(html.indexOf("UNCHARTED") !== -1, "the jump list marks the destination UNCHARTED");
+  ok(setup.rivalId, "an uncharted neighbour with hostile power is available for the jump map");
+  let info = run("fleetGateJumpContext(" + JSON.stringify(setup.sectorId) + ", " + setup.row + ", " + setup.col + ")");
+  let target = info.jumpTargets.find(function (entry) { return entry.sectorId === setup.rivalId; });
+  ok(target, "the uncharted neighbour is a jump-map destination");
+  eq(target.rivalPower, 0, "the jump map does not publish unseen hostile power");
+  eq(target.known, false, "the uncharted destination stays unknown on the map");
+  ok(target.meta.indexOf("UNCHARTED") !== -1, "the destination meta marks it UNCHARTED");
 
   run("markHexExplored(0, 0, " + JSON.stringify(setup.rivalId) + ");");
-  const chartedHtml = run("gateJumpSheetHTML(" + JSON.stringify(setup.sectorId) + ", " + setup.row + ", " + setup.col + ")");
-  ok(chartedHtml.indexOf("⚔ " + setup.rivalPower) === -1,
-    "a chart alone does not publish the destination's hostile power");
+  info = run("fleetGateJumpContext(" + JSON.stringify(setup.sectorId) + ", " + setup.row + ", " + setup.col + ")");
+  target = info.jumpTargets.find(function (entry) { return entry.sectorId === setup.rivalId; });
+  eq(target.known, true, "a charted destination is known to the jump map");
+  eq(target.rivalPower, 0, "a chart alone does not publish the destination's hostile power");
 
   run("getSector(" + JSON.stringify(setup.rivalId) + ").fleets['2,2'] = [createShip('corvette')];");
-  const occupiedHtml = run("gateJumpSheetHTML(" + JSON.stringify(setup.sectorId) + ", " + setup.row + ", " + setup.col + ")");
-  ok(occupiedHtml.indexOf("⚔ " + setup.rivalPower) !== -1,
+  info = run("fleetGateJumpContext(" + JSON.stringify(setup.sectorId) + ", " + setup.row + ", " + setup.col + ")");
+  target = info.jumpTargets.find(function (entry) { return entry.sectorId === setup.rivalId; });
+  eq(target.rivalPower, setup.rivalPower,
     "a player ship at the destination publishes its hostile power");
+}
+
+/* ---------- gate-jump map mode ---------- */
+
+function testGateJumpMap() {
+  run("freshFog();");
+  const setup = run("(function () {" +
+    "  const home = getCurrentSector();" +
+    "  const key = emptyStructureKey(home);" +
+    "  home.structures[key] = { type: 'gate', owner: 'player', underConstruction: false, key: key, sectorId: home.id };" +
+    "  home.fleets[key] = [createShip('corvette', { id: 'map-jump' })];" +
+    "  setSectorStock(home.id, 'energy', 20);" +
+    "  state.ui.selectedHex = key;" +
+    "  state.ui.shipSelection = ['map-jump'];" +
+    "  return {" +
+    "    sectorId: home.id," +
+    "    key: key," +
+    "    neighbors: home.neighbors.slice()," +
+    "    offLane: state.galaxy.sectors.map(function (sector) { return sector.id; })" +
+    "      .find(function (id) { return home.neighbors.indexOf(id) === -1; })" +
+    "  };" +
+    "})()");
+
+  eq(run("openGateJumpMap()"), true, "GATE JUMP opens the galaxy map in destination mode");
+  eq(run("state.ui.mapMode"), "galaxy", "destination mode clears the sector map");
+  eq(run("state.ui.selectedHex"), null, "the galaxy map owns the destination choice");
+  const preview = run("getGateJumpPreview()");
+  ok(preview && preview.canChoose, "the map preview offers the lane destinations");
+  const targetIds = preview.jumpTargets.map(function (target) { return target.sectorId; });
+  const html = run("els.galaxyGraph.innerHTML");
+  eq((html.match(/data-jump-sector=/g) || []).length, targetIds.length,
+    "only the reachable sectors carry a jump click target");
+  ok(targetIds.every(function (id) { return html.indexOf('data-jump-sector="' + id + '"') !== -1; }),
+    "every lane destination is a clickable galaxy node");
+  ok(html.indexOf('data-jump-sector="' + setup.offLane + '"') === -1,
+    "a sector outside the origin's lanes is not clickable");
+  ok(html.indexOf("node-jump-tag") !== -1, "the destinations carry a JUMP price badge");
+  ok(html.indexOf("jump-origin") !== -1, "the origin sector is marked on the map");
+  ok(html.indexOf("jump-inactive") !== -1, "unreachable sectors are dimmed and inert");
+  ok(html.indexOf('aria-disabled="true"') !== -1, "inert nodes are disabled for assistive tech");
+  eq(run("els.gateMapBanner.classList.contains('hidden')"), false,
+    "the destination banner is visible above the galaxy");
+  eq(run("els.galaxyPanel.classList.contains('gate-jump-mode')"), true,
+    "the galaxy panel enters its gate-jump styling");
+  ok(run("els.gateMapText.textContent").indexOf("Choose a highlighted sector") !== -1,
+    "the banner asks for a highlighted destination");
+  ok(run("els.gateMapSub.textContent").indexOf("2 ⚡ EACH") !== -1,
+    "the banner repeats the jump price");
+  eq(run("els.galaxyTradePanel.classList.contains('hidden')"), true,
+    "the trade ledger does not offer a second way out of destination mode");
+
+  run("cancelGateJumpMap()");
+  eq(run("state.ui.gateJump"), null, "CANCEL leaves destination mode");
+  eq(run("state.ui.mapMode"), "sector", "CANCEL returns to the sector screen");
+  eq(run("state.ui.selectedHex"), setup.key, "CANCEL restores the origin hex");
+  eq(run("state.ui.shipSelection.join(',')"), "map-jump", "CANCEL restores the selected hulls");
+  eq(run("els.gateMapBanner.classList.contains('hidden')"), true,
+    "the destination banner closes with the mode");
+  eq(run("els.galaxyPanel.classList.contains('gate-jump-mode')"), false,
+    "the galaxy panel leaves its gate-jump styling");
+
+  eq(run("openGateJumpMap()"), true, "GATE JUMP can be reopened for the same fleet");
+  const targetId = targetIds[0];
+  const energyBefore = run("getSectorStock(" + JSON.stringify(setup.sectorId) + ", 'energy')");
+  eq(run("performGateJumpFromMap(" + JSON.stringify(setup.offLane) + ")"), false,
+    "clicking a non-lane sector is refused");
+  eq(run("performGateJumpFromMap(" + JSON.stringify(targetId) + ")"), true,
+    "clicking a highlighted sector starts the gate jump");
+  eq(run("state.ui.activeSector"), targetId, "the fleet arrives in the chosen sector");
+  eq(run("findShipLocation('map-jump').sectorId"), targetId,
+    "the selected hull is moved by the jump");
+  eq(run("state.ui.gateJump"), null, "the jump closes destination mode");
+  eq(run("getSectorStock(" + JSON.stringify(setup.sectorId) + ", 'energy')"),
+    energyBefore - run("CONFIG.galaxy.jumpEnergyCost"),
+    "the jump charges the origin sector's energy");
+
+  /* No selected hull means the map opens as an explanation, with no clickable
+     destination at all. */
+  run("freshFog();");
+  const blocked = run("(function () {" +
+    "  const home = getCurrentSector();" +
+    "  const key = emptyStructureKey(home);" +
+    "  home.structures[key] = { type: 'gate', owner: 'player', underConstruction: false, key: key, sectorId: home.id };" +
+    "  home.fleets[key] = [createShip('corvette', { id: 'blocked-jump' })];" +
+    "  setSectorStock(home.id, 'energy', 20);" +
+    "  state.ui.selectedHex = key;" +
+    "  state.ui.shipSelection = [];" +
+    "  return { sectorId: home.id, key: key };" +
+    "})()");
+  eq(run("openGateJumpMap()"), true, "the map opens even before a hull is selected");
+  const blockedHtml = run("els.galaxyGraph.innerHTML");
+  eq((blockedHtml.match(/data-jump-sector=/g) || []).length, 0,
+    "no sector is clickable without a selected hull");
+  ok(blockedHtml.indexOf("jump-candidate") !== -1, "the lane destinations stay visible as candidates");
+  ok(run("els.gateMapText.textContent").indexOf("Select at least one ship") !== -1,
+    "the banner explains why the map is inert");
+  run("cancelGateJumpMap()");
+  eq(run("state.ui.selectedHex"), blocked.key, "the closed blocked map returns to its hex");
 }
 
 testGalaxyNamesAndPower();
@@ -521,5 +623,6 @@ testThreatChip();
 testChartedSectorMap();
 testLandingNamesAndDispatches();
 testJumpRows();
+testGateJumpMap();
 
 console.log("Fog harness: " + checks + " checks passed.");

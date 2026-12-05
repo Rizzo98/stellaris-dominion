@@ -1628,7 +1628,7 @@ function gateLockMessage(sector) {
   return "No operational gate in this sector.";
 }
 
-/* ---------- ship yard actions, fleet summary, jump sheet and action dock ---------- */
+/* ---------- ship yard actions, fleet summary, gate-jump context and action dock ---------- */
 
 /* A hull in the roster gets its two yard orders inline when the sector has an
    operational spaceport. The selection button stays separate so these small
@@ -1700,11 +1700,12 @@ function fleetSummaryHTML(fleet, sector, row, col) {
   );
 }
 
-/* The gate-jump sheet and the fleet tab read the same context so the button,
-   the ops counter and every destination row agree. */
-function fleetGateJumpContext(sector, row, col) {
-  /* Gates are a sector-wide service. A fleet can open the jump sheet from any
-     hex once one operational gate exists anywhere in its sector. */
+/* The gate-jump map and the fleet tab read the same context so the dock
+   button, the banner and every highlighted destination agree. Gates are a
+   sector-wide service: a fleet can open the jump map from any hex once one
+   operational gate exists anywhere in its sector. */
+function fleetGateJumpContext(sectorOrId, row, col, shipIds) {
+  const sector = typeof sectorOrId === "string" ? getSector(sectorOrId) : sectorOrId;
   const gates = sector ? getOperationalGates(sector.id) : [];
   const gateReady = gates.length > 0;
   const jumpCost = CONFIG.galaxy.jumpEnergyCost || 0;
@@ -1713,17 +1714,29 @@ function fleetGateJumpContext(sector, row, col) {
   const gateOps = sector ? getSectorGateOps(sector.id) : { gates: 0, perGate: 1, cap: 0, used: 0, left: 0 };
   const canJumpOps = gateOps.left > 0;
   const fleet = sector ? getFleetAt(row, col, sector.id) : [];
-  const selectedCount = state.ui.shipSelection.filter(function (id) {
-    return fleet.some(function (ship) { return ship.id === id; });
-  }).length;
+  const selection = Array.isArray(shipIds) ? shipIds : state.ui.shipSelection;
+  const selectedShips = fleet.filter(function (ship) {
+    return selection.indexOf(ship.id) !== -1;
+  });
+  const selectedCount = selectedShips.length;
   let disabledReason = "";
   if (!selectedCount) disabledReason = "Select at least one ship first.";
   else if (!canJumpOps) disabledReason = "No jump ops left this turn.";
   else if (!canAffordJump) {
     disabledReason = "Need " + jumpCost + " energy in " + (sector ? sector.name : "this sector") + " (" + formatAmount(localJumpEnergy) + " held).";
   }
+  const gateCoords = gates.map(function (gate) {
+    const gatePos = parseHexKey(gate.key);
+    return (gatePos.row + 1) + ":" + (gatePos.col + 1);
+  });
+  const gateLabel = gateCoords.length
+    ? gateCoords[0] + (gateCoords.length > 1 ? " +" + (gateCoords.length - 1) : "")
+    : "NONE";
   const neighbors = gateReady && sector ? getAdjacentSectors(sector) : [];
-  const jumpRows = neighbors.map(function (target) {
+  /* Everything the galaxy map needs to mark a jump lane. A destination only
+     publishes what its node already publishes: chart counts and visible rival
+     power obey the same fog gates as the rest of the map. */
+  const jumpTargets = neighbors.map(function (target) {
     const known = sectorHasCharts(target);
     const charted = known ? getSectorChartedCount(target.id) : 0;
     const targetColonies = known ? getSectorColonyCount(target.id) : 0;
@@ -1731,86 +1744,66 @@ function fleetGateJumpContext(sector, row, col) {
     const landingKey = getLandingHexFor(target, sector.id);
     const landingPos = parseHexKey(landingKey);
     const landingCoord = (landingPos.row + 1) + ":" + (landingPos.col + 1);
-    let direction = "↔";
-    if (target.ring < sector.ring) direction = "↩";
-    else if (target.ring > sector.ring) direction = "↗";
-    const meta = getSectorRingLabel(target) + " · LANDS " + landingCoord + " · " +
-      (known ? charted + "/" + getTotalHexes() + " CHARTED" : "UNCHARTED") +
-      (targetColonies ? " · " + targetColonies + " COL" : "") +
-      (rivalPower ? " · ⚔ " + rivalPower : "");
-    return (
-      '<button class="jump-row" data-jump-sector="' + target.id + '"' + (disabledReason ? " disabled" : "") +
-        ' title="' + (disabledReason || ("Jump to " + target.name + "; lands at hex " + landingCoord)) + '"' +
-        ' aria-label="Jump to ' + target.name + ', lands at hex ' + landingCoord + '">' +
-        '<span class="jump-dir" aria-hidden="true">' + direction + '</span>' +
-        '<span class="jump-main">' +
-          '<span class="jump-name">' + target.name + '</span>' +
-          '<span class="jump-meta">' + meta + '</span>' +
-        '</span>' +
-        '<span class="jump-cost' + (canAffordJump ? "" : " short") + '">' + jumpCost + ' ⚡</span>' +
-      '</button>'
-    );
-  }).join("");
+    return {
+      sectorId: target.id,
+      sector: target,
+      name: getSectorLabel(target),
+      known: known,
+      charted: charted,
+      colonies: targetColonies,
+      rivalPower: rivalPower,
+      landingKey: landingKey,
+      landingCoord: landingCoord,
+      meta: getSectorRingLabel(target) + " · LANDS " + landingCoord + " · " +
+        (known ? charted + "/" + getTotalHexes() + " CHARTED" : "UNCHARTED") +
+        (targetColonies ? " · " + targetColonies + " COL" : "") +
+        (rivalPower ? " · ⚔ " + rivalPower : "")
+    };
+  });
   return {
+    sector: sector,
     gates: gates,
     gateReady: gateReady,
+    gateLabel: gateLabel,
     jumpCost: jumpCost,
     localJumpEnergy: localJumpEnergy,
     canAffordJump: canAffordJump,
     gateOps: gateOps,
     canJumpOps: canJumpOps,
     fleet: fleet,
+    selectedIds: selectedShips.map(function (ship) { return ship.id; }),
     selectedCount: selectedCount,
     disabledReason: disabledReason,
     neighbors: neighbors,
-    jumpRows: jumpRows
+    jumpTargets: jumpTargets
   };
 }
 
-function gateJumpSheetHTML(sectorId, row, col) {
-  const sector = getSector(sectorId);
-  if (!sector) return '<div class="slot-lock-note"><span>🌀</span><span>No sector is selected.</span></div>';
-  const info = fleetGateJumpContext(sector, row, col);
-  const coord = (row + 1) + ":" + (col + 1);
-  const gateCoords = info.gates.map(function (gate) {
-    const gatePos = parseHexKey(gate.key);
-    return (gatePos.row + 1) + ":" + (gatePos.col + 1);
+/* The live map context. The gate-jump snapshot is validated against the
+   current galaxy on every repaint, so a stale mode simply stops offering
+   destinations instead of jumping with a bad origin. */
+function getGateJumpPreview() {
+  if (!state || !state.ui || !state.ui.gateJump) return null;
+  const jump = state.ui.gateJump;
+  const sector = getSector(jump.sectorId);
+  if (!sector || !jump.hexKey) return null;
+  const pos = parseHexKey(jump.hexKey);
+  if (!isFinite(pos.row) || !isFinite(pos.col)) return null;
+  const info = fleetGateJumpContext(sector, pos.row, pos.col, jump.shipIds);
+  let blockedReason = "";
+  if (!info.gateReady) blockedReason = gateLockMessage(sector);
+  else if (!info.fleet.length) blockedReason = "No ships are stationed in this hex.";
+  else blockedReason = info.disabledReason;
+  info.sectorId = sector.id;
+  info.originKey = jump.hexKey;
+  info.originCoord = (pos.row + 1) + ":" + (pos.col + 1);
+  info.blockedReason = blockedReason;
+  info.canChoose = !blockedReason && info.jumpTargets.length > 0;
+  info.targetsById = {};
+  info.jumpTargets.forEach(function (target) {
+    info.targetsById[target.sectorId] = target;
   });
-  const gateLabel = gateCoords.length
-    ? gateCoords[0] + (gateCoords.length > 1 ? " +" + (gateCoords.length - 1) : "")
-    : "NONE";
-  const parts = [];
-  parts.push(
-    '<div class="gate-jump-hero">' +
-      '<span class="gate-jump-icon" aria-hidden="true">🌀</span>' +
-      '<span class="gate-jump-main">' +
-        '<span class="gate-jump-title">' + (info.gateReady ? "GATE JUMP" : "GATE LOCKED") + '</span>' +
-        '<span class="gate-jump-meta">HEX ' + coord + ' · GATE ' + gateLabel + ' · ' + info.selectedCount +
-          (info.selectedCount === 1 ? " SHIP SELECTED" : " SHIPS SELECTED") + ' · ' + info.jumpCost + ' ⚡ EACH</span>' +
-      '</span>' +
-      '<span class="gate-jump-ops' + (info.gateReady && info.canJumpOps ? "" : " bad") + '">' +
-        (info.gateReady ? info.gateOps.left + " / " + info.gateOps.cap + " OPS" : "LOCKED") + '</span>' +
-    '</div>'
-  );
-  if (!info.gateReady) {
-    parts.push('<div class="slot-lock-note"><span>🌀</span><span>' + gateLockMessage(sector) + '</span></div>');
-    return parts.join("");
-  }
-  if (!info.fleet.length) {
-    parts.push('<div class="slot-lock-note"><span>🛰️</span><span>No ships are stationed in this hex. Select ships in another fleet first.</span></div>');
-    return parts.join("");
-  }
-  if (!info.selectedCount) {
-    parts.push('<div class="gate-jump-hint">Select at least one ship in the roster, then open Gate Jump again.</div>');
-  }
-  if (!info.canJumpOps) {
-    parts.push('<div class="slot-lock-note"><span>🌀</span><span>This sector\'s gates have spent every jump op this turn. End the turn to reset, or research Gate Throughput to raise the limit.</span></div>');
-  } else if (!info.canAffordJump) {
-    parts.push('<div class="slot-lock-note"><span>⚡</span><span>Not enough energy in ' + sector.name + ' for a jump. Need ' + info.jumpCost + ' ⚡, have ' + formatAmount(info.localJumpEnergy) + '.</span></div>');
-  }
-  parts.push('<div class="sheet-section"><h3>DESTINATIONS</h3><div class="jump-list">' + info.jumpRows + '</div></div>');
-  parts.push('<p class="sheet-note">Each jump burns the origin sector\'s energy and lands on the destination lane\'s labelled hex. Jumping clears the queued route and stands down patrol on the ships that leave.</p>');
-  return parts.join("");
+  return info;
 }
 
 /* The four actions share one grid and one height. SELECT ALL lives in the
@@ -1842,7 +1835,7 @@ function fleetActionDockHTML(row, col) {
       '<button type="button" class="fleet-action-btn primary move" data-fleet-move' +
         (canMove ? "" : " disabled") + ' title="' + moveTitle + '">MOVE</button>' +
       '<button type="button" class="fleet-action-btn gate" data-fleet-jump-menu' +
-        (canOpenJump ? "" : " disabled") + ' title="Choose a system to jump to">GATE JUMP</button>' +
+        (canOpenJump ? "" : " disabled") + ' title="Open the galaxy map and choose a jump lane">GATE JUMP</button>' +
       '<button type="button" class="fleet-action-btn patrol" data-fleet-patrol' +
         (canSetPatrol ? "" : " disabled") + ' title="' + patrolTitle + '">PATROL</button>' +
       '<button type="button" class="fleet-action-btn stand-down" data-fleet-stand-down' +

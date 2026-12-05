@@ -119,6 +119,18 @@
             </div>
           </div>
         </div>
+        <div class="gate-map-banner hidden" id="gate-map-banner" aria-live="polite">
+          <span class="gate-map-icon" aria-hidden="true">🌀</span>
+          <div class="gate-map-main">
+            <span class="kicker" id="gate-map-kicker">GATE JUMP</span>
+            <strong id="gate-map-text">Choose a highlighted sector to jump.</strong>
+            <span class="gate-map-sub" id="gate-map-sub"></span>
+          </div>
+          <div class="gate-map-side">
+            <span class="gate-map-ops" id="gate-map-ops">0 / 0 OPS</span>
+            <button class="gate-map-cancel" id="gate-map-cancel" type="button">CANCEL</button>
+          </div>
+        </div>
         <div class="galaxy-legend" aria-label="Galaxy legend">
           <span class="legend-item"><span class="legend-dot home"></span>HOME</span>
           <span class="legend-item"><span class="legend-dot current"></span>CURRENT</span>
@@ -127,6 +139,7 @@
           <span class="legend-item"><span class="legend-dot rival"></span>RIVAL</span>
           <span class="legend-item"><span class="legend-dot uncharted"></span>UNCHARTED</span>
           <span class="legend-item"><span class="legend-line"></span>JUMP LANE</span>
+          <span class="legend-item hidden" id="galaxy-jump-legend"><span class="legend-dot jump"></span>JUMP TARGET</span>
           <span class="legend-item hidden" id="galaxy-trade-legend"><span class="legend-line trade"></span>TRADE ROUTE</span>
         </div>
         <div class="galaxy-stage" id="galaxy-stage" role="region" tabindex="0" aria-label="Scrollable galaxy map. Scroll or drag in both directions.">

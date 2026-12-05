@@ -22,6 +22,7 @@ function openSectorView(sectorId) {
   }
   if (typeof closeSectorLayerMenu === "function") closeSectorLayerMenu();
   if (typeof closeGalaxyLayerMenu === "function") closeGalaxyLayerMenu();
+  state.ui.gateJump = null;
   state.ui.activeSector = sector.id;
   state.ui.mapMode = "sector";
   state.ui.activeTab = "map";
@@ -38,6 +39,7 @@ function openSectorView(sectorId) {
 function openGalaxyView() {
   if (typeof closeSectorLayerMenu === "function") closeSectorLayerMenu();
   if (typeof closeGalaxyLayerMenu === "function") closeGalaxyLayerMenu();
+  state.ui.gateJump = null;
   state.ui.mapMode = "galaxy";
   state.ui.activeTab = "map";
   state.ui.move = null;
@@ -57,6 +59,7 @@ function openHex(row, col, tab) {
   const sector = getCurrentSector();
   const charted = isHexExplored(row, col, sector.id);
   const system = charted ? getSystemAtHex(row, col, sector.id) : null;
+  state.ui.gateJump = null;
   state.ui.mapMode = "sector";
   state.ui.move = null;
   state.ui.selectedHex = hexKey(row, col);
@@ -294,36 +297,138 @@ function completeFleetMove(targetKey) {
   orderFleetMove(move, path);
 }
 
-function jumpFleetToSector(targetId) {
-  if (state.phase !== "actions" || !state.ui.selectedHex) return;
-  const fromSector = getCurrentSector();
-  const target = getSector(targetId);
-  if (!target || !fromSector || fromSector.neighbors.indexOf(target.id) === -1) {
-    toast("No jump lane to that sector.");
+/* The GATE JUMP dock button opens the galaxy map in destination mode. The
+   selected hull ids and the origin hex are snapshotted into state.ui.gateJump
+   because the sector screen is hidden while the player picks a lane. */
+function openGateJumpMap() {
+  if (state.phase !== "actions" || !state.ui.selectedHex) return false;
+  const sector = getCurrentSector();
+  if (!sector) return false;
+  const pos = parseHexKey(state.ui.selectedHex);
+  if (!isInsideSector(pos.row, pos.col)) return false;
+  const info = fleetGateJumpContext(sector, pos.row, pos.col);
+  if (!info.fleet.length) {
+    toast("No ships are stationed in this hex.");
+    return false;
+  }
+  closeSheet();
+  state.ui.gateJump = {
+    sectorId: sector.id,
+    hexKey: state.ui.selectedHex,
+    shipIds: info.selectedIds.slice()
+  };
+  state.ui.mapMode = "galaxy";
+  state.ui.activeTab = "map";
+  state.ui.move = null;
+  state.ui.selectedHex = null;
+  state.ui.selectedSystem = null;
+  state.ui.selectedTab = "world";
+  state.ui.shipSelection = [];
+  els.planetScreen.classList.add("hidden");
+  hideFleetActionDock();
+  els.main.scrollTop = 0;
+  renderAll();
+  if (typeof scrollGalaxyToCurrentSector === "function") scrollGalaxyToCurrentSector();
+  return true;
+}
+
+/* Leaving the map mode without an order: the tab bar, a load, a turn end and
+   the normal galaxy actions all call this. */
+function clearGateJumpMode() {
+  if (!state || !state.ui) return;
+  state.ui.gateJump = null;
+}
+
+/* CANCEL returns to the origin fleet tab with its ship selection intact, so
+   the player can change the choice without reopening the hex. */
+function cancelGateJumpMap() {
+  const jump = state.ui.gateJump;
+  state.ui.gateJump = null;
+  if (!jump) {
+    renderAll();
     return;
+  }
+  const sector = getSector(jump.sectorId);
+  const pos = jump.hexKey ? parseHexKey(jump.hexKey) : null;
+  if (state.phase === "actions" && sector && pos && isInsideSector(pos.row, pos.col)) {
+    state.ui.activeSector = sector.id;
+    const shipIds = Array.isArray(jump.shipIds) ? jump.shipIds.slice() : [];
+    openHex(pos.row, pos.col, "fleet");
+    const fleet = getFleetAt(pos.row, pos.col, sector.id);
+    state.ui.shipSelection = shipIds.filter(function (id) {
+      return fleet.some(function (ship) { return ship.id === id; });
+    });
+    renderPlanet();
+    const gateButton = els.fleetActionDock
+      ? els.fleetActionDock.querySelector("[data-fleet-jump-menu]")
+      : null;
+    if (gateButton) {
+      try {
+        gateButton.focus({ preventScroll: true });
+      } catch (error) {
+        gateButton.focus();
+      }
+    }
+    return;
+  }
+  renderAll();
+}
+
+/* A click on a highlighted galaxy node hands the snapshotted origin back to
+   the normal jump action. Everything is revalidated first: the node must
+   still be one of the origin's lanes and the jump must still be affordable. */
+function performGateJumpFromMap(targetId) {
+  const jump = state.ui.gateJump;
+  const info = getGateJumpPreview();
+  if (!jump || !info) {
+    clearGateJumpMode();
+    renderAll();
+    toast("This jump order is no longer valid.");
+    return false;
+  }
+  if (info.blockedReason) {
+    toast(info.blockedReason);
+    return false;
+  }
+  if (!info.targetsById || !info.targetsById[targetId]) {
+    toast("No jump lane to that sector.");
+    return false;
+  }
+  return jumpFleetToSector(targetId, jump);
+}
+
+function jumpFleetToSector(targetId, context) {
+  if (state.phase !== "actions") return false;
+  const originSectorId = context && context.sectorId ? context.sectorId : state.ui.activeSector;
+  const fromSector = getSector(originSectorId);
+  const fromKey = context && context.hexKey ? context.hexKey : state.ui.selectedHex;
+  const selection = context && Array.isArray(context.shipIds) ? context.shipIds : state.ui.shipSelection;
+  const target = getSector(targetId);
+  if (!target || !fromSector || !fromKey || fromSector.neighbors.indexOf(target.id) === -1) {
+    toast("No jump lane to that sector.");
+    return false;
   }
 
-  const fromKey = state.ui.selectedHex;
   const pos = parseHexKey(fromKey);
   /* A sector's gate network serves every hull in it. The player no longer has
-     to fly the fleet onto the gate hex to open the jump sheet. */
+     to fly the fleet onto the gate hex to open the jump map. */
   if (!hasOperationalGateInSector(fromSector.id)) {
     toast("Intersector travel requires an operational gate in this sector.");
-    return;
+    return false;
   }
-  const fleet = getFleetAt(pos.row, pos.col);
-  const ids = state.ui.shipSelection.filter(function (id) {
+  const fleet = getFleetAt(pos.row, pos.col, fromSector.id);
+  const ids = selection.filter(function (id) {
     return fleet.some(function (ship) { return ship.id === id; });
   });
   if (!ids.length) {
     toast("Select at least one ship to jump.");
-    return;
+    return false;
   }
 
   const jumpCost = CONFIG.galaxy.jumpEnergyCost || 0;
   if (getSectorStock(fromSector.id, "energy") < jumpCost) {
     toast("Not enough energy in " + fromSector.name + " for the jump (" + jumpCost + " ⚡).");
-    return;
+    return false;
   }
 
   /* Gates spend jump operations. Every operational gate in the sector allows
@@ -332,8 +437,12 @@ function jumpFleetToSector(targetId) {
   if (gateOps.left <= 0) {
     toast("Every gate in " + fromSector.name + " has used its " + gateOps.cap +
       (gateOps.cap === 1 ? " jump op" : " jump ops") + " this turn. End the turn to reset.");
-    return;
+    return false;
   }
+
+  /* A successful order leaves destination mode before the view switches to
+     the landing fleet tab. */
+  state.ui.gateJump = null;
 
   const moving = fleet.filter(function (ship) { return ids.indexOf(ship.id) !== -1; });
   const remaining = fleet.filter(function (ship) { return ids.indexOf(ship.id) === -1; });
@@ -370,6 +479,7 @@ function jumpFleetToSector(targetId) {
   toast("Jumped to " + target.name + " · −" + jumpCost + " ⚡ from " + fromSector.name + " · " +
     moving.length + (moving.length === 1 ? " ship landed" : " ships landed") +
     " at " + (landingPos.row + 1) + ":" + (landingPos.col + 1) + ".");
+  return true;
 }
 
 function handleHexTap(row, col) {

@@ -64,6 +64,7 @@ function cloneSaveState(source) {
   const ui = game.ui || (game.ui = {});
   ui.sheet = null;
   ui.move = null;
+  ui.gateJump = null;
   ui.shipSelection = [];
   ui.eventResolving = false;
   ui.spaceportOpen = false;
@@ -404,6 +405,7 @@ function normalizeRestoredState(game) {
     spaceportOpen: false,
     shipSelection: [],
     move: null,
+    gateJump: null,
     sheet: null,
     mapLayers: { charted: false, patrol: true, landing: true },
     galaxyLayers: { trade: false },
@@ -427,6 +429,7 @@ function normalizeRestoredState(game) {
   };
   ui.sheet = null;
   ui.move = null;
+  ui.gateJump = null;
   ui.shipSelection = [];
   ui.eventResolving = false;
   ui.spaceportOpen = false;

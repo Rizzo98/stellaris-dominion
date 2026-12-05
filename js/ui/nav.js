@@ -56,6 +56,13 @@ function changeTab(tab) {
     state.ui.move = null;
     renderMap();
   }
+  /* A gate-jump pick is a map-only mode; leaving the map abandons it and
+     repaints the hidden galaxy so the banner and target classes are gone when
+     the player comes back. */
+  if (state.ui.gateJump && tab !== "map") {
+    clearGateJumpMode();
+    renderGalaxy();
+  }
   state.ui.activeTab = tab;
   els.main.scrollTop = 0;
   renderNav();

@@ -214,6 +214,10 @@ function createInitialState(ethicId) {
       spaceportOpen: false,
       shipSelection: [],
       move: null,
+      /* While the player is picking a gate-jump lane on the galaxy map, the
+         origin hex and selected hull ids are snapshotted here. The sector
+         screen is hidden, so the map cannot read the live selection. */
+      gateJump: null,
       sheet: null,
       /* Sector map overlays. Patrol coverage and lane landings are on by
          default; charted space is an optional blue wash over every visited
