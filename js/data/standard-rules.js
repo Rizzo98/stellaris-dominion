@@ -4,7 +4,7 @@
    this file by hand: every debug edit published from the console replaces
    it, including these comments and the metadata below.
 
-   Published by @Rizzo98 on 2026-12-04T11:09:54.554Z.
+   Published by @Rizzo98 on 2026-12-04T18:44:34.829Z.
    js/core/run-rules.js applies it over the in-code tables before it
    captures RUN_RULE_DEFAULTS, so RESET, the tweak counter and every new
    match start from these values.
@@ -14,9 +14,9 @@ const STANDARD_RULES_META = {
   "schema": 1,
   "app": "Stellar Dominion MVP v3.0",
   "pushedBy": "Rizzo98",
-  "pushedAt": "2026-12-04T11:09:54.554Z",
-  "tweaks": 2,
-  "turn": 56,
+  "pushedAt": "2026-12-04T18:44:34.829Z",
+  "tweaks": 12,
+  "turn": 70,
   "seed": 2886339632,
   "origin": "Militarist"
 };
@@ -60,7 +60,7 @@ const STANDARD_RULES = {
     },
     "trade": {
       "maxHops": 4,
-      "maxAmount": 100,
+      "maxAmount": 20,
       "baseRoutes": 1
     },
     "gates": {
@@ -1097,7 +1097,7 @@ const STANDARD_RULES = {
         "category": "building",
         "group": "mine",
         "tier": 2,
-        "cost": 30,
+        "cost": 50,
         "requiresTech": [
           "mineTech1"
         ],
@@ -1113,7 +1113,7 @@ const STANDARD_RULES = {
         "category": "building",
         "group": "mine",
         "tier": 3,
-        "cost": 46,
+        "cost": 100,
         "requiresTech": [
           "mineTech2"
         ],
@@ -1143,7 +1143,7 @@ const STANDARD_RULES = {
         "category": "building",
         "group": "power",
         "tier": 2,
-        "cost": 30,
+        "cost": 50,
         "requiresTech": [
           "powerTech1"
         ],
@@ -1159,7 +1159,7 @@ const STANDARD_RULES = {
         "category": "building",
         "group": "power",
         "tier": 3,
-        "cost": 46,
+        "cost": 100,
         "requiresTech": [
           "powerTech2"
         ],
@@ -1189,7 +1189,7 @@ const STANDARD_RULES = {
         "category": "building",
         "group": "lab",
         "tier": 2,
-        "cost": 34,
+        "cost": 60,
         "requiresTech": [
           "labTech1"
         ],
@@ -1205,7 +1205,7 @@ const STANDARD_RULES = {
         "category": "building",
         "group": "lab",
         "tier": 3,
-        "cost": 52,
+        "cost": 120,
         "requiresTech": [
           "labTech2"
         ],
@@ -1235,7 +1235,7 @@ const STANDARD_RULES = {
         "category": "building",
         "group": "embassy",
         "tier": 2,
-        "cost": 34,
+        "cost": 40,
         "requiresTech": [
           "embassyTech1"
         ],
@@ -1251,7 +1251,7 @@ const STANDARD_RULES = {
         "category": "building",
         "group": "embassy",
         "tier": 3,
-        "cost": 52,
+        "cost": 70,
         "requiresTech": [
           "embassyTech2"
         ],
@@ -1282,7 +1282,7 @@ const STANDARD_RULES = {
         "category": "military",
         "group": "corvette",
         "tier": 2,
-        "cost": 28,
+        "cost": 40,
         "requiresTech": [
           "corvettePower1"
         ],
@@ -1314,7 +1314,7 @@ const STANDARD_RULES = {
         "category": "military",
         "group": "corvette",
         "tier": 2,
-        "cost": 28,
+        "cost": 40,
         "requiresTech": [
           "corvetteHull1"
         ],
@@ -1346,7 +1346,7 @@ const STANDARD_RULES = {
         "category": "military",
         "group": "corvette",
         "tier": 2,
-        "cost": 30,
+        "cost": 45,
         "requiresTech": [
           "corvetteSpeed1"
         ],
