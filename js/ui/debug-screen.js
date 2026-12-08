@@ -1177,6 +1177,17 @@ function debugMilitaryHTML(live) {
         keys: ["enabled", "minTurn", "declareChance", "declareCooldown", "maxConcurrent",
           "minFleetRatio", "opinionDeclare", "peaceAfterTurns", "peaceChance", "opinionPeace"]
       })),
+    debugSectionHTML("military-diplomacy", "Diplomacy & alliances",
+      "Rivals send envoys, weigh a ceasefire by how badly their war is going, and sign alliances once their opinion is high enough. An ally covers your colonies, shares its charts and answers whoever is pressing you.",
+      renderDebugObjectHTML(CONFIG.diplomacy, "diplomacy", {
+        source: "config",
+        keys: ["enabled", "offerTurns", "maxOffers", "offerCooldown", "offerChance",
+          "opinionBaseline", "opinionDrift", "opinionCommonEnemy", "opinionAlly", "opinionCeiling",
+          "peaceChance", "peaceWeariness", "wearinessPerLoss",
+          "allyMinOpinion", "allyBreakOpinion", "allyJoinWarOpinion", "pressWindowTurns",
+          "opinionCeasefire", "opinionAlliance", "opinionAllianceBroken",
+          "opinionRefused", "opinionIgnored", "sharedVision", "allyDefense"]
+      })),
     debugSectionHTML("military-siege", "Colony sieges",
       "A hostile fleet that holds a colony hex with no friendly coverage presses the world. Every besieging hull adds progress, defence is the size of the bar, and the colony changes hands when it fills.",
       renderDebugObjectHTML(CONFIG.siege, "siege", {

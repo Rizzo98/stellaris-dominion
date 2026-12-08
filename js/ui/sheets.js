@@ -10,6 +10,9 @@ function showSheet(options) {
   state.ui.sheet = {
     kind: options.kind,
     systemId: options.systemId || null,
+    /* The rival dossier is keyed by empire, so a diplomacy action can repaint
+       the sheet in place without reopening it. */
+    empireId: options.empireId || null,
     slotIndex: typeof options.slotIndex === "number" ? options.slotIndex : null,
     resource: options.resource || null,
     /* The quick-move picker remembers which hex it was opened for, so a row
@@ -166,6 +169,7 @@ function openRivalSheet(empireId) {
   if (!empire) return;
   showSheet({
     kind: "rival",
+    empireId: empire.id,
     kicker: "RIVAL POWER · RING " + empire.ring,
     title: empire.name,
     body: rivalSheetHTML(empire)
@@ -280,6 +284,13 @@ function refreshOpenSheet(options) {
     body = buildingDetailSheetHTML(system, sheet.slotIndex);
   } else if (sheet.kind === "research-queue") {
     body = researchQueueSheetHTML();
+  } else if (sheet.kind === "rival") {
+    const empire = getEmpire(sheet.empireId);
+    if (!empire) {
+      closeSheet();
+      return;
+    }
+    body = rivalSheetHTML(empire);
   } else {
     return;
   }

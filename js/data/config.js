@@ -384,6 +384,60 @@ const CONFIG = {
     opinionPeace: -10
   },
 
+  /* Diplomacy between the player and the rival powers: offers, opinion and
+     alliances. A power's opinion of the player drifts toward the baseline
+     each turn, rises while the two share an enemy, and falls when the player
+     ignores an offer. A ceasefire is decided by how badly the war is going
+     (getEmpireWarWeariness), not by opinion: beat a power and it will talk.
+     An alliance is a plain opinion bar, so it is earned over time and it
+     carries obligations — the ally answers whoever is pressing the player,
+     and the player enters the ally's wars the moment the pact is signed. */
+  diplomacy: {
+    enabled: true,
+    /* Turns an offer stays in the inbox before it lapses unanswered. */
+    offerTurns: 3,
+    /* Offers the player may hold in the inbox at once. */
+    maxOffers: 4,
+    /* Turns a power waits before it offers the player anything again. */
+    offerCooldown: 6,
+    /* Chance per power per turn that a willing rival sends an offer. */
+    offerChance: 0.16,
+    /* Opinion is pulled this many points a turn toward the baseline. */
+    opinionBaseline: 0,
+    opinionDrift: 1,
+    /* Opinion per turn while both sides are at war with the same power. */
+    opinionCommonEnemy: 4,
+    /* Opinion per turn while the two are allied. */
+    opinionAlly: 2,
+    /* Goodwill stops climbing here, so an old friendship cannot outrun a
+       fresh insult and a long alliance is not permanently unbreakable. */
+    opinionCeiling: 60,
+    /* A ceasefire starts at this chance and rises with war weariness. */
+    peaceChance: 0.15,
+    peaceWeariness: 0.75,
+    /* Hulls lost, per point of weariness. */
+    wearinessPerLoss: 0.1,
+    /* Opinion an alliance needs, before the archetype's own bias. */
+    allyMinOpinion: 25,
+    /* Below this opinion a rival dissolves the alliance on its own. */
+    allyBreakOpinion: 5,
+    /* An ally joins a war against whoever is pressing the player above this. */
+    allyJoinWarOpinion: 15,
+    /* Turns a raid counts as "still pressing" for mutual defence. */
+    pressWindowTurns: 10,
+    /* Opinion written when a ceasefire is signed: the relief is mutual. */
+    opinionCeasefire: 15,
+    /* Opinion written when an alliance is signed, broken, refused or ignored. */
+    opinionAlliance: 10,
+    opinionAllianceBroken: -20,
+    opinionRefused: -8,
+    opinionIgnored: -5,
+    /* Shared vision: an ally's holdings are charted for the player. */
+    sharedVision: true,
+    /* Allied patrols and strongholds cover each other's colonies. */
+    allyDefense: true
+  },
+
   /* Encounter cards are paced, not drawn every turn. The opening card lands
      on openingTurn; after that one card is due every 'interval' turns.
      intervalRamp can accelerate the deck later, for example

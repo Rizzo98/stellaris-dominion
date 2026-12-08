@@ -245,6 +245,14 @@ function getExploredHexes(sectorId) {
     const structure = sector.structures[key];
     if (structure && (!structure.owner || structure.owner === "player")) explored.add(key);
   });
+  /* An ally shares its charts: its colonies, hulls and works read as explored
+     while the pact stands. Nothing is written to sector.explored, so breaking
+     the alliance closes the fog again on the next look. The guard keeps a
+     module load order (or a harness that loads this file alone) from throwing
+     where diplomacy does not exist. */
+  if (typeof getAllyVisionHexes === "function") {
+    getAllyVisionHexes(sector.id).forEach(function (key) { explored.add(key); });
+  }
   return explored;
 }
 

@@ -813,6 +813,43 @@ button.structure-card[aria-expanded="true"] .structure-card-chevron{
 .rival-last{font-family:var(--mono);font-size:6.4px;color:var(--faint);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rival-side{display:flex;flex-direction:column;align-items:flex-end;gap:3px}
 .rival-cols{font-family:var(--mono);font-size:7px;font-weight:700;color:var(--rival-color,#ffb3b3)}
+/* The diplomacy inbox sits above the rival list: an offer is a question the
+   player owes an answer to, and an alliance is the one standing answer. */
+.envoy-inbox{display:flex;flex-direction:column;gap:7px}
+.envoy-inbox:empty{display:none}
+.envoy-allies{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.envoy-allies-label{font-family:var(--mono);font-size:6.4px;letter-spacing:.06em;color:var(--green)}
+.envoy-ally{
+  display:inline-flex;align-items:center;gap:4px;
+  border:1px solid rgba(142,230,163,.34);border-radius:999px;padding:3px 8px;
+  background:rgba(17,37,31,.5);
+  font-family:var(--mono);font-size:7px;font-weight:700;color:var(--rival-color,var(--green));
+}
+.envoy-card{
+  display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:8px;align-items:center;
+  border:1px solid var(--gold);border-radius:12px;padding:8px 9px;
+  background:linear-gradient(135deg,rgba(38,31,17,.72),rgba(12,20,32,.9));
+}
+.envoy-emoji{
+  width:30px;height:30px;border-radius:50%;display:grid;place-items:center;
+  font-size:15px;border:1px solid var(--rival-color,var(--gold));background:rgba(19,16,11,.72);
+}
+.envoy-main{min-width:0;display:flex;flex-direction:column;gap:2px}
+.envoy-name{
+  font-size:11px;font-weight:800;line-height:1.2;color:var(--rival-color,var(--gold));
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.envoy-meta{font-family:var(--mono);font-size:6.6px;letter-spacing:.02em;color:var(--muted);line-height:1.4}
+.envoy-actions{display:flex;flex-direction:column;gap:4px}
+.envoy-btn{
+  min-height:26px;padding:0 9px;border-radius:7px;border:1px solid var(--line-bright);
+  font-family:var(--mono);font-size:6.8px;font-weight:800;letter-spacing:.06em;
+  color:var(--text);background:rgba(18,30,47,.9);
+}
+.envoy-btn.accept{border-color:rgba(142,230,163,.44);color:var(--green);background:rgba(17,37,31,.7)}
+.envoy-btn.decline{color:var(--muted)}
+.envoy-btn:active{transform:scale(.96)}
+
 .military-log{display:flex;flex-direction:column;gap:5px}
 .military-log-row{
   display:grid;grid-template-columns:30px minmax(0,1fr);gap:7px;align-items:start;
@@ -825,7 +862,10 @@ button.structure-card[aria-expanded="true"] .structure-card-chevron{
   border-left-color:var(--red);background:rgba(45,20,27,.38);
 }
 .military-log-row.tone-victory,.military-log-row.tone-hold{border-left-color:var(--green);background:rgba(17,37,31,.36)}
-.military-log-row.tone-contact,.military-log-row.tone-raid-start{border-left-color:var(--gold);background:rgba(44,36,21,.32)}
+.military-log-row.tone-alliance{border-left-color:var(--green);background:rgba(17,37,31,.5)}
+.military-log-row.tone-contact,.military-log-row.tone-raid-start,.military-log-row.tone-diplo{
+  border-left-color:var(--gold);background:rgba(44,36,21,.32);
+}
 .military-log-row.tone-rival{border-left-color:var(--violet);background:rgba(34,27,50,.32)}
 
 /* ---------- rival sheet ---------- */

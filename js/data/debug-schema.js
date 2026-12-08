@@ -353,6 +353,41 @@ const DEBUG_FIELD_META = {
   "config:war.peaceChance": { label: "Peace chance after that", min: 0, max: 1, step: 0.05 },
   "config:war.opinionPeace": { label: "Opinion on peace", min: -200, max: 100, step: 1 },
 
+  /* ---------- diplomacy and alliances ---------- */
+  "config:diplomacy.offerTurns": { label: "Turns an offer stands", min: 1, max: 50, step: 1 },
+  "config:diplomacy.maxOffers": { label: "Offers in the inbox", min: 1, max: 20, step: 1 },
+  "config:diplomacy.offerCooldown": { label: "Turns between envoys", min: 0, max: 200, step: 1 },
+  "config:diplomacy.offerChance": { label: "Envoy chance / turn", min: 0, max: 1, step: 0.01 },
+  "config:diplomacy.opinionBaseline": { label: "Opinion baseline", min: -100, max: 100, step: 1 },
+  "config:diplomacy.opinionDrift": { label: "Opinion drift / turn", min: 0, max: 20, step: 1 },
+  "config:diplomacy.opinionCommonEnemy": { label: "Opinion: shared enemy", min: 0, max: 50, step: 1 },
+  "config:diplomacy.opinionAlly": { label: "Opinion: allied", min: 0, max: 50, step: 1 },
+  "config:diplomacy.opinionCeiling": {
+    label: "Goodwill ceiling",
+    help: "Opinion stops climbing here, so a long alliance cannot make itself unbreakable.",
+    min: 0,
+    max: 100,
+    step: 1
+  },
+  "config:diplomacy.peaceChance": { label: "Ceasefire base chance", min: 0, max: 1, step: 0.05 },
+  "config:diplomacy.peaceWeariness": {
+    label: "Ceasefire from weariness",
+    help: "War weariness adds up to this much acceptance chance. Weariness is the power's own hull losses plus a stalled campaign against you.",
+    min: 0,
+    max: 1,
+    step: 0.05
+  },
+  "config:diplomacy.wearinessPerLoss": { label: "Weariness per hull lost", min: 0, max: 1, step: 0.01 },
+  "config:diplomacy.allyMinOpinion": { label: "Opinion to ally", min: -100, max: 100, step: 1 },
+  "config:diplomacy.allyBreakOpinion": { label: "Opinion that breaks it", min: -100, max: 100, step: 1 },
+  "config:diplomacy.allyJoinWarOpinion": { label: "Opinion to join a war", min: -100, max: 100, step: 1 },
+  "config:diplomacy.pressWindowTurns": { label: "Turns a raid still counts", min: 0, max: 100, step: 1 },
+  "config:diplomacy.opinionCeasefire": { label: "Opinion on ceasefire", min: -100, max: 100, step: 1 },
+  "config:diplomacy.opinionAlliance": { label: "Opinion on alliance", min: -100, max: 100, step: 1 },
+  "config:diplomacy.opinionAllianceBroken": { label: "Opinion on break", min: -200, max: 100, step: 1 },
+  "config:diplomacy.opinionRefused": { label: "Opinion when refused", min: -100, max: 100, step: 1 },
+  "config:diplomacy.opinionIgnored": { label: "Opinion when ignored", min: -100, max: 100, step: 1 },
+
   /* ---------- colony sieges ---------- */
   "config:siege.baseDefense": { label: "Base colony defence", min: 1, max: 200, step: 1 },
   "config:siege.populationDefensePer": {

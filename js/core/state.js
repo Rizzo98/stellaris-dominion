@@ -183,6 +183,16 @@ function createInitialState(ethicId) {
        battle reports and the one-line military log. */
     empires: generated.empires || [],
     military: createMilitaryState(galaxy.seed),
+    /* Offers on the table between the player and the rival powers, and the
+       bookkeeping for them (a serial for the inbox, one cooldown per power).
+       Opinion and stances live on empire.relations, not here: a relation is
+       the record of how two powers stand, an offer is a question waiting for
+       an answer. */
+    diplomacy: {
+      offers: [],
+      offerSerial: 0,
+      lastOfferTurn: {}
+    },
     shipSerial: startingFleet.length,
     tech: {
       active: null,

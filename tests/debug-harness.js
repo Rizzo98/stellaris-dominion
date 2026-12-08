@@ -422,6 +422,9 @@ includes(html, 'data-debug-path="siege.captureEnabled"', "the military tab expos
 includes(html, "Wars between powers", "the military tab reports the war rules");
 includes(html, 'data-debug-path="war.declareChance"', "the military tab exposes the war chance");
 includes(html, 'data-debug-path="war.maxConcurrent"', "the military tab exposes the war limit");
+includes(html, "Diplomacy & alliances", "the military tab reports the diplomacy rules");
+includes(html, 'data-debug-path="diplomacy.allyMinOpinion"', "the military tab exposes the alliance bar");
+includes(html, 'data-debug-path="diplomacy.offerTurns"', "the military tab exposes the offer lifespan");
 excludes(html, "undefined", "the military tab never prints undefined");
 
 run("debugTabId = 'content'; renderDebugScreen();");

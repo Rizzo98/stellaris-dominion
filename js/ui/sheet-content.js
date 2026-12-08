@@ -221,11 +221,9 @@ function rivalSheetHTML(empire) {
   parts.push(breakdownRow("Current action", "Turn " + (empire.lastActionTurn || 1), {
     sub: getEmpireActionLabel(empire)
   }));
-  parts.push(breakdownRow("Relations", stanceLabel, {
-    amountClass: relation.stance === "war" ? "text-bad" : relation.stance === "ally" ? "text-good" : "",
-    sub: "Opinion " + relation.opinion + " · since turn " + relation.sinceTurn
-  }));
-  /* Wars against other powers, and the campaign this one is running. Only
+  /* The standing with the player is not repeated here: the DIPLOMACY section
+     below owns it, with the opinion that moves it and the actions it allows.
+     Wars against other powers, and the campaign this one is running. Only
      met powers are named, so the dossier never publishes a first contact. */
   const foreignWars = getEmpireEnemies(empire).filter(function (other) {
     return other.id !== "player" && other.met;
@@ -265,6 +263,67 @@ function rivalSheetHTML(empire) {
       ? getSectorRingLabel(home) + (homeCharted ? " · " + getSectorColonyCount(home.id) + " player colonies" : "")
       : ""
   }));
+  parts.push("</div>");
+
+  /* Diplomacy: what the player can do about this power, and what it would take
+     for the answer to be yes. The buttons are the only place a treaty is
+     signed, and the reasons are the same clauses the AI logs. */
+  parts.push('<div class="sheet-section"><h3>DIPLOMACY</h3>');
+  parts.push(breakdownRow("Standing", stanceLabel, {
+    amountClass: relation.stance === "war" ? "text-bad" : relation.stance === "ally" ? "text-good" : "",
+    sub: "Since turn " + relation.sinceTurn
+  }));
+  const allThreshold = getAllianceOpinionThreshold(empire);
+  parts.push(breakdownRow("Opinion", (relation.opinion > 0 ? "+" : "") + relation.opinion, {
+    amountClass: relation.opinion >= allThreshold ? "text-good" : relation.opinion <= 0 ? "text-bad" : "",
+    sub: getOpinionTrendLabel(empire)
+  }));
+  if (relation.stance === "neutral") {
+    parts.push(breakdownRow("Alliance needs", allThreshold + " goodwill", {
+      amountClass: relation.opinion >= allThreshold ? "text-good" : "",
+      sub: relation.opinion >= allThreshold
+        ? "This power would sign today."
+        : "Short by " + (allThreshold - relation.opinion) + " · it grows with time and a shared enemy."
+    }));
+  }
+  if (relation.stance === "war") {
+    parts.push(breakdownRow("War weariness", Math.round(getEmpireWarWeariness(empire) * 100) + "%", {
+      amountClass: getEmpireWarWeariness(empire) >= 0.5 ? "text-good" : "",
+      sub: "Losses, and a campaign that is not going anywhere"
+    }));
+  }
+  const pendingOffer = getPendingOfferBetween("player", empire.id);
+  const diploActions = [];
+  if (!isDiplomacyEnabled()) {
+    parts.push(breakdownRow("Diplomacy", "SWITCHED OFF", { sub: "CONFIG.diplomacy.enabled is false for this run." }));
+  } else if (pendingOffer) {
+    const outgoing = pendingOffer.fromId === "player";
+    parts.push(breakdownRow(outgoing ? "Your offer" : "Their offer",
+      getOfferKindLabel(pendingOffer.kind).toUpperCase(), {
+        sub: outgoing
+          ? "Waiting for an answer · expires turn " + pendingOffer.expiresTurn
+          : "Expires turn " + pendingOffer.expiresTurn
+      }));
+    if (outgoing) {
+      diploActions.push('<button class="secondary-btn" type="button" data-diplo-action="withdraw:' +
+        pendingOffer.id + '">WITHDRAW OFFER</button>');
+    } else {
+      diploActions.push('<button class="primary-btn" type="button" data-diplo-answer="' +
+        pendingOffer.id + ':accept">ACCEPT</button>');
+      diploActions.push('<button class="secondary-btn" type="button" data-diplo-answer="' +
+        pendingOffer.id + ':decline">DECLINE</button>');
+    }
+  } else if (relation.stance === "war") {
+    diploActions.push('<button class="primary-btn" type="button" data-diplo-action="peace:' +
+      empire.id + '">OFFER CEASEFIRE</button>');
+  } else if (relation.stance === "neutral") {
+    diploActions.push('<button class="primary-btn" type="button" data-diplo-action="alliance:' +
+      empire.id + '"' + (relation.opinion >= allThreshold ? "" : " disabled") + '>OFFER ALLIANCE</button>');
+  } else if (relation.stance === "ally") {
+    diploActions.push('<button class="secondary-btn danger" type="button" data-diplo-action="break:' +
+      empire.id + '">BREAK ALLIANCE</button>');
+  }
+  if (diploActions.length) parts.push('<div class="sheet-action-row">' + diploActions.join("") + "</div>");
   parts.push("</div>");
 
   parts.push('<div class="sheet-section"><h3>FORCES</h3>');

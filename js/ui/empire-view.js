@@ -36,6 +36,55 @@ function renderEmpireMilitary(econ, military) {
     '</div>';
 }
 
+/* The diplomacy inbox. An offer a power has made is a decision the player
+   owes an answer to, so it sits above the rival list until it is answered or
+   lapses. The whole section hides when there is nothing to say: no offers and
+   no allies means the empire tab stays exactly as quiet as it was. */
+function renderEnvoyInbox() {
+  if (!els.empireEnvoyInbox) return;
+  const offers = getPlayerOffers();
+  const allies = getPlayerAllies();
+  if (els.empireEnvoyLabel) els.empireEnvoyLabel.hidden = !offers.length && !allies.length;
+  if (!offers.length && !allies.length) {
+    els.empireEnvoyInbox.innerHTML = "";
+    return;
+  }
+  const parts = [];
+  if (allies.length) {
+    parts.push(
+      '<div class="envoy-allies">' +
+        '<span class="envoy-allies-label">🤝 ALLIED</span>' +
+        allies.map(function (empire) {
+          return '<button type="button" class="envoy-ally" data-rival-sheet="' + empire.id + '"' +
+            ' style="--rival-color:' + empire.color + '">' +
+            '<span aria-hidden="true">' + empire.emoji + '</span>' + empire.name +
+          '</button>';
+        }).join("") +
+      '</div>'
+    );
+  }
+  offers.forEach(function (offer) {
+    const empire = getEmpire(offer.fromId);
+    if (!empire) return;
+    const left = Math.max(0, offer.expiresTurn - state.turn);
+    const when = left === 0 ? "expires this turn" : "expires in " + left + (left === 1 ? " turn" : " turns");
+    parts.push(
+      '<div class="envoy-card" style="--rival-color:' + empire.color + '">' +
+        '<span class="envoy-emoji" aria-hidden="true">' + empire.emoji + '</span>' +
+        '<span class="envoy-main">' +
+          '<span class="envoy-name">' + empire.name + '</span>' +
+          '<span class="envoy-meta">proposes ' + getOfferKindPhrase(offer.kind) + ' · ' + when + '</span>' +
+        '</span>' +
+        '<span class="envoy-actions">' +
+          '<button type="button" class="envoy-btn accept" data-diplo-answer="' + offer.id + ':accept">ACCEPT</button>' +
+          '<button type="button" class="envoy-btn decline" data-diplo-answer="' + offer.id + ':decline">DECLINE</button>' +
+        '</span>' +
+      '</div>'
+    );
+  });
+  els.empireEnvoyInbox.innerHTML = parts.join("");
+}
+
 function renderRivalList() {
   if (!els.empireRivalList) return;
   const empires = getMetEmpires();
@@ -52,6 +101,9 @@ function renderRivalList() {
     /* Wars against other powers are the news on this card: a rival the player
        is not the only enemy of behaves very differently. */
     const atWarWith = getEmpireWarLabel(empire);
+    /* A treaty changes what the power will do to the player, so it is worth a
+       chip. At war is the standing default and prints nothing. */
+    const treaty = getPlayerTreatyLabel(empire);
     /* The decision trace says what the fleet is doing; the fallback keeps an
        older save readable. */
     const activity = getEmpireDecisionLabel(empire) || getEmpireActionLabel(empire);
@@ -66,6 +118,8 @@ function renderRivalList() {
           '<span class="rival-last">' + activity + '</span>' +
         '</span>' +
         '<span class="rival-side">' +
+          (treaty === "ALLIED" ? '<span class="pill allied">🤝 ALLY</span>' : "") +
+          (treaty === "NEUTRAL" ? '<span class="pill quiet">⚖ ' + treaty + '</span>' : "") +
           '<span class="pill alert">⚔ ' + power + '</span>' +
           '<span class="rival-cols">⚑ ' + colonies + '</span>' +
         '</span>' +
@@ -181,6 +235,7 @@ function renderEmpireView() {
 
   renderEmpireMilitary(econ, military);
   renderSectorLedgerList(econ);
+  renderEnvoyInbox();
   renderRivalList();
   renderMilitaryLog();
 

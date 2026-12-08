@@ -192,11 +192,17 @@ function bindEvents() {
     openResearchQueueSheet();
   });
 
-  // Empire tab: rival dossiers + planet list.
+  // Empire tab: rival dossiers, the envoy inbox and the planet list.
   function handleEmpireClick(event) {
     const rivalButton = event.target.closest("[data-rival-sheet]");
     if (rivalButton) {
       openRivalSheet(rivalButton.getAttribute("data-rival-sheet"));
+      return;
+    }
+    const answerButton = event.target.closest("[data-diplo-answer]");
+    if (answerButton) {
+      const bits = answerButton.getAttribute("data-diplo-answer").split(":");
+      playerAnswerOffer(bits[0], bits[1] === "accept");
       return;
     }
     const button = event.target.closest("[data-open-system]");
@@ -204,6 +210,7 @@ function bindEvents() {
     openPlanet(button.getAttribute("data-open-system"));
   }
   els.empireList.addEventListener("click", handleEmpireClick);
+  if (els.empireEnvoyInbox) els.empireEnvoyInbox.addEventListener("click", handleEmpireClick);
   if (els.empireRivalList) els.empireRivalList.addEventListener("click", handleEmpireClick);
 
   // Hex tabs and planet/fleet actions.
@@ -421,6 +428,24 @@ function bindEvents() {
     const saveButton = event.target.closest("[data-save-action]");
     if (saveButton) {
       handleSaveAction(saveButton.getAttribute("data-save-action"));
+      return;
+    }
+    /* Diplomacy answers share one attribute in the dossier and in the empire
+       tab's inbox, so both entry points run the same action. */
+    const diploAnswer = event.target.closest("[data-diplo-answer]");
+    if (diploAnswer) {
+      const bits = diploAnswer.getAttribute("data-diplo-answer").split(":");
+      playerAnswerOffer(bits[0], bits[1] === "accept");
+      return;
+    }
+    const diploAction = event.target.closest("[data-diplo-action]");
+    if (diploAction) {
+      const bits = diploAction.getAttribute("data-diplo-action").split(":");
+      const target = bits.slice(1).join(":");
+      if (bits[0] === "peace") playerOfferDiplomacy(target, "peace");
+      else if (bits[0] === "alliance") playerOfferDiplomacy(target, "alliance");
+      else if (bits[0] === "break") playerBreakAlliance(target);
+      else if (bits[0] === "withdraw") playerWithdrawOffer(target);
       return;
     }
     const battleButton = event.target.closest("[data-battle-open]");

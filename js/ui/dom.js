@@ -95,6 +95,8 @@ const els = {
   empireTotals: byId("empire-totals"),
   empireMeta: byId("empire-meta"),
   empireMilitary: byId("empire-military"),
+  empireEnvoyLabel: byId("empire-envoy-label"),
+  empireEnvoyInbox: byId("empire-envoy-inbox"),
   empireRivalList: byId("empire-rival-list"),
   empireSectorLedger: byId("empire-sector-ledger"),
   empireMilitaryLog: byId("empire-military-log"),

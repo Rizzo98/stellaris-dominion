@@ -448,6 +448,62 @@ function normalizeSavedEmpires(game) {
   });
 }
 
+
+/* Offers added with the diplomacy pass. An offer is a question, so a corrupted
+   one is dropped rather than repaired into a choice that does nothing; the
+   serial is lifted past every id already in the inbox so a new offer can never
+   overwrite an old one. Nothing here looks a power up: while a save is being
+   restored the live state is still the previous run's. */
+function normalizeSavedDiplomacy(game) {
+  const turn = typeof game.turn === "number" && game.turn > 0 ? Math.floor(game.turn) : 1;
+  const raw = game.diplomacy && typeof game.diplomacy === "object" && !Array.isArray(game.diplomacy)
+    ? game.diplomacy
+    : null;
+  const dip = { offers: [], offerSerial: 0, lastOfferTurn: {} };
+  if (raw) {
+    if (typeof raw.offerSerial === "number" && isFinite(raw.offerSerial) && raw.offerSerial > 0) {
+      dip.offerSerial = Math.floor(raw.offerSerial);
+    }
+    if (raw.lastOfferTurn && typeof raw.lastOfferTurn === "object" && !Array.isArray(raw.lastOfferTurn)) {
+      Object.keys(raw.lastOfferTurn).forEach(function (id) {
+        const offered = Number(raw.lastOfferTurn[id]);
+        if (typeof id === "string" && isFinite(offered) && offered > 0) {
+          dip.lastOfferTurn[id] = Math.floor(offered);
+        }
+      });
+    }
+    if (Array.isArray(raw.offers)) {
+      raw.offers.forEach(function (offer) {
+        if (!offer || typeof offer !== "object" || Array.isArray(offer)) return;
+        if (typeof offer.id !== "string" || !offer.id) return;
+        if (typeof offer.fromId !== "string" || !offer.fromId) return;
+        if (typeof offer.toId !== "string" || !offer.toId) return;
+        if (offer.fromId === offer.toId) return;
+        if (DIPLOMACY_OFFER_KINDS.indexOf(offer.kind) === -1) return;
+        /* An offer with no expiry of its own gets the shipped lifespan from
+           the turn it was made, not from the turn the save was taken. */
+        const made = isFinite(Number(offer.turn)) && Number(offer.turn) > 0
+          ? Math.floor(Number(offer.turn))
+          : turn;
+        const expires = Number(offer.expiresTurn);
+        dip.offers.push({
+          id: offer.id,
+          fromId: offer.fromId,
+          toId: offer.toId,
+          kind: offer.kind,
+          turn: made,
+          expiresTurn: isFinite(expires) && expires > 0 ? Math.floor(expires) : made + 3
+        });
+      });
+    }
+  }
+  dip.offers.forEach(function (offer) {
+    const serial = parseInt(String(offer.id).replace(/[^0-9]/g, ""), 10);
+    if (isFinite(serial) && serial > dip.offerSerial) dip.offerSerial = serial;
+  });
+  game.diplomacy = dip;
+}
+
 /* Defaults cover a save made before a field existed. The values are chosen
    to match a run's opening state; current saves already carry every field. */
 function normalizeRestoredState(game) {
@@ -473,6 +529,7 @@ function normalizeRestoredState(game) {
 
   game.turn = typeof game.turn === "number" && game.turn > 0 ? game.turn : 1;
   game.runId = typeof game.runId === "number" ? game.runId : 1;
+  normalizeSavedDiplomacy(game);
   game.ethic = ETHICS[game.ethic] ? game.ethic : null;
   game.stability = typeof game.stability === "number" ? game.stability : CONFIG.stability.start;
   game.stats = Object.assign({ anomaliesFound: 0, anomaliesSurveyed: 0, surveysStarted: 0 }, game.stats || {});

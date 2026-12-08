@@ -505,10 +505,18 @@ function sideMatches(source, side) {
   return source.side === side;
 }
 
-function getDefenseCoverageAt(sectorId, row, col, side) {
+/* Defensive sources covering one hex. With the allies option an ally's patrol
+   or stronghold also covers a world it does not own: that is what an alliance
+   buys at the point of contact. "rival" is a category rather than a side, so
+   it never resolves to an ally. */
+function getDefenseCoverageAt(sectorId, row, col, side, options) {
+  const opts = options || {};
   return collectDefenseSources(sectorId).filter(function (source) {
-    if (!sideMatches(source, side)) return false;
-    return hexDistance(source.row, source.col, row, col) <= source.radius;
+    if (hexDistance(source.row, source.col, row, col) > source.radius) return false;
+    if (sideMatches(source, side)) return true;
+    if (!opts.allies || !isAllyDefenseEnabled()) return false;
+    if (!side || side === "rival" || source.side === "rival") return false;
+    return areOwnersAllied(source.side, side);
   });
 }
 
@@ -1368,7 +1376,11 @@ function resolveColonyAssaults() {
     const visible = involvesPlayer || (!!sector && sectorHasCharts(sector));
     if (besieger && visible) markEmpireMet(besieger, "siege");
 
-    const defenders = getDefenseCoverageAt(system.sectorId, system.row, system.col, ownerId);
+    /* An ally's coverage counts for its friend's colony: a pact that changes
+       nothing on the map would be a label, not an alliance. */
+    const defenders = getDefenseCoverageAt(system.sectorId, system.row, system.col, ownerId, {
+      allies: true
+    });
     if (defenders.length) {
       clearSystemSiege(system);
       if (!system.raidIntercepted) {

@@ -638,6 +638,12 @@ function trackWarCapture(winnerId, loserId) {
 function declareWar(idA, idB, options) {
   const opts = options || {};
   const cfg = getWarConfig();
+  /* An alliance and a war can never share a pair: whoever wants the war has to
+     dissolve the pact first, so no screen can show both at once. */
+  const declared = idA === "player" ? getEmpire(idB) : getEmpire(idA);
+  if (declared && getEmpireRelation(declared, idA === "player" ? "player" : idB).stance === "ally") {
+    return false;
+  }
   const opinion = typeof opts.opinion === "number"
     ? opts.opinion
     : (typeof cfg.opinionDeclare === "number" ? cfg.opinionDeclare : -45);
@@ -690,6 +696,704 @@ function getEmpireWarLabel(empire) {
   }).map(function (other) {
     return other.short || other.name;
   }).join(", ");
+}
+
+
+/* ---------- diplomacy: offers, opinion and alliances ---------- */
+
+/* Opinion is one number on each relation, clamped to a hundred points either
+   way. It is the whole gate for an alliance and a nudge for a ceasefire; the
+   war itself is decided by how badly it is going (getEmpireWarWeariness), so
+   a power you have beaten will talk even while it dislikes you. */
+const DIPLOMACY_OPINION_MIN = -100;
+const DIPLOMACY_OPINION_MAX = 100;
+const DIPLOMACY_OFFER_KINDS = ["peace", "alliance"];
+
+function getDiplomacyConfig() {
+  return CONFIG.diplomacy || {};
+}
+
+function isDiplomacyEnabled() {
+  return getDiplomacyConfig().enabled !== false;
+}
+
+function getOfferKindLabel(kind) {
+  if (kind === "peace") return "ceasefire";
+  if (kind === "alliance") return "alliance";
+  return "proposal";
+}
+
+/* "a ceasefire", "an alliance": the phrase a sentence can take as it stands. */
+function getOfferKindPhrase(kind) {
+  return (kind === "alliance" ? "an " : "a ") + getOfferKindLabel(kind);
+}
+
+/* A name a dispatch may print. An uncharted power stays anonymous, exactly as
+   the fog requires everywhere else. */
+function getEmpireFogName(empire) {
+  if (!empire) return "a power";
+  return empire.met ? empire.name : "an uncharted power";
+}
+
+function logDiplomacy(empire, tone, text) {
+  if (!empire || !text) return false;
+  pushMilitaryLog({ tone: tone, empireId: empire.id, text: text });
+  return true;
+}
+
+/* ---------- opinion ---------- */
+
+function getEmpireOpinion(empire, otherId) {
+  const relation = getEmpireRelation(empire, otherId);
+  return relation ? relation.opinion : 0;
+}
+
+/* Writes opinion in place. getEmpireRelation may hand back the default object
+   for a pair that was never written, so every change goes through
+   setEmpireRelation and lands on the real record. */
+function adjustEmpireOpinion(empire, otherId, delta) {
+  if (!empire || !otherId || !delta) return 0;
+  const relation = getEmpireRelation(empire, otherId);
+  if (!relation) return 0;
+  const next = clamp(Math.round(relation.opinion + delta), DIPLOMACY_OPINION_MIN, DIPLOMACY_OPINION_MAX);
+  setEmpireRelation(empire, otherId, relation.stance, { opinion: next, sinceTurn: relation.sinceTurn });
+  return next;
+}
+
+/* The opinion two owners share, read from whichever side has a record. The
+   player has no empire object, so a pair with the player only stores one. */
+function getPairOpinion(idA, idB) {
+  const a = idA === "player" ? null : getEmpire(idA);
+  if (a) return getEmpireOpinion(a, idB);
+  const b = idB === "player" ? null : getEmpire(idB);
+  if (b) return getEmpireOpinion(b, idA);
+  return 0;
+}
+
+/* Powers both sides are at war with: the enemy of my enemy. Works for the
+   player or for another empire as the second owner, because every relation is
+   stored on the empire naming the other side. */
+function getSharedEnemies(empire, otherId) {
+  const out = [];
+  if (!empire || !otherId || otherId === empire.id || !state || !state.empires) return out;
+  state.empires.forEach(function (candidate) {
+    if (!candidate || !candidate.id || candidate.active === false) return;
+    if (candidate.id === empire.id || candidate.id === otherId) return;
+    if (getEmpireRelation(empire, candidate.id).stance !== "war") return;
+    if (getEmpireRelation(candidate, otherId).stance !== "war") return;
+    out.push(candidate);
+  });
+  return out;
+}
+
+/* One opinion step per empire per turn: drift toward the baseline, a shared
+   enemy pulls up, and an alliance keeps the two warming to each other. The
+   trend is derived, never stored, so the dossier can show the arithmetic
+   without a save field that can go stale. */
+function empireOpinionTick(empire) {
+  if (!empire || !isDiplomacyEnabled()) return false;
+  const cfg = getDiplomacyConfig();
+  const relation = getEmpireRelation(empire, "player");
+  if (!relation) return false;
+  const before = relation.opinion;
+  const baseline = cfg.opinionBaseline == null ? 0 : cfg.opinionBaseline;
+  const drift = Math.max(0, cfg.opinionDrift == null ? 1 : cfg.opinionDrift);
+  let delta = 0;
+  if (relation.opinion > baseline) delta -= drift;
+  else if (relation.opinion < baseline) delta += drift;
+  /* The enemy of my enemy is a bridge only once the shooting stops: a power
+     at war with the player does not warm to them because of a third party. */
+  if (relation.stance !== "war" && getSharedEnemies(empire, "player").length) {
+    delta += Math.max(0, cfg.opinionCommonEnemy == null ? 4 : cfg.opinionCommonEnemy);
+  }
+  if (relation.stance === "ally") {
+    delta += Math.max(0, cfg.opinionAlly == null ? 2 : cfg.opinionAlly);
+  }
+  /* Goodwill stops climbing at the ceiling: a long alliance plateaus instead
+     of running to the maximum, which keeps a refusal or a broken promise
+     meaningful. */
+  const ceiling = cfg.opinionCeiling == null ? 60 : cfg.opinionCeiling;
+  if (delta > 0 && relation.opinion >= ceiling) delta = 0;
+  if (!delta) return false;
+  adjustEmpireOpinion(empire, "player", delta);
+  return relation.opinion !== before;
+}
+
+/* What moves an opinion, in the dossier's own words. */
+function getOpinionTrendLabel(empire) {
+  if (!empire || !isDiplomacyEnabled()) return "steady";
+  const cfg = getDiplomacyConfig();
+  const relation = getEmpireRelation(empire, "player");
+  if (!relation) return "steady";
+  const baseline = cfg.opinionBaseline == null ? 0 : cfg.opinionBaseline;
+  const drift = Math.max(0, cfg.opinionDrift == null ? 1 : cfg.opinionDrift);
+  const parts = [];
+  if (relation.opinion > baseline) parts.push("−" + drift);
+  else if (relation.opinion < baseline) parts.push("+" + drift);
+  const shared = getSharedEnemies(empire, "player").length;
+  if (shared && relation.stance !== "war") {
+    parts.push("+" + Math.max(0, cfg.opinionCommonEnemy == null ? 4 : cfg.opinionCommonEnemy) + " shared enemy");
+  }
+  if (relation.stance === "ally") parts.push("+" + Math.max(0, cfg.opinionAlly == null ? 2 : cfg.opinionAlly) + " allied");
+  if (!parts.length) return "steady";
+  return parts.join(" · ") + " / turn";
+}
+
+/* ---------- alliances ---------- */
+
+function isEmpireAlliedWithPlayer(empire) {
+  if (!empire || !empire.id) return false;
+  return getEmpireRelation(empire, "player").stance === "ally";
+}
+
+function getPlayerAllies() {
+  if (!state || !Array.isArray(state.empires)) return [];
+  return state.empires.filter(function (empire) {
+    return !!empire && empire.active !== false && isEmpireAlliedWithPlayer(empire);
+  });
+}
+
+/* Allied coverage of colonies is a switch of its own: a run may want the
+   treaties without the shared defence. */
+function isAllyDefenseEnabled() {
+  if (!isDiplomacyEnabled()) return false;
+  return getDiplomacyConfig().allyDefense !== false;
+}
+
+/* Are two owners allied? Colony defence asks this to let an ally's patrol or
+   stronghold cover a world it does not own. */
+function areOwnersAllied(a, b) {
+  if (!a || !b || a === b) return false;
+  if (!isDiplomacyEnabled()) return false;
+  if (a === "player") return isEmpireAlliedWithPlayer(getEmpire(b));
+  if (b === "player") return isEmpireAlliedWithPlayer(getEmpire(a));
+  const empire = getEmpire(a);
+  if (!empire) return false;
+  return getEmpireRelation(empire, b).stance === "ally";
+}
+
+/* The one-word treaty label for a rival card. At war is the standing default,
+   so it prints nothing: only a change is worth a chip. */
+function getPlayerTreatyLabel(empire) {
+  if (!empire) return "";
+  const stance = getEmpireRelation(empire, "player").stance;
+  if (stance === "ally") return "ALLIED";
+  if (stance === "neutral") return "NEUTRAL";
+  return "";
+}
+
+/* Opinion an alliance needs. A marauder wants more goodwill than a builder
+   before it will sign, which is the archetype's allyBias. */
+function getAllianceOpinionThreshold(empire) {
+  const cfg = getDiplomacyConfig();
+  const base = cfg.allyMinOpinion == null ? 25 : cfg.allyMinOpinion;
+  const archetype = getEmpireArchetype(empire);
+  const bias = archetype && typeof archetype.allyBias === "number" ? archetype.allyBias : 1;
+  return Math.round(base * bias);
+}
+
+function getAllianceOpinionOnSign() {
+  const cfg = getDiplomacyConfig();
+  return cfg.opinionAlliance == null ? 10 : cfg.opinionAlliance;
+}
+
+/* ---------- offers ---------- */
+
+/* The inbox. Old runs and hand-edited saves may predate it, so every reader
+   goes through here and the shape is repaired in place. */
+function getDiplomacyState() {
+  if (!state) return null;
+  if (!state.diplomacy || typeof state.diplomacy !== "object" || Array.isArray(state.diplomacy)) {
+    state.diplomacy = { offers: [], offerSerial: 0, lastOfferTurn: {} };
+  }
+  const dip = state.diplomacy;
+  if (!Array.isArray(dip.offers)) dip.offers = [];
+  if (!dip.lastOfferTurn || typeof dip.lastOfferTurn !== "object" || Array.isArray(dip.lastOfferTurn)) {
+    dip.lastOfferTurn = {};
+  }
+  if (typeof dip.offerSerial !== "number" || !isFinite(dip.offerSerial)) dip.offerSerial = 0;
+  return dip;
+}
+
+/* Live offers, with a shape and a lifespan. An offer naming a power that no
+   longer exists is dropped: nobody can answer it, and a screen must not offer
+   a choice that does nothing. */
+function getDiplomacyOffers() {
+  const dip = getDiplomacyState();
+  if (!dip) return [];
+  const cfg = getDiplomacyConfig();
+  const turns = Math.max(1, Math.floor(cfg.offerTurns == null ? 3 : cfg.offerTurns));
+  dip.offers = dip.offers.filter(function (offer) {
+    if (!offer || typeof offer !== "object" || Array.isArray(offer)) return false;
+    if (typeof offer.id !== "string" || !offer.id) return false;
+    if (DIPLOMACY_OFFER_KINDS.indexOf(offer.kind) === -1) return false;
+    if (typeof offer.fromId !== "string" || !offer.fromId) return false;
+    if (typeof offer.toId !== "string" || !offer.toId) return false;
+    if (offer.fromId === offer.toId) return false;
+    if (offer.fromId !== "player" && !getEmpire(offer.fromId)) return false;
+    if (offer.toId !== "player" && !getEmpire(offer.toId)) return false;
+    if (typeof offer.turn !== "number" || !isFinite(offer.turn)) offer.turn = state.turn;
+    if (typeof offer.expiresTurn !== "number" || !isFinite(offer.expiresTurn)) {
+      offer.expiresTurn = offer.turn + turns;
+    }
+    return true;
+  });
+  return dip.offers;
+}
+
+/* Offers the player has to answer, oldest first. */
+function getPlayerOffers() {
+  return getDiplomacyOffers().filter(function (offer) { return offer.toId === "player"; });
+}
+
+/* Offers the player has made and nobody has answered yet. */
+function getOutgoingOffers() {
+  return getDiplomacyOffers().filter(function (offer) { return offer.fromId === "player"; });
+}
+
+function getEmpireOffers(empire) {
+  if (!empire || !empire.id) return [];
+  return getDiplomacyOffers().filter(function (offer) {
+    return offer.fromId === empire.id || offer.toId === empire.id;
+  });
+}
+
+/* At most one question per pair at a time, whichever way it points. */
+function getPendingOfferBetween(idA, idB) {
+  const offers = getDiplomacyOffers();
+  for (let i = 0; i < offers.length; i += 1) {
+    const offer = offers[i];
+    if ((offer.fromId === idA && offer.toId === idB) || (offer.fromId === idB && offer.toId === idA)) {
+      return offer;
+    }
+  }
+  return null;
+}
+
+function createOffer(fromId, toId, kind) {
+  if (!isDiplomacyEnabled() || !state) return null;
+  if (!fromId || !toId || fromId === toId) return null;
+  if (DIPLOMACY_OFFER_KINDS.indexOf(kind) === -1) return null;
+  const empire = fromId === "player" ? getEmpire(toId) : getEmpire(fromId);
+  if (!empire || !empire.met) return null;
+  if (getPendingOfferBetween(fromId, toId)) return null;
+  const cfg = getDiplomacyConfig();
+  if (toId === "player") {
+    const max = Math.max(1, Math.floor(cfg.maxOffers == null ? 4 : cfg.maxOffers));
+    if (getPlayerOffers().length >= max) return null;
+  }
+  const turns = Math.max(1, Math.floor(cfg.offerTurns == null ? 3 : cfg.offerTurns));
+  const dip = getDiplomacyState();
+  dip.offerSerial += 1;
+  const offer = {
+    id: "offer-" + dip.offerSerial,
+    fromId: fromId,
+    toId: toId,
+    kind: kind,
+    turn: state.turn,
+    expiresTurn: state.turn + turns
+  };
+  dip.offers.push(offer);
+  return offer;
+}
+
+function removeOffer(offerId) {
+  const dip = getDiplomacyState();
+  if (!dip || !offerId) return false;
+  const before = dip.offers.length;
+  dip.offers = dip.offers.filter(function (offer) { return offer.id !== offerId; });
+  return dip.offers.length !== before;
+}
+
+function removeOffersBetween(idA, idB) {
+  const offers = getDiplomacyOffers().slice();
+  let removed = 0;
+  offers.forEach(function (offer) {
+    if ((offer.fromId === idA && offer.toId === idB) || (offer.fromId === idB && offer.toId === idA)) {
+      if (removeOffer(offer.id)) removed += 1;
+    }
+  });
+  return removed;
+}
+
+/* An unanswered offer lapses after its lifespan. An offer the player ignored
+   costs goodwill; one the player made that nobody answered costs nothing. */
+function expireDiplomacyOffers() {
+  if (!state || !isDiplomacyEnabled()) return 0;
+  const cfg = getDiplomacyConfig();
+  const penalty = cfg.opinionIgnored == null ? -5 : cfg.opinionIgnored;
+  const offers = getDiplomacyOffers().slice();
+  let expired = 0;
+  offers.forEach(function (offer) {
+    if (offer.expiresTurn > state.turn) return;
+    if (!removeOffer(offer.id)) return;
+    expired += 1;
+    if (offer.toId !== "player") return;
+    const empire = getEmpire(offer.fromId);
+    if (!empire) return;
+    adjustEmpireOpinion(empire, "player", penalty);
+    logDiplomacy(empire, "diplo",
+      empire.name + " withdraws its " + getOfferKindLabel(offer.kind) + " offer · unanswered");
+  });
+  return expired;
+}
+
+/* ---------- answering an offer ---------- */
+
+function getEmpireWarWeariness(empire) {
+  if (!empire) return 0;
+  const cfg = getDiplomacyConfig();
+  const perLoss = cfg.wearinessPerLoss == null ? 0.1 : cfg.wearinessPerLoss;
+  const losses = Math.max(0, (empire.stats && empire.stats.losses) || 0);
+  let weariness = Math.min(0.7, losses * perLoss);
+  const campaign = getEmpireCampaign(empire);
+  if (campaign && campaign.enemyId === "player") {
+    const age = Math.max(0, state.turn - (campaign.sinceTurn || state.turn));
+    if (!campaign.taken) weariness += Math.min(0.3, age / 60);
+    else weariness = Math.max(0, weariness - 0.2);
+  }
+  return clamp(weariness, 0, 1);
+}
+
+/* A power that is actively making war on the player: it holds a siege on one
+   of the player's colonies, or it has sent raiders into player space lately.
+   Mutual defence answers this, not a stale declaration. */
+function isEmpirePressingPlayer(empire) {
+  if (!empire || !empire.id || !state) return false;
+  const sieges = getEmpireSieges(empire);
+  for (let i = 0; i < sieges.length; i += 1) {
+    const info = sieges[i].info;
+    if (info && info.ownerId === "player") return true;
+  }
+  const cfg = getDiplomacyConfig();
+  const window = Math.max(0, cfg.pressWindowTurns == null ? 10 : cfg.pressWindowTurns);
+  if (typeof empire.raidStartedTurn === "number" && state.turn - empire.raidStartedTurn <= window) {
+    return true;
+  }
+  return false;
+}
+
+/* The odds a power stops fighting: its own losses, a war it is not winning,
+   and a little goodwill. */
+function getPeaceChance(empire) {
+  if (!empire) return 0;
+  const cfg = getDiplomacyConfig();
+  const base = cfg.peaceChance == null ? 0.15 : cfg.peaceChance;
+  const weight = cfg.peaceWeariness == null ? 0.75 : cfg.peaceWeariness;
+  const opinion = getEmpireOpinion(empire, "player");
+  return clamp(base + getEmpireWarWeariness(empire) * weight + opinion / 200, 0.02, 0.95);
+}
+
+/* Would this power say yes right now? Deterministic except for the ceasefire
+   roll, which is the one place a war's ending is a gamble; a power with no
+   worlds left always says yes, and an alliance is a plain opinion bar. */
+function evaluateOffer(empire, kind) {
+  const decision = {
+    kind: kind,
+    accept: false,
+    chance: 0,
+    opinion: empire ? getEmpireOpinion(empire, "player") : 0,
+    stance: empire ? getEmpireRelation(empire, "player").stance : null,
+    reason: ""
+  };
+  if (!empire) {
+    decision.reason = "that power is gone";
+    return decision;
+  }
+  if (!isDiplomacyEnabled()) {
+    decision.reason = "diplomacy is switched off";
+    return decision;
+  }
+
+  if (kind === "peace") {
+    if (decision.stance !== "war") {
+      decision.reason = "it is not at war with you";
+      return decision;
+    }
+    if (!getEmpireColonyCount(empire)) {
+      decision.accept = true;
+      decision.chance = 1;
+      decision.reason = "it holds no worlds left to defend";
+      return decision;
+    }
+    decision.chance = getPeaceChance(empire);
+    decision.accept = state.military.rng() < decision.chance;
+    decision.reason = decision.accept
+      ? "it has had enough of this war"
+      : "it still believes it can win";
+    return decision;
+  }
+
+  if (kind === "alliance") {
+    if (decision.stance === "war") {
+      decision.reason = "it will not ally with an enemy";
+      return decision;
+    }
+    if (decision.stance === "ally") {
+      decision.reason = "you are already allied";
+      return decision;
+    }
+    const need = getAllianceOpinionThreshold(empire);
+    if (decision.opinion < need) {
+      decision.reason = "it wants more goodwill (" + decision.opinion + " of " + need + ")";
+      return decision;
+    }
+    const conflicting = getPlayerAllies().filter(function (ally) {
+      return ally.id !== empire.id && getEmpireRelation(empire, ally.id).stance === "war";
+    });
+    if (conflicting.length) {
+      decision.reason = "it is at war with your ally " + conflicting[0].name;
+      return decision;
+    }
+    decision.accept = true;
+    decision.chance = 1;
+    decision.reason = "it welcomes the alliance";
+    return decision;
+  }
+
+  decision.reason = "unknown proposal";
+  return decision;
+}
+
+/* ---------- signing and breaking pacts ---------- */
+
+function clearCampaignBetween(idA, idB) {
+  [idA, idB].forEach(function (id) {
+    if (id === "player") return;
+    const empire = getEmpire(id);
+    if (empire && empire.campaign && empire.campaign.enemyId === (id === idA ? idB : idA)) {
+      clearCampaign(empire);
+    }
+  });
+}
+
+/* An alliance is a side, not a handshake: the player enters the ally's wars
+   the moment the pact is signed. Each of them is a real declaration, so the
+   relation table and the campaign machinery both see it. */
+function bringPlayerIntoAllyWars(ally) {
+  if (!ally || !state || !Array.isArray(state.empires)) return 0;
+  let joined = 0;
+  state.empires.forEach(function (other) {
+    if (!other || other.id === ally.id || other.active === false) return;
+    if (getEmpireRelation(ally, other.id).stance !== "war") return;
+    if (isEmpireAlliedWithPlayer(other)) return;
+    if (getEmpireRelation(other, "player").stance !== "neutral") return;
+    if (!declareWar("player", other.id)) return;
+    joined += 1;
+    pushMilitaryLog({
+      tone: "war",
+      empireId: other.id,
+      text: "Your alliance with " + ally.name + " brings you into its war with " + getEmpireFogName(other)
+    });
+  });
+  return joined;
+}
+
+function formAlliance(idA, idB) {
+  if (!idA || !idB || idA === idB) return false;
+  if (!isDiplomacyEnabled()) return false;
+  const a = idA === "player" ? null : getEmpire(idA);
+  const b = idB === "player" ? null : getEmpire(idB);
+  if (!a && !b) return false;
+  const opinion = clamp(getPairOpinion(idA, idB) + getAllianceOpinionOnSign(),
+    DIPLOMACY_OPINION_MIN, DIPLOMACY_OPINION_MAX);
+  if (!setEmpirePairRelation(idA, idB, "ally", { opinion: opinion })) return false;
+  clearCampaignBetween(idA, idB);
+  removeOffersBetween(idA, idB);
+  const named = a || b;
+  if (!named) return true;
+  pushMilitaryLog({ tone: "alliance", empireId: named.id, text: "Alliance signed with " + named.name });
+  if (idA === "player" || idB === "player") {
+    if (typeof toast === "function") toast("🤝 Alliance with " + named.name);
+    bringPlayerIntoAllyWars(named);
+  }
+  return true;
+}
+
+function breakAlliance(idA, idB, reason) {
+  if (!idA || !idB || idA === idB) return false;
+  const a = idA === "player" ? null : getEmpire(idA);
+  const b = idB === "player" ? null : getEmpire(idB);
+  const named = a || b;
+  if (!named) return false;
+  /* The relation lives on the empire and names the other side. */
+  const otherId = named === a ? idB : idA;
+  if (getEmpireRelation(named, otherId).stance !== "ally") return false;
+  const cfg = getDiplomacyConfig();
+  const penalty = cfg.opinionAllianceBroken == null ? -20 : cfg.opinionAllianceBroken;
+  const opinion = clamp(getPairOpinion(idA, idB) + penalty, DIPLOMACY_OPINION_MIN, DIPLOMACY_OPINION_MAX);
+  if (!setEmpirePairRelation(idA, idB, "neutral", { opinion: opinion })) return false;
+  clearCampaignBetween(idA, idB);
+  removeOffersBetween(idA, idB);
+  pushMilitaryLog({
+    tone: "diplo",
+    empireId: named.id,
+    text: "Alliance with " + named.name + " dissolved" + (reason ? " · " + reason : "")
+  });
+  if (idA === "player" || idB === "player") {
+    if (typeof toast === "function") toast("⚖ Alliance with " + named.name + " dissolved");
+  }
+  return true;
+}
+
+/* A power that has lost every colony keeps no pacts either. */
+function endEmpirePacts(empire) {
+  if (!empire || !empire.id || !state) return 0;
+  let ended = 0;
+  if (isEmpireAlliedWithPlayer(empire)) {
+    if (breakAlliance(empire.id, "player", "it lost its last colony")) ended += 1;
+  }
+  (state.empires || []).forEach(function (other) {
+    if (!other || !other.id || other.id === empire.id) return;
+    if (getEmpireRelation(empire, other.id).stance !== "ally") return;
+    if (setEmpirePairRelation(empire.id, other.id, "neutral")) ended += 1;
+  });
+  return ended;
+}
+
+/* ---------- player actions ---------- */
+
+function canPlayDiplomacy() {
+  if (!state || state.phase !== "actions") {
+    if (typeof toast === "function") toast("Diplomacy happens between actions.");
+    return false;
+  }
+  if (!isDiplomacyEnabled()) {
+    if (typeof toast === "function") toast("Diplomacy is switched off for this run.");
+    return false;
+  }
+  return true;
+}
+
+/* The empire tab and an open dossier both have to show the new standing: a
+   treaty changes the card, the inbox and the log at once. */
+function refreshDiplomacyView(empireId) {
+  if (typeof renderAll === "function") renderAll();
+  if (typeof refreshOpenSheet === "function" && state && state.ui && state.ui.sheet) {
+    refreshOpenSheet();
+  } else if (typeof openRivalSheet === "function" && empireId) {
+    openRivalSheet(empireId);
+  }
+}
+
+/* The player proposes. The power answers on its own tick, so a turn must end
+   before the reply arrives; the offer sits in the dossier until then. */
+function playerOfferDiplomacy(empireId, kind) {
+  const empire = getEmpire(empireId);
+  if (!empire || !canPlayDiplomacy()) return false;
+  const stance = getEmpireRelation(empire, "player").stance;
+  if (kind === "peace" && stance !== "war") return false;
+  if (kind === "alliance" && stance !== "neutral") return false;
+  if (getPendingOfferBetween("player", empire.id)) {
+    if (typeof toast === "function") toast("An offer is already on the table.");
+    return false;
+  }
+  const offer = createOffer("player", empire.id, kind);
+  if (!offer) {
+    if (typeof toast === "function") toast("No offer would be heard.");
+    return false;
+  }
+  pushMilitaryLog({
+    tone: "diplo",
+    empireId: empire.id,
+    text: "You propose " + getOfferKindPhrase(kind) + " to " + empire.name
+  });
+  if (typeof toast === "function") toast("⚖ " + getOfferKindLabel(kind) + " offered to " + empire.short);
+  refreshDiplomacyView(empire.id);
+  return true;
+}
+
+function playerWithdrawOffer(offerId) {
+  if (!canPlayDiplomacy()) return false;
+  const offer = getDiplomacyOffers().find(function (entry) { return entry.id === offerId; });
+  if (!offer) return false;
+  if (offer.fromId !== "player") return false;
+  if (!removeOffer(offer.id)) return false;
+  const empire = getEmpire(offer.toId);
+  if (empire) {
+    pushMilitaryLog({
+      tone: "diplo",
+      empireId: empire.id,
+      text: "You withdraw your " + getOfferKindLabel(offer.kind) + " offer to " + empire.name
+    });
+  }
+  refreshDiplomacyView(empire ? empire.id : null);
+  return true;
+}
+
+/* The player answers an offer a power made. Saying no costs goodwill; the
+   power made itself vulnerable by asking. */
+function playerAnswerOffer(offerId, accept) {
+  if (!canPlayDiplomacy()) return false;
+  const offer = getDiplomacyOffers().find(function (entry) { return entry.id === offerId; });
+  if (!offer || offer.toId !== "player") return false;
+  const empire = getEmpire(offer.fromId);
+  if (!empire) return false;
+  if (!removeOffer(offer.id)) return false;
+  if (!accept) {
+    const cfg = getDiplomacyConfig();
+    adjustEmpireOpinion(empire, "player", cfg.opinionRefused == null ? -8 : cfg.opinionRefused);
+    logDiplomacy(empire, "diplo", "You decline " + empire.name + "'s " + getOfferKindLabel(offer.kind) + " offer");
+    refreshDiplomacyView(empire.id);
+    return false;
+  }
+  if (offer.kind === "peace") {
+    if (getEmpireRelation(empire, "player").stance === "war") {
+      const cfg = getDiplomacyConfig();
+      makePeace(empire.id, "player", {
+        opinion: clamp(getEmpireOpinion(empire, "player") + (cfg.opinionCeasefire == null ? 15 : cfg.opinionCeasefire),
+          DIPLOMACY_OPINION_MIN, DIPLOMACY_OPINION_MAX)
+      });
+      logDiplomacy(empire, "hold", "Ceasefire with " + empire.name + " · the war is over");
+      if (typeof toast === "function") toast("⚖ Ceasefire with " + empire.name);
+    }
+  } else if (offer.kind === "alliance") {
+    formAlliance(empire.id, "player");
+  }
+  refreshDiplomacyView(empire.id);
+  return true;
+}
+
+function playerBreakAlliance(empireId) {
+  const empire = getEmpire(empireId);
+  if (!empire || !canPlayDiplomacy()) return false;
+  if (!isEmpireAlliedWithPlayer(empire)) return false;
+  if (!breakAlliance(empire.id, "player", "you dissolved it")) return false;
+  refreshDiplomacyView(empire.id);
+  return true;
+}
+
+/* ---------- shared vision ---------- */
+
+/* Every hex an ally holds: its colonies, its hulls and its orbital works. The
+   player sees those hexes as charted while the alliance stands, and the fog
+   closes again when it ends because nothing is written into the atlas. */
+function getAllyVisionHexes(sectorId) {
+  const out = [];
+  if (!state || !sectorId || !isDiplomacyEnabled()) return out;
+  const cfg = getDiplomacyConfig();
+  if (cfg.sharedVision === false) return out;
+  const allies = getPlayerAllies();
+  if (!allies.length) return out;
+  const ids = {};
+  allies.forEach(function (empire) { ids[empire.id] = true; });
+  (state.systems || []).forEach(function (system) {
+    if (!system || system.sectorId !== sectorId) return;
+    if (!system.owner || !ids[system.owner]) return;
+    out.push(hexKey(system.row, system.col));
+  });
+  const sector = getSector(sectorId);
+  if (sector) {
+    Object.keys(sector.rivalFleets || {}).forEach(function (key) {
+      const fleet = sector.rivalFleets[key] || [];
+      if (fleet.some(function (ship) { return !!ship && !!ids[ship.owner]; })) out.push(key);
+    });
+    Object.keys(sector.structures || {}).forEach(function (key) {
+      const structure = sector.structures[key];
+      if (structure && ids[structure.owner]) out.push(key);
+    });
+  }
+  return out;
 }
 
 /* ---------- colony defence and sieges ---------- */

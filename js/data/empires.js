@@ -31,7 +31,10 @@ const RIVAL_ARCHETYPES = {
     colonyCapBonus: 0,
     incomeBonus: 0,
     raidBias: 1.6,
-    growthBias: 0.8
+    growthBias: 0.8,
+    /* Marauders want a fight, not a friend: they need more goodwill before
+       they will sign an alliance. */
+    allyBias: 1.4
   },
   builder: {
     id: "builder",
@@ -42,7 +45,9 @@ const RIVAL_ARCHETYPES = {
     colonyCapBonus: 1,
     incomeBonus: 1,
     raidBias: 0.7,
-    growthBias: 1.35
+    growthBias: 1.35,
+    /* Builders value a quiet border, so they ally sooner. */
+    allyBias: 0.8
   },
   opportunist: {
     id: "opportunist",
@@ -53,7 +58,8 @@ const RIVAL_ARCHETYPES = {
     colonyCapBonus: 0,
     incomeBonus: 1,
     raidBias: 1.1,
-    growthBias: 1.0
+    growthBias: 1.0,
+    allyBias: 1.0
   }
 };
 
