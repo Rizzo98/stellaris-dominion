@@ -596,6 +596,23 @@ function logRivalWar(empire, other, kind) {
   return true;
 }
 
+/* A player colony the empire could actually reach with its raiders: within raid
+   lane range of its own sector. A truce with a power that cannot reach the
+   player is safe for reasons of geography, not of goodwill. */
+function getPlayerColonyInReach(empire) {
+  if (!empire || !state || !Array.isArray(state.systems)) return null;
+  const range = getRaidLaneRange();
+  const distances = getSectorLaneDistances(empire.sectorId);
+  for (let i = 0; i < state.systems.length; i += 1) {
+    const system = state.systems[i];
+    if (!system || getColonyOwnerId(system) !== "player") continue;
+    const distance = distances[system.sectorId];
+    if (typeof distance !== "number" || distance > range) continue;
+    return system;
+  }
+  return null;
+}
+
 /* One roll per empire per turn, made only once every cheap check has passed:
    a declaration is rare, and the military RNG stream stays untouched on the
    turns where nothing could have happened. */
@@ -631,6 +648,42 @@ function maybeDeclareRivalWar(empire) {
     : "Declared war on a neighbouring power";
   empire.lastActionTurn = turn;
   logRivalWar(empire, target.empire, "war");
+  return true;
+}
+
+/* A power that made peace with the player — a ceasefire, and then the quiet
+   that follows one — takes the war up again once the goodwill has run out,
+   unless a non-aggression pact or an alliance binds it. Without this a truce
+   would be a permanent off-switch and no treaty would be worth the ink. */
+function maybeDeclareWarOnPlayer(empire) {
+  const cfg = getWarConfig();
+  if (cfg.enabled === false || cfg.redeclare === false) return false;
+  if (!empire || !empire.met || !empire.capitalKey || !getEmpireColonyCount(empire)) return false;
+  const relation = getEmpireRelation(empire, "player");
+  if (!relation || relation.stance !== "neutral") return false;
+  if (hasNonAggressionPact(empire)) return false;
+  const turn = state.turn;
+  if (turn < (cfg.minTurn == null ? 7 : cfg.minTurn)) return false;
+  const cooldown = Math.max(0, cfg.declareCooldown == null ? 8 : cfg.declareCooldown);
+  if (typeof empire.warDeclaredTurn === "number" && turn - empire.warDeclaredTurn < cooldown) return false;
+  const floor = cfg.redeclareOpinion == null ? 0 : cfg.redeclareOpinion;
+  if (relation.opinion > floor) return false;
+  if (!getPlayerColonyInReach(empire)) return false;
+  const base = cfg.declareChance == null ? 0.14 : cfg.declareChance;
+  const share = cfg.redeclareChance == null ? 0.5 : cfg.redeclareChance;
+  const archetype = getEmpireArchetype(empire);
+  const chance = clamp(base * share * (0.5 + empire.aggression) * (archetype.raidBias || 1), 0.01, 0.95);
+  if (state.military.rng() > chance) return false;
+  if (!declareWar(empire.id, "player")) return false;
+  empire.warDeclaredTurn = turn;
+  empire.lastAction = "Declared war on you again";
+  empire.lastActionTurn = turn;
+  pushMilitaryLog({
+    tone: "war",
+    empireId: empire.id,
+    text: empire.name + " declares war on you · the truce is over"
+  });
+  if (typeof toast === "function") toast("⚔ " + empire.name + " declares war");
   return true;
 }
 
@@ -674,7 +727,7 @@ function answerPlayerOffers(empire) {
   });
   let answered = false;
   offers.forEach(function (offer) {
-    const decision = evaluateOffer(empire, offer.kind);
+    const decision = evaluateOffer(empire, offer.kind, offer.terms);
     if (!removeOffer(offer.id)) return;
     answered = true;
     if (!decision.accept) {
@@ -698,9 +751,54 @@ function answerPlayerOffers(empire) {
       empire.lastAction = "Signed an alliance with you";
       empire.lastActionTurn = state.turn;
       formAlliance(empire.id, "player");
+    } else if (offer.kind === "nap" || offer.kind === "research") {
+      signEmpirePact(empire, offer.kind);
+      logDiplomacy(empire, "hold",
+        empire.name + " agrees to " + getOfferKindPhrase(offer.kind) + " · " + decision.reason);
+    } else if (offer.kind === "trade") {
+      const result = executeTrade(empire, offer.terms.give, offer.terms.want);
+      if (!result.ok) {
+        logDiplomacy(empire, "diplo", empire.name + " lets the trade lapse · " + result.reason);
+      }
     }
   });
   return answered;
+}
+
+/* A power short of war material asks the player for some and pays in the good
+   it is least attached to. The terms are built to clear its own margin, so a
+   threat the player can only take or leave: it is not a negotiation, it is an
+   offer at the asking price. */
+function buildRivalTradeOffer(empire) {
+  if (!isExchangeEnabled() || !empire) return null;
+  if (getTradeBlocker(empire)) return null;
+  if (getEmpireOpinion(empire, "player") < 5) return null;
+  const cfg = getExchangeConfig();
+  const reserve = Math.max(0, Math.floor(empire.minerals || 0));
+  const income = getEmpireIncome(empire);
+  /* Only a power that is actually short asks: a full reserve is a power that
+     is busy building, not one looking for a supplier. */
+  if (reserve >= income * 3) return null;
+  const cap = Math.max(1, Math.floor(cfg.maxAmount == null ? 30 : cfg.maxAmount));
+  const margin = getExchangeMargin(empire);
+  const oreUnit = getExchangePrice("minerals") * getEmpireAppetite(empire, "minerals");
+  if (!(oreUnit > 0)) return null;
+  /* It pays in the cheapest good it can: the one whose price per unit is
+     lowest after its own appetite. A power never offers the dearer one. */
+  const researchUnit = getExchangePrice("research") * getEmpireAppetite(empire, "research") * margin;
+  const influenceUnit = getExchangePrice("influence") * getEmpireAppetite(empire, "influence") * margin;
+  const want = researchUnit <= influenceUnit ? "research" : "influence";
+  const unit = Math.min(researchUnit, influenceUnit);
+  if (!(unit > 0)) return null;
+  /* Two units at the least: a single crate is not worth an envoy. The ask grows
+     to cover them, up to the per-deal cap. */
+  const ask = clamp(Math.max(Math.ceil(income * 2), Math.ceil((2 * unit) / oreUnit)), 1, cap);
+  if (getPlayerStock("minerals") < ask) return null;
+  const pay = Math.min(cap, Math.floor((oreUnit * ask) / unit + 1e-9));
+  if (pay < 2) return null;
+  const terms = { give: { minerals: ask }, want: {} };
+  terms.want[want] = pay;
+  return terms;
 }
 
 /* A power with something to propose sends an envoy. The offer is a question
@@ -722,24 +820,52 @@ function maybeOfferPlayer(empire) {
   if (getPlayerOffers().length >= max) return false;
 
   let kind = null;
+  let terms = null;
   if (relation.stance === "war") {
     /* Only a power that is losing the war sues for peace, and it needs a few
        turns of fighting before it knows that is what is happening. */
     if (state.turn >= 6 && getEmpireWarWeariness(empire) >= 0.2) kind = "peace";
-  } else if (relation.stance === "neutral") {
-    if (relation.opinion >= getAllianceOpinionThreshold(empire)) kind = "alliance";
+  } else {
+    /* A power with an empty reserve wants material more than paper, so it asks
+       for ore before it offers any. */
+    const trade = buildRivalTradeOffer(empire);
+    if (trade && Math.max(0, Math.floor(empire.minerals || 0)) <= 0) {
+      kind = "trade";
+      terms = trade;
+    }
+    /* Paper: an alliance is the strongest thing a neutral power can offer, then
+       the two pacts, cheapest first. A power already allied with the player
+       does not ask for a lesser pact. */
+    if (!kind && relation.stance === "neutral") {
+      if (relation.opinion >= getAllianceOpinionThreshold(empire)) {
+        kind = "alliance";
+      } else if (!getPactBlocker(empire, "nap")) {
+        kind = "nap";
+      } else if (!getPactBlocker(empire, "research")) {
+        kind = "research";
+      }
+    }
+    /* No paper left to offer: a power short of material buys some and pays in
+       the good it is least attached to. */
+    if (!kind && trade) {
+      kind = "trade";
+      terms = trade;
+    }
   }
   if (!kind) return false;
   const chance = clamp(cfg.offerChance == null ? 0.16 : cfg.offerChance, 0, 1);
   if (state.military.rng() > chance) return false;
-  const offer = createOffer(empire.id, "player", kind);
+  const offer = createOffer(empire.id, "player", kind, terms);
   if (!offer) return false;
   dip.lastOfferTurn[empire.id] = state.turn;
   empire.lastAction = "Sent an envoy to you";
   empire.lastActionTurn = state.turn;
-  logDiplomacy(empire, "diplo", empire.name + " proposes " + getOfferKindPhrase(kind));
+  const termsLabel = getOfferTermsLabel(offer);
+  logDiplomacy(empire, "diplo",
+    empire.name + " proposes " + getOfferKindPhrase(kind) + (termsLabel ? " · " + termsLabel : ""));
   if (typeof toast === "function") {
-    toast((kind === "peace" ? "⚖ " : "🤝 ") + empire.name + " proposes " + getOfferKindLabel(kind));
+    toast((kind === "peace" ? "⚖ " : "🤝 ") + empire.name + " proposes " + getOfferKindLabel(kind) +
+      (termsLabel ? " · " + termsLabel : ""));
   }
   return true;
 }
@@ -851,7 +977,11 @@ function rivalDiplomacyTick(empire) {
        the same tick. */
     const ended = maybeEndRivalWars(empire);
     const declared = maybeDeclareRivalWar(empire);
-    if (declared || ended > 0) changed = true;
+    /* A truce is not a peace: a power with no goodwill left renews the war,
+       unless a pact stops it. A fresh declaration stamps warDeclaredTurn, so
+       this cannot fire in the same tick as a rival war. */
+    const renewed = maybeDeclareWarOnPlayer(empire);
+    if (declared || ended > 0 || renewed) changed = true;
   }
 
   if (diplomacyOn) {
@@ -1132,8 +1262,11 @@ function advanceRivalFleets() {
 
 function runRivalTurn() {
   /* An offer lapses at the turn boundary, before any power answers anything,
-     so the countdown a screen shows is the countdown the model keeps. */
+     so the countdown a screen shows is the countdown the model keeps. A pact
+     lapses the same way, which is why a treaty's last turn is the last turn it
+     binds. */
   expireDiplomacyOffers();
+  expireDiplomacyPacts();
   if (!state || !state.empires || !state.empires.length) return;
   state.empires.forEach(rivalTurnForEmpire);
   advanceRivalFleets();

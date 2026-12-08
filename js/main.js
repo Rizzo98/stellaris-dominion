@@ -448,6 +448,34 @@ function bindEvents() {
       else if (bits[0] === "withdraw") playerWithdrawOffer(target);
       return;
     }
+    /* Treaties: one button signs while there is no pact and tears it up while
+       there is. The charts are a purchase, not a pact. */
+    const pactButton = event.target.closest("[data-pact]");
+    if (pactButton) {
+      const bits = String(pactButton.getAttribute("data-pact")).split(":");
+      playerPactAction(bits[1], bits[0]);
+      return;
+    }
+    const chartsButton = event.target.closest("[data-charts]");
+    if (chartsButton) {
+      playerBuyCharts(chartsButton.getAttribute("data-charts"));
+      return;
+    }
+    /* The barter table: a stepper repaints the quote in place, and EXCHANGE
+       resolves against the quote the player just read. */
+    const exchangeStep = event.target.closest("[data-exchange]");
+    if (exchangeStep) {
+      const bits = String(exchangeStep.getAttribute("data-exchange")).split(":");
+      adjustTradeDraft(bits[0], bits[1], Number(bits[2]));
+      refreshOpenSheet();
+      return;
+    }
+    const exchangeSubmit = event.target.closest("[data-exchange-submit]");
+    if (exchangeSubmit && state.ui.sheet && state.ui.sheet.kind === "rival") {
+      const draft = getTradeDraft();
+      playerTradeWith(state.ui.sheet.empireId, draft.give, draft.want);
+      return;
+    }
     const battleButton = event.target.closest("[data-battle-open]");
     if (battleButton) {
       const pos = parseHexKey(battleButton.getAttribute("data-battle-open"));

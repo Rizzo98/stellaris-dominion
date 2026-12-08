@@ -73,7 +73,8 @@ function renderEnvoyInbox() {
         '<span class="envoy-emoji" aria-hidden="true">' + empire.emoji + '</span>' +
         '<span class="envoy-main">' +
           '<span class="envoy-name">' + empire.name + '</span>' +
-          '<span class="envoy-meta">proposes ' + getOfferKindPhrase(offer.kind) + ' · ' + when + '</span>' +
+          '<span class="envoy-meta">proposes ' + getOfferKindPhrase(offer.kind) +
+            (getOfferTermsLabel(offer) ? ' · ' + getOfferTermsLabel(offer) : "") + ' · ' + when + '</span>' +
         '</span>' +
         '<span class="envoy-actions">' +
           '<button type="button" class="envoy-btn accept" data-diplo-answer="' + offer.id + ':accept">ACCEPT</button>' +
@@ -119,6 +120,7 @@ function renderRivalList() {
         '</span>' +
         '<span class="rival-side">' +
           (treaty === "ALLIED" ? '<span class="pill allied">🤝 ALLY</span>' : "") +
+          (treaty === "PACTED" ? '<span class="pill quiet">🛡 PACT</span>' : "") +
           (treaty === "NEUTRAL" ? '<span class="pill quiet">⚖ ' + treaty + '</span>' : "") +
           '<span class="pill alert">⚔ ' + power + '</span>' +
           '<span class="rival-cols">⚑ ' + colonies + '</span>' +

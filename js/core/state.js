@@ -193,6 +193,12 @@ function createInitialState(ethicId) {
       offerSerial: 0,
       lastOfferTurn: {}
     },
+    /* Treaties the player holds with a rival power, keyed by empire id: a
+       non-aggression pact, a research agreement, the turn its charts were
+       bought and the last turn it traded. A pact is a dated promise, not a
+       standing, so it lives beside the relation instead of inside it — the
+       opinion record is rebuilt on every goodwill change. */
+    pacts: {},
     shipSerial: startingFleet.length,
     tech: {
       active: null,

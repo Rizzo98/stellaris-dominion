@@ -388,6 +388,45 @@ const DEBUG_FIELD_META = {
   "config:diplomacy.opinionRefused": { label: "Opinion when refused", min: -100, max: 100, step: 1 },
   "config:diplomacy.opinionIgnored": { label: "Opinion when ignored", min: -100, max: 100, step: 1 },
 
+  /* ---------- trade and treaties ---------- */
+  "config:exchange.price.minerals": { label: "⛏ value per unit", min: 0, max: 50, step: 1 },
+  "config:exchange.price.energy": { label: "⚡ value per unit", min: 0, max: 50, step: 1 },
+  "config:exchange.price.research": { label: "🔬 value per unit", min: 0, max: 50, step: 1 },
+  "config:exchange.price.influence": { label: "🏛 value per unit", min: 0, max: 50, step: 1 },
+  "config:exchange.margin": {
+    label: "Margin on its own goods",
+    help: "What a power asks on top of the value it hands over. It walks down to the floor below as goodwill grows.",
+    min: 0.5,
+    max: 4,
+    step: 0.05
+  },
+  "config:exchange.marginFloor": { label: "Margin for a friend", min: 0.5, max: 4, step: 0.05 },
+  "config:exchange.marginOpinion": { label: "Goodwill that cuts it", min: 1, max: 200, step: 1 },
+  "config:exchange.maxAmount": { label: "Units per deal", min: 1, max: 200, step: 1 },
+  "config:exchange.cooldown": { label: "Turns between deals", min: 0, max: 200, step: 1 },
+  "config:exchange.minOpinion": { label: "Opinion to trade", min: -100, max: 100, step: 1 },
+  "config:exchange.chartsCost": { label: "Star charts ⛏", min: 0, max: 9999, step: 1 },
+  "config:exchange.chartsMinOpinion": { label: "Opinion for charts", min: -100, max: 100, step: 1 },
+  "config:exchange.napTurns": { label: "Pact length (turns)", min: 1, max: 200, step: 1 },
+  "config:exchange.napMinOpinion": { label: "Opinion for a pact", min: -100, max: 100, step: 1 },
+  "config:exchange.researchTurns": { label: "Agreement length (turns)", min: 1, max: 200, step: 1 },
+  "config:exchange.researchMinOpinion": { label: "Opinion for an agreement", min: -100, max: 100, step: 1 },
+  "config:exchange.researchBonus": { label: "Agreement 🔬 share", min: 0, max: 2, step: 0.05 },
+  "config:exchange.opinionTrade": { label: "Opinion on a trade", min: -100, max: 100, step: 1 },
+  "config:exchange.opinionCharts": { label: "Opinion on charts", min: -100, max: 100, step: 1 },
+  "config:exchange.opinionNap": { label: "Opinion on a pact", min: -100, max: 100, step: 1 },
+  "config:exchange.opinionNapBroken": { label: "Opinion when broken", min: -200, max: 100, step: 1 },
+  "config:exchange.opinionResearch": { label: "Opinion on an agreement", min: -100, max: 100, step: 1 },
+  "config:exchange.opinionResearchBroken": { label: "Opinion when renounced", min: -200, max: 100, step: 1 },
+  "config:war.redeclareOpinion": { label: "Opinion that renews a war", min: -100, max: 100, step: 1 },
+  "config:war.redeclareChance": {
+    label: "Truce-breaking chance",
+    help: "A neutral power at or below the opinion above takes the war up again at this share of the normal declaration chance, unless a pact binds it.",
+    min: 0,
+    max: 1,
+    step: 0.05
+  },
+
   /* ---------- colony sieges ---------- */
   "config:siege.baseDefense": { label: "Base colony defence", min: 1, max: 200, step: 1 },
   "config:siege.populationDefensePer": {

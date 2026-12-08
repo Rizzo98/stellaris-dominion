@@ -425,6 +425,11 @@ includes(html, 'data-debug-path="war.maxConcurrent"', "the military tab exposes 
 includes(html, "Diplomacy & alliances", "the military tab reports the diplomacy rules");
 includes(html, 'data-debug-path="diplomacy.allyMinOpinion"', "the military tab exposes the alliance bar");
 includes(html, 'data-debug-path="diplomacy.offerTurns"', "the military tab exposes the offer lifespan");
+includes(html, "Trade & treaties", "the military tab reports the trade rules");
+includes(html, 'data-debug-path="exchange.margin"', "the military tab exposes the trade margin");
+includes(html, 'data-debug-path="exchange.napTurns"', "the military tab exposes the pact length");
+includes(html, 'data-debug-path="exchange.price.research"', "the military tab exposes the price list");
+includes(html, 'data-debug-path="war.redeclareChance"', "the military tab exposes the truce-breaking chance");
 excludes(html, "undefined", "the military tab never prints undefined");
 
 run("debugTabId = 'content'; renderDebugScreen();");

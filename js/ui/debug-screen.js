@@ -1175,7 +1175,8 @@ function debugMilitaryHTML(live) {
       renderDebugObjectHTML(CONFIG.war, "war", {
         source: "config",
         keys: ["enabled", "minTurn", "declareChance", "declareCooldown", "maxConcurrent",
-          "minFleetRatio", "opinionDeclare", "peaceAfterTurns", "peaceChance", "opinionPeace"]
+          "minFleetRatio", "opinionDeclare", "peaceAfterTurns", "peaceChance", "opinionPeace",
+          "redeclare", "redeclareOpinion", "redeclareChance"]
       })),
     debugSectionHTML("military-diplomacy", "Diplomacy & alliances",
       "Rivals send envoys, weigh a ceasefire by how badly their war is going, and sign alliances once their opinion is high enough. An ally covers your colonies, shares its charts and answers whoever is pressing you.",
@@ -1187,6 +1188,16 @@ function debugMilitaryHTML(live) {
           "allyMinOpinion", "allyBreakOpinion", "allyJoinWarOpinion", "pressWindowTurns",
           "opinionCeasefire", "opinionAlliance", "opinionAllianceBroken",
           "opinionRefused", "opinionIgnored", "sharedVision", "allyDefense"]
+      })),
+    debugSectionHTML("military-exchange", "Trade & treaties",
+      "A power prices its own goods from a base price and an archetype appetite, and asks a margin on top that goodwill walks down. Trades are instant, so the quote on the dossier is the answer. Pacts, research agreements and star charts are offers like a ceasefire.",
+      renderDebugObjectHTML(CONFIG.exchange, "exchange", {
+        source: "config",
+        keys: ["enabled", "price", "appetite", "margin", "marginFloor", "marginOpinion",
+          "maxAmount", "cooldown", "minOpinion", "chartsCost", "chartsMinOpinion",
+          "napTurns", "napMinOpinion", "researchTurns", "researchMinOpinion", "researchBonus",
+          "opinionTrade", "opinionCharts", "opinionNap", "opinionNapBroken",
+          "opinionResearch", "opinionResearchBroken"]
       })),
     debugSectionHTML("military-siege", "Colony sieges",
       "A hostile fleet that holds a colony hex with no friendly coverage presses the world. Every besieging hull adds progress, defence is the size of the bar, and the colony changes hands when it fills.",

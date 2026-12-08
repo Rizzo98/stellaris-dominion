@@ -480,20 +480,29 @@ function normalizeSavedDiplomacy(game) {
         if (typeof offer.toId !== "string" || !offer.toId) return;
         if (offer.fromId === offer.toId) return;
         if (DIPLOMACY_OFFER_KINDS.indexOf(offer.kind) === -1) return;
+        /* A trade with no readable terms is a question with no answer, so it
+           is dropped instead of repaired into a button that moves nothing. */
+        let terms = null;
+        if (offer.kind === "trade") {
+          terms = sanitizeOfferTerms(offer.terms);
+          if (!terms) return;
+        }
         /* An offer with no expiry of its own gets the shipped lifespan from
            the turn it was made, not from the turn the save was taken. */
         const made = isFinite(Number(offer.turn)) && Number(offer.turn) > 0
           ? Math.floor(Number(offer.turn))
           : turn;
         const expires = Number(offer.expiresTurn);
-        dip.offers.push({
+        const rebuilt = {
           id: offer.id,
           fromId: offer.fromId,
           toId: offer.toId,
           kind: offer.kind,
           turn: made,
           expiresTurn: isFinite(expires) && expires > 0 ? Math.floor(expires) : made + 3
-        });
+        };
+        if (terms) rebuilt.terms = terms;
+        dip.offers.push(rebuilt);
       });
     }
   }
@@ -502,6 +511,39 @@ function normalizeSavedDiplomacy(game) {
     if (isFinite(serial) && serial > dip.offerSerial) dip.offerSerial = serial;
   });
   game.diplomacy = dip;
+}
+
+/* Treaties added with the trade pass. A pact is a pair of dates, so a record
+   that does not hold two turns is dropped rather than trusted; a chart
+   purchase or a trade cooldown that is not a turn is forgotten. Nothing here
+   looks a power up: while a save is being restored the live state is still the
+   previous run's. */
+function normalizeSavedPacts(game) {
+  const pacts = {};
+  const raw = game.pacts && typeof game.pacts === "object" && !Array.isArray(game.pacts) ? game.pacts : {};
+  Object.keys(raw).forEach(function (id) {
+    if (typeof id !== "string" || !id) return;
+    const record = raw[id];
+    if (!record || typeof record !== "object" || Array.isArray(record)) return;
+    const clean = {};
+    ["nap", "research"].forEach(function (kind) {
+      const pact = record[kind];
+      if (!pact || typeof pact !== "object" || Array.isArray(pact)) return;
+      const until = Number(pact.untilTurn);
+      if (!isFinite(until) || until <= 0) return;
+      const since = Number(pact.sinceTurn);
+      clean[kind] = {
+        sinceTurn: isFinite(since) && since > 0 ? Math.floor(since) : 1,
+        untilTurn: Math.floor(until)
+      };
+    });
+    const charts = Number(record.chartsTurn);
+    if (isFinite(charts) && charts > 0) clean.chartsTurn = Math.floor(charts);
+    const lastTrade = Number(record.lastTradeTurn);
+    if (isFinite(lastTrade) && lastTrade > 0) clean.lastTradeTurn = Math.floor(lastTrade);
+    if (Object.keys(clean).length) pacts[id] = clean;
+  });
+  game.pacts = pacts;
 }
 
 /* Defaults cover a save made before a field existed. The values are chosen
@@ -530,6 +572,7 @@ function normalizeRestoredState(game) {
   game.turn = typeof game.turn === "number" && game.turn > 0 ? game.turn : 1;
   game.runId = typeof game.runId === "number" ? game.runId : 1;
   normalizeSavedDiplomacy(game);
+  normalizeSavedPacts(game);
   game.ethic = ETHICS[game.ethic] ? game.ethic : null;
   game.stability = typeof game.stability === "number" ? game.stability : CONFIG.stability.start;
   game.stats = Object.assign({ anomaliesFound: 0, anomaliesSurveyed: 0, surveysStarted: 0 }, game.stats || {});

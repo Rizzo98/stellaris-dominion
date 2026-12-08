@@ -381,7 +381,14 @@ const CONFIG = {
     /* A war older than this may end in peace when the roll lands. */
     peaceAfterTurns: 18,
     peaceChance: 0.3,
-    opinionPeace: -10
+    opinionPeace: -10,
+    /* A power that has made peace with the player — a ceasefire, or the quiet
+       that follows one — takes the war up again once goodwill has run out,
+       unless a non-aggression pact binds it. Without this a ceasefire would be
+       a permanent off-switch, and no treaty would be worth signing. */
+    redeclare: true,
+    redeclareOpinion: 0,
+    redeclareChance: 0.5
   },
 
   /* Diplomacy between the player and the rival powers: offers, opinion and
@@ -436,6 +443,60 @@ const CONFIG = {
     sharedVision: true,
     /* Allied patrols and strongholds cover each other's colonies. */
     allyDefense: true
+  },
+
+  /* Commerce and treaties. A trade is struck in a power's dossier: energy or
+     minerals go out, research or influence comes back. The power prices its
+     own goods from a base price and an archetype appetite, then asks a margin
+     on top that shrinks as its goodwill grows, so a friend trades near cost
+     and a stranger never trades at a profit for the player. A trade is
+     instant — the quote on the sheet is the answer — because a price is a
+     fact, not a question. Treaties are offers, like a ceasefire: a
+     non-aggression pact keeps the war from coming back for napTurns, a
+     research agreement adds researchBonus to the empire's research for
+     researchTurns, and a power's star charts can be bought once. */
+  exchange: {
+    enabled: true,
+    /* Value points per unit. War material is cheap; science and diplomatic
+       backing are not. */
+    price: { minerals: 1, energy: 1, research: 3, influence: 6 },
+    /* How much a power wants each good relative to the base price. It reads
+       in both directions: a builder's appetite for ore is why it pays well
+       for minerals and why it demands more for its own science. */
+    appetite: {
+      marauder: { minerals: 1, energy: 1.4, research: 0.85, influence: 0.9 },
+      builder: { minerals: 1.4, energy: 0.9, research: 1.25, influence: 1.1 },
+      opportunist: { minerals: 1.15, energy: 1.1, research: 1, influence: 1 }
+    },
+    /* The premium a power asks on top of the value it gives up. Goodwill
+       walks it down to marginFloor and no further. */
+    margin: 1.4,
+    marginFloor: 1.05,
+    marginOpinion: 40,
+    /* Units of one resource in a single deal, and the turns a power waits
+       before it will trade with the player again. */
+    maxAmount: 30,
+    cooldown: 8,
+    /* Opinion below which a power will not trade at all. */
+    minOpinion: -20,
+    /* A power's charts: bought once, paid in minerals. */
+    chartsCost: 15,
+    chartsMinOpinion: 0,
+    /* A non-aggression pact binds both sides for this many turns. */
+    napTurns: 20,
+    napMinOpinion: 10,
+    /* A research agreement runs this long and adds this share of the
+       empire's own research output. */
+    researchTurns: 20,
+    researchMinOpinion: 20,
+    researchBonus: 0.25,
+    /* Opinion written by each act. */
+    opinionTrade: 3,
+    opinionCharts: 5,
+    opinionNap: 8,
+    opinionNapBroken: -25,
+    opinionResearch: 6,
+    opinionResearchBroken: -12
   },
 
   /* Encounter cards are paced, not drawn every turn. The opening card lands

@@ -639,11 +639,15 @@ function declareWar(idA, idB, options) {
   const opts = options || {};
   const cfg = getWarConfig();
   /* An alliance and a war can never share a pair: whoever wants the war has to
-     dissolve the pact first, so no screen can show both at once. */
+     dissolve the pact first, so no screen can show both at once. The same
+     holds for a non-aggression pact, which is a promise not to declare: the
+     player tears it up through playerBreakPact, and a power honours it until
+     it lapses. */
   const declared = idA === "player" ? getEmpire(idB) : getEmpire(idA);
   if (declared && getEmpireRelation(declared, idA === "player" ? "player" : idB).stance === "ally") {
     return false;
   }
+  if (declared && hasNonAggressionPact(declared)) return false;
   const opinion = typeof opts.opinion === "number"
     ? opts.opinion
     : (typeof cfg.opinionDeclare === "number" ? cfg.opinionDeclare : -45);
@@ -707,7 +711,10 @@ function getEmpireWarLabel(empire) {
    a power you have beaten will talk even while it dislikes you. */
 const DIPLOMACY_OPINION_MIN = -100;
 const DIPLOMACY_OPINION_MAX = 100;
-const DIPLOMACY_OFFER_KINDS = ["peace", "alliance"];
+/* Every question one power can put to another: end the war, join forces, stop
+   shooting, share a laboratory, or swap goods. A trade is the only one that
+   carries terms. */
+const DIPLOMACY_OFFER_KINDS = ["peace", "alliance", "nap", "research", "trade"];
 
 function getDiplomacyConfig() {
   return CONFIG.diplomacy || {};
@@ -720,6 +727,9 @@ function isDiplomacyEnabled() {
 function getOfferKindLabel(kind) {
   if (kind === "peace") return "ceasefire";
   if (kind === "alliance") return "alliance";
+  if (kind === "nap") return "non-aggression pact";
+  if (kind === "research") return "research agreement";
+  if (kind === "trade") return "trade";
   return "proposal";
 }
 
@@ -758,6 +768,21 @@ function adjustEmpireOpinion(empire, otherId, delta) {
   const next = clamp(Math.round(relation.opinion + delta), DIPLOMACY_OPINION_MIN, DIPLOMACY_OPINION_MAX);
   setEmpireRelation(empire, otherId, relation.stance, { opinion: next, sinceTurn: relation.sinceTurn });
   return next;
+}
+
+/* Goodwill written by an act — a trade, a signature, a map — climbs only to
+   the ceiling, exactly like the per-turn drift. A deal is a courtesy, not a way
+   to buy a friendship past the point where all goodwill plateaus; without this
+   a player who trades every eight turns reaches 100 with every power and the
+   war game switches itself off. */
+function rewardEmpireOpinion(empire, delta) {
+  if (!empire || !delta) return 0;
+  const cfg = getDiplomacyConfig();
+  const ceiling = cfg.opinionCeiling == null ? 60 : cfg.opinionCeiling;
+  const current = getEmpireOpinion(empire, "player");
+  if (delta > 0 && current >= ceiling) return current;
+  const allowed = delta > 0 ? Math.min(delta, ceiling - current) : delta;
+  return adjustEmpireOpinion(empire, "player", allowed);
 }
 
 /* The opinion two owners share, read from whichever side has a record. The
@@ -873,12 +898,13 @@ function areOwnersAllied(a, b) {
 }
 
 /* The one-word treaty label for a rival card. At war is the standing default,
-   so it prints nothing: only a change is worth a chip. */
+   so it prints nothing: only a change is worth a chip. A pact is a narrower
+   promise than an alliance, so it gets its own word. */
 function getPlayerTreatyLabel(empire) {
   if (!empire) return "";
   const stance = getEmpireRelation(empire, "player").stance;
   if (stance === "ally") return "ALLIED";
-  if (stance === "neutral") return "NEUTRAL";
+  if (stance === "neutral") return hasNonAggressionPact(empire) ? "PACTED" : "NEUTRAL";
   return "";
 }
 
@@ -927,6 +953,14 @@ function getDiplomacyOffers() {
     if (!offer || typeof offer !== "object" || Array.isArray(offer)) return false;
     if (typeof offer.id !== "string" || !offer.id) return false;
     if (DIPLOMACY_OFFER_KINDS.indexOf(offer.kind) === -1) return false;
+    /* A trade nobody can price is not a question. Repair the terms in place
+       or drop the offer: an accept button that moves nothing is worse than
+       no button at all. */
+    if (offer.kind === "trade") {
+      const terms = sanitizeOfferTerms(offer.terms);
+      if (!terms) return false;
+      offer.terms = terms;
+    }
     if (typeof offer.fromId !== "string" || !offer.fromId) return false;
     if (typeof offer.toId !== "string" || !offer.toId) return false;
     if (offer.fromId === offer.toId) return false;
@@ -970,7 +1004,35 @@ function getPendingOfferBetween(idA, idB) {
   return null;
 }
 
-function createOffer(fromId, toId, kind) {
+/* A trade offer carries its terms: what the player sends and what comes
+   back, always read from the player's side. Anything that is not a whole
+   amount of a tradable resource is not terms, so a hand-edited save cannot
+   smuggle a fraction or an unknown good into the inbox. */
+function sanitizeOfferTerms(terms) {
+  if (!terms || typeof terms !== "object" || Array.isArray(terms)) return null;
+  const cap = Math.max(1, Math.floor(getExchangeConfig().maxAmount == null ? 30 : getExchangeConfig().maxAmount));
+  const clean = { give: {}, want: {} };
+  let given = 0;
+  let wanted = 0;
+  ["minerals", "energy"].forEach(function (resource) {
+    const amount = Math.floor(Number(terms.give ? terms.give[resource] : 0));
+    if (!isFinite(amount) || amount <= 0) return;
+    const capped = Math.min(cap, amount);
+    clean.give[resource] = capped;
+    given += capped;
+  });
+  ["influence", "research"].forEach(function (resource) {
+    const amount = Math.floor(Number(terms.want ? terms.want[resource] : 0));
+    if (!isFinite(amount) || amount <= 0) return;
+    const capped = Math.min(cap, amount);
+    clean.want[resource] = capped;
+    wanted += capped;
+  });
+  if (!given || !wanted) return null;
+  return clean;
+}
+
+function createOffer(fromId, toId, kind, terms) {
   if (!isDiplomacyEnabled() || !state) return null;
   if (!fromId || !toId || fromId === toId) return null;
   if (DIPLOMACY_OFFER_KINDS.indexOf(kind) === -1) return null;
@@ -983,6 +1045,11 @@ function createOffer(fromId, toId, kind) {
     if (getPlayerOffers().length >= max) return null;
   }
   const turns = Math.max(1, Math.floor(cfg.offerTurns == null ? 3 : cfg.offerTurns));
+  let clean = null;
+  if (kind === "trade") {
+    clean = sanitizeOfferTerms(terms);
+    if (!clean) return null;
+  }
   const dip = getDiplomacyState();
   dip.offerSerial += 1;
   const offer = {
@@ -993,6 +1060,7 @@ function createOffer(fromId, toId, kind) {
     turn: state.turn,
     expiresTurn: state.turn + turns
   };
+  if (clean) offer.terms = clean;
   dip.offers.push(offer);
   return offer;
 }
@@ -1087,7 +1155,7 @@ function getPeaceChance(empire) {
 /* Would this power say yes right now? Deterministic except for the ceasefire
    roll, which is the one place a war's ending is a gamble; a power with no
    worlds left always says yes, and an alliance is a plain opinion bar. */
-function evaluateOffer(empire, kind) {
+function evaluateOffer(empire, kind, termsInput) {
   const decision = {
     kind: kind,
     accept: false,
@@ -1151,6 +1219,33 @@ function evaluateOffer(empire, kind) {
     return decision;
   }
 
+  if (kind === "nap" || kind === "research") {
+    const blocker = getPactBlocker(empire, kind);
+    if (blocker) {
+      decision.reason = blocker;
+      return decision;
+    }
+    decision.accept = true;
+    decision.chance = 1;
+    decision.reason = kind === "nap"
+      ? "it would rather not fight you again"
+      : "it will share its laboratories";
+    return decision;
+  }
+
+  if (kind === "trade") {
+    const terms = sanitizeOfferTerms(termsInput);
+    if (!terms) {
+      decision.reason = "the terms do not add up";
+      return decision;
+    }
+    const quote = getExchangeQuote(empire, terms.give, terms.want);
+    decision.accept = quote.ok;
+    decision.chance = quote.ok ? 1 : 0;
+    decision.reason = quote.ok ? "the terms are fair" : quote.reason;
+    return decision;
+  }
+
   decision.reason = "unknown proposal";
   return decision;
 }
@@ -1200,6 +1295,10 @@ function formAlliance(idA, idB) {
   if (!setEmpirePairRelation(idA, idB, "ally", { opinion: opinion })) return false;
   clearCampaignBetween(idA, idB);
   removeOffersBetween(idA, idB);
+  /* An alliance supersedes paper: a pact with the same power would only block
+     the wars the alliance is for. */
+  if (a) clearEmpirePact(a, "nap");
+  if (b) clearEmpirePact(b, "nap");
   const named = a || b;
   if (!named) return true;
   pushMilitaryLog({ tone: "alliance", empireId: named.id, text: "Alliance signed with " + named.name });
@@ -1349,6 +1448,15 @@ function playerAnswerOffer(offerId, accept) {
     }
   } else if (offer.kind === "alliance") {
     formAlliance(empire.id, "player");
+  } else if (offer.kind === "nap" || offer.kind === "research") {
+    signEmpirePact(empire, offer.kind);
+  } else if (offer.kind === "trade") {
+    const result = executeTrade(empire, offer.terms.give, offer.terms.want);
+    if (!result.ok) {
+      if (typeof toast === "function") toast(result.reason);
+      refreshDiplomacyView(empire.id);
+      return false;
+    }
   }
   refreshDiplomacyView(empire.id);
   return true;
@@ -1361,6 +1469,753 @@ function playerBreakAlliance(empireId) {
   if (!breakAlliance(empire.id, "player", "you dissolved it")) return false;
   refreshDiplomacyView(empire.id);
   return true;
+}
+
+/* ---------- commerce: the exchange table ---------- */
+
+/* The two sides of the table. The player pays in war material and is paid in
+   the two things a power produces that the player cannot: science and
+   diplomatic backing. That asymmetry is the whole design — feeding a rival
+   ore arms it, and what comes back is the currency the player is short of. */
+const EXCHANGE_GIVE = ["minerals", "energy"];
+const EXCHANGE_WANT = ["influence", "research"];
+const EXCHANGE_ICONS = { energy: "⚡", minerals: "⛏", research: "🔬", influence: "🏛" };
+
+function getExchangeConfig() {
+  return CONFIG.exchange || {};
+}
+
+/* The table and the chancery are one system: with diplomacy switched off there
+   is nobody to trade with, so the two switches compose rather than compete. */
+function isExchangeEnabled() {
+  return isDiplomacyEnabled() && getExchangeConfig().enabled !== false;
+}
+
+function getExchangeMaxAmount() {
+  const value = getExchangeConfig().maxAmount;
+  return Math.max(1, Math.floor(value == null ? 30 : value));
+}
+
+/* Value points per unit before an appetite touches it. */
+function getExchangePrice(resource) {
+  const price = getExchangeConfig().price || {};
+  const value = price[resource];
+  return typeof value === "number" && value > 0 ? value : 1;
+}
+
+/* How much a power wants a good, over the base price. A builder's 1.4 for
+   minerals is why it pays over the odds for ore and why it charges more for
+   its own laboratories: one appetite, read in both directions. */
+function getEmpireAppetite(empire, resource) {
+  const table = getExchangeConfig().appetite || {};
+  const archetype = getEmpireArchetype(empire);
+  const key = archetype && archetype.id ? archetype.id : "opportunist";
+  const row = table[key] || table.opportunist || {};
+  const value = row[resource];
+  return typeof value === "number" && value > 0 ? value : 1;
+}
+
+/* The premium a power asks for whatever it hands over. It starts at margin and
+   walks down to marginFloor as goodwill grows, so a friend trades near cost
+   and a stranger never quite does. */
+function getExchangeMargin(empire) {
+  const cfg = getExchangeConfig();
+  const top = cfg.margin == null ? 1.4 : cfg.margin;
+  const floor = cfg.marginFloor == null ? 1.05 : cfg.marginFloor;
+  const span = Math.max(1, cfg.marginOpinion == null ? 40 : cfg.marginOpinion);
+  const opinion = empire ? getEmpireOpinion(empire, "player") : 0;
+  const share = clamp(opinion / span, 0, 1);
+  return top - (top - floor) * share;
+}
+
+/* A bundle is one side of the table: whole amounts of the resources that side
+   may move. Anything else is clamped or dropped, so a form can never send a
+   fraction, a negative or a resource the other side is not allowed to give. */
+function sanitizeBundle(source, allowed, cap) {
+  const bundle = {};
+  let total = 0;
+  const limit = Math.max(1, Math.floor(cap || 1));
+  allowed.forEach(function (resource) {
+    const raw = source && typeof source === "object" ? source[resource] : 0;
+    const amount = Math.floor(Number(raw));
+    if (!isFinite(amount) || amount <= 0) return;
+    const capped = Math.min(limit, amount);
+    bundle[resource] = capped;
+    total += capped;
+  });
+  return { bundle: bundle, total: total };
+}
+
+/* What a power thinks a bundle is worth to it. */
+function getExchangeValue(empire, bundle) {
+  let total = 0;
+  Object.keys(bundle || {}).forEach(function (resource) {
+    const amount = bundle[resource];
+    if (!amount) return;
+    total += amount * getExchangePrice(resource) * getEmpireAppetite(empire, resource);
+  });
+  return total;
+}
+
+function formatExchangeValue(value) {
+  const number = typeof value === "number" && isFinite(value) ? value : 0;
+  return String(Math.round(number * 10) / 10);
+}
+
+/* ---------- the player's stockpile ---------- */
+
+/* Energy and minerals are per-sector ledgers; research and influence are the
+   empire stockpile. A deal is a one-off payment, not a trade route, so it
+   draws on the whole empire: the sector borders that constrain shipping do not
+   apply to a single purse. */
+function getPlayerStock(resource) {
+  if (!state) return 0;
+  if (resource === "research" || resource === "influence") {
+    return Math.max(0, Math.floor(state.resources ? (state.resources[resource] || 0) : 0));
+  }
+  if (resource !== "energy" && resource !== "minerals") return 0;
+  let total = 0;
+  ((state.galaxy && state.galaxy.sectors) || []).forEach(function (sector) {
+    if (!sector) return;
+    total += Math.max(0, Math.floor(getSectorStock(sector.id, resource)));
+  });
+  return total;
+}
+
+/* The order a payment is drawn in: the sector the player is looking at, then
+   the capital, then the rest by id. Deterministic, so a test and the interface
+   agree about which ledger moved. */
+function getSectorDrawOrder() {
+  const order = [];
+  function push(id) {
+    if (id && order.indexOf(id) === -1) order.push(id);
+  }
+  if (typeof getEconomySectorId === "function") push(getEconomySectorId());
+  const home = ((state && state.systems) || []).find(function (system) { return system && system.home; });
+  if (home) push(home.sectorId);
+  ((state && state.galaxy && state.galaxy.sectors) || []).forEach(function (sector) {
+    if (sector) push(sector.id);
+  });
+  return order;
+}
+
+/* Takes what it can and returns what it took, so no caller has to guess
+   whether a ledger could pay. */
+function spendPlayerStock(resource, amount) {
+  const want = Math.max(0, Math.floor(amount || 0));
+  if (!want || !state) return 0;
+  if (resource === "research" || resource === "influence") {
+    const have = Math.max(0, Math.floor(state.resources[resource] || 0));
+    const paid = Math.min(want, have);
+    state.resources[resource] = have - paid;
+    return paid;
+  }
+  if (resource !== "energy" && resource !== "minerals") return 0;
+  let left = want;
+  getSectorDrawOrder().forEach(function (sectorId) {
+    if (left <= 0) return;
+    const have = Math.max(0, Math.floor(getSectorStock(sectorId, resource)));
+    const paid = Math.min(left, have);
+    if (!paid) return;
+    addSectorStock(sectorId, resource, -paid);
+    left -= paid;
+  });
+  return want - left;
+}
+
+/* What comes back lands in the sector the player is looking at, which is where
+   the topbar reads energy and minerals. */
+function grantPlayerStock(resource, amount) {
+  const gain = Math.max(0, Math.floor(amount || 0));
+  if (!gain || !state) return 0;
+  if (resource === "research" || resource === "influence") {
+    state.resources[resource] = Math.max(0, Math.floor(state.resources[resource] || 0) + gain);
+    return gain;
+  }
+  if (resource !== "energy" && resource !== "minerals") return 0;
+  const sectorId = typeof getEconomySectorId === "function" ? getEconomySectorId() : null;
+  if (!sectorId) return 0;
+  addSectorStock(sectorId, resource, gain);
+  return gain;
+}
+
+/* ---------- the quote ---------- */
+
+/* Why a deal cannot be struck today, in the dossier's own words. A clause, not
+   a sentence: the sheet prints it under a heading. */
+function getTradeBlocker(empire) {
+  if (!empire || !empire.id) return "that power is gone";
+  if (!isExchangeEnabled()) return "trade is switched off for this run";
+  if (empire.active === false) return "that power is gone";
+  if (!empire.met) return "you have not met it";
+  const relation = getEmpireRelation(empire, "player");
+  if (!relation) return "it keeps no dealings with you";
+  if (relation.stance === "war") return "you are at war with it";
+  const cfg = getExchangeConfig();
+  const min = cfg.minOpinion == null ? -20 : cfg.minOpinion;
+  if (relation.opinion < min) return "it will not deal at " + relation.opinion + " goodwill";
+  const record = getEmpirePacts(empire);
+  const last = record && typeof record.lastTradeTurn === "number" ? record.lastTradeTurn : null;
+  const cooldown = Math.max(0, Math.floor(cfg.cooldown == null ? 8 : cfg.cooldown));
+  if (last != null && isFinite(last) && state.turn - last < cooldown) {
+    return "it traded on turn " + last + " · ready again on turn " + (last + cooldown);
+  }
+  return null;
+}
+
+/* What a power would say to a bundle: what it thinks it receives, what it asks
+   for what it hands over, and the gap between them. A quote is a fact about
+   the standing, so the dossier prints the answer before the player commits and
+   the trade itself is instant. */
+function getExchangeQuote(empire, give, want) {
+  const cap = getExchangeMaxAmount();
+  const quote = {
+    ok: false,
+    reason: "",
+    blocker: null,
+    credit: 0,
+    debt: 0,
+    margin: 1,
+    gap: 0,
+    give: {},
+    want: {},
+    shortfall: {},
+    shortfallLabel: ""
+  };
+  if (!empire || !state) {
+    quote.reason = "that power is gone";
+    return quote;
+  }
+  if (!isExchangeEnabled()) {
+    quote.reason = "trade is switched off for this run";
+    return quote;
+  }
+  const given = sanitizeBundle(give, EXCHANGE_GIVE, cap);
+  const wanted = sanitizeBundle(want, EXCHANGE_WANT, cap);
+  quote.give = given.bundle;
+  quote.want = wanted.bundle;
+  quote.margin = getExchangeMargin(empire);
+  quote.credit = getExchangeValue(empire, given.bundle);
+  quote.debt = getExchangeValue(empire, wanted.bundle) * quote.margin;
+  quote.gap = quote.credit - quote.debt;
+  quote.blocker = getTradeBlocker(empire);
+  if (quote.blocker) {
+    quote.reason = quote.blocker;
+    return quote;
+  }
+  if (!given.total) {
+    quote.reason = "set what you would give";
+    return quote;
+  }
+  if (!wanted.total) {
+    quote.reason = "set what you would receive";
+    return quote;
+  }
+  quote.ok = quote.gap >= -1e-9;
+  if (quote.ok) return quote;
+  /* What the player would have to add, per resource, to close the gap: the
+     sheet puts the cheapest one on the quote line. */
+  let label = "";
+  EXCHANGE_GIVE.forEach(function (resource) {
+    const unit = getExchangePrice(resource) * getEmpireAppetite(empire, resource);
+    if (unit <= 0) return;
+    const extra = Math.ceil((-quote.gap) / unit - 1e-9);
+    if (extra <= 0) return;
+    quote.shortfall[resource] = extra;
+    if (!label) label = extra + " more " + EXCHANGE_ICONS[resource];
+  });
+  quote.shortfallLabel = label;
+  quote.reason = label ? "it wants " + label : "the terms are not enough";
+  return quote;
+}
+
+/* ---------- the trade ---------- */
+
+/* The one place a deal moves resources. The barter table and an answered trade
+   offer both come through here, so the ledgers, the power's reserve and the
+   goodwill are written exactly once. */
+function executeTrade(empire, give, want) {
+  if (!empire || !state) return { ok: false, reason: "That power is gone." };
+  const blocker = getTradeBlocker(empire);
+  if (blocker) return { ok: false, reason: blocker.charAt(0).toUpperCase() + blocker.slice(1) + "." };
+  const cap = getExchangeMaxAmount();
+  const given = sanitizeBundle(give, EXCHANGE_GIVE, cap);
+  const wanted = sanitizeBundle(want, EXCHANGE_WANT, cap);
+  if (!given.total || !wanted.total) {
+    return { ok: false, reason: "A trade needs something on each side." };
+  }
+  const quote = getExchangeQuote(empire, given.bundle, wanted.bundle);
+  if (!quote.ok) {
+    return { ok: false, reason: "It refuses: " + quote.reason + ".", quote: quote };
+  }
+  /* Every leg is checked before any of it moves, so a short stockpile refuses
+     the deal whole instead of half-paying it. */
+  const short = EXCHANGE_GIVE.find(function (resource) {
+    return given.bundle[resource] && getPlayerStock(resource) < given.bundle[resource];
+  });
+  if (short) {
+    return { ok: false, reason: "Not enough " + short + ".", quote: quote };
+  }
+  const sent = [];
+  EXCHANGE_GIVE.forEach(function (resource) {
+    const amount = given.bundle[resource];
+    if (!amount) return;
+    spendPlayerStock(resource, amount);
+    /* Ore sent to a rival is ore it spends on hulls. That is the price of the
+       deal, and the dossier says so. */
+    if (resource === "minerals") empire.minerals = Math.max(0, Math.floor(empire.minerals || 0) + amount);
+    sent.push(amount + " " + EXCHANGE_ICONS[resource]);
+  });
+  const received = [];
+  EXCHANGE_WANT.forEach(function (resource) {
+    const amount = wanted.bundle[resource];
+    if (!amount) return;
+    grantPlayerStock(resource, amount);
+    received.push(amount + " " + EXCHANGE_ICONS[resource]);
+  });
+  const record = ensureEmpirePacts(empire);
+  if (record) record.lastTradeTurn = state.turn;
+  const cfg = getExchangeConfig();
+  rewardEmpireOpinion(empire, cfg.opinionTrade == null ? 3 : cfg.opinionTrade);
+  if (!empire.stats) empire.stats = {};
+  empire.stats.trades = (empire.stats.trades || 0) + 1;
+  empire.lastAction = "Traded with you";
+  empire.lastActionTurn = state.turn;
+  pushMilitaryLog({
+    tone: "diplo",
+    empireId: empire.id,
+    text: "Trade with " + empire.name + " · sent " + sent.join(" ") + ", received " + received.join(" ")
+  });
+  if (typeof toast === "function") toast("⚖ Trade with " + empire.short + " · " + received.join(" "));
+  return { ok: true, reason: "", give: given.bundle, want: wanted.bundle, quote: quote };
+}
+
+/* The barter table's button. The quote is the answer, so a refused deal says
+   why instead of sending a question into the inbox and waiting a turn. */
+function playerTradeWith(empireId, give, want) {
+  const empire = getEmpire(empireId);
+  if (!empire || !canPlayDiplomacy()) return false;
+  const result = executeTrade(empire, give, want);
+  if (!result.ok) {
+    if (typeof toast === "function") toast(result.reason || "It refuses the deal.");
+    return false;
+  }
+  clearTradeDraft();
+  refreshDiplomacyView(empire.id);
+  return true;
+}
+
+/* The draft is a form, not a decision: it lives on the open dossier and is
+   dropped with the sheet, so it never reaches a save file. */
+function createTradeDraft() {
+  return { give: { minerals: 0, energy: 0 }, want: { influence: 0, research: 0 } };
+}
+
+function getTradeDraft() {
+  const sheet = state && state.ui ? state.ui.sheet : null;
+  if (!sheet || sheet.kind !== "rival") return createTradeDraft();
+  if (!sheet.trade || typeof sheet.trade !== "object" || Array.isArray(sheet.trade)) {
+    sheet.trade = createTradeDraft();
+  }
+  const draft = sheet.trade;
+  const cap = getExchangeMaxAmount();
+  if (!draft.give || typeof draft.give !== "object") draft.give = { minerals: 0, energy: 0 };
+  if (!draft.want || typeof draft.want !== "object") draft.want = { influence: 0, research: 0 };
+  EXCHANGE_GIVE.forEach(function (resource) {
+    draft.give[resource] = clamp(Math.floor(Number(draft.give[resource]) || 0), 0, cap);
+  });
+  EXCHANGE_WANT.forEach(function (resource) {
+    draft.want[resource] = clamp(Math.floor(Number(draft.want[resource]) || 0), 0, cap);
+  });
+  return draft;
+}
+
+function adjustTradeDraft(side, resource, delta) {
+  const allowed = side === "give" ? EXCHANGE_GIVE : side === "want" ? EXCHANGE_WANT : null;
+  if (!allowed || allowed.indexOf(resource) === -1) return 0;
+  const draft = getTradeDraft();
+  const step = Math.floor(Number(delta));
+  const value = clamp((draft[side][resource] || 0) + (isFinite(step) ? step : 0), 0, getExchangeMaxAmount());
+  draft[side][resource] = value;
+  return value;
+}
+
+function clearTradeDraft() {
+  const sheet = state && state.ui ? state.ui.sheet : null;
+  if (sheet && sheet.kind === "rival") sheet.trade = createTradeDraft();
+}
+
+/* ---------- treaties ---------- */
+
+/* A power's pacts with the player live in state.pacts, keyed by empire id.
+   They are read, never created, by every reader: a run that never signs one
+   keeps an empty object instead of a record per power. */
+function getPactsState() {
+  if (!state) return null;
+  if (!state.pacts || typeof state.pacts !== "object" || Array.isArray(state.pacts)) state.pacts = {};
+  return state.pacts;
+}
+
+function getEmpirePacts(empire) {
+  const all = getPactsState();
+  if (!all || !empire || !empire.id) return null;
+  const record = all[empire.id];
+  if (!record || typeof record !== "object" || Array.isArray(record)) return null;
+  return record;
+}
+
+function ensureEmpirePacts(empire) {
+  const all = getPactsState();
+  if (!all || !empire || !empire.id) return null;
+  let record = all[empire.id];
+  if (!record || typeof record !== "object" || Array.isArray(record)) {
+    record = {};
+    all[empire.id] = record;
+  }
+  return record;
+}
+
+/* One dated promise: it exists and its last turn has not passed. */
+function readPactRecord(record, kind) {
+  const pact = record ? record[kind] : null;
+  if (!pact || typeof pact !== "object" || Array.isArray(pact)) return null;
+  const until = Number(pact.untilTurn);
+  if (!isFinite(until) || until <= 0) return null;
+  const since = Number(pact.sinceTurn);
+  return {
+    sinceTurn: isFinite(since) && since > 0 ? Math.floor(since) : 1,
+    untilTurn: Math.floor(until)
+  };
+}
+
+function getEmpirePact(empire, kind) {
+  const pact = readPactRecord(getEmpirePacts(empire), kind);
+  if (!pact || !state) return null;
+  return pact.untilTurn >= state.turn ? pact : null;
+}
+
+function getPactTurnsLeft(empire, kind) {
+  const pact = getEmpirePact(empire, kind);
+  if (!pact) return 0;
+  return Math.max(0, pact.untilTurn - state.turn + 1);
+}
+
+function writeEmpirePact(empire, kind, turns) {
+  const record = ensureEmpirePacts(empire);
+  if (!record || !state) return null;
+  const length = Math.max(1, Math.floor(turns));
+  const pact = { sinceTurn: state.turn, untilTurn: state.turn + length - 1 };
+  record[kind] = pact;
+  return pact;
+}
+
+function clearEmpirePact(empire, kind) {
+  const record = getEmpirePacts(empire);
+  if (!record || !record[kind]) return false;
+  delete record[kind];
+  return true;
+}
+
+function hasNonAggressionPact(empire) {
+  return !!getEmpirePact(empire, "nap");
+}
+
+function getResearchTreaty(empire) {
+  return getEmpirePact(empire, "research");
+}
+
+/* Every live research agreement and the share of output each one adds. The
+   economy reads this once per getEconomy(), so the ledger, the topbar and the
+   income line all report the same number. */
+function getResearchTreatyBonus() {
+  const out = { share: 0, empires: [] };
+  if (!state || !Array.isArray(state.empires) || !isExchangeEnabled()) return out;
+  const cfg = getExchangeConfig();
+  const share = cfg.researchBonus == null ? 0.25 : cfg.researchBonus;
+  state.empires.forEach(function (empire) {
+    if (!empire || empire.active === false) return;
+    if (!getEmpirePact(empire, "research")) return;
+    out.empires.push(empire);
+  });
+  out.share = out.empires.length && share > 0 ? share : 0;
+  return out;
+}
+
+function getPactLabel(kind) {
+  return kind === "nap" ? "Non-aggression pact" : kind === "research" ? "Research agreement" : "Pact";
+}
+
+function getPactTurns(kind) {
+  const cfg = getExchangeConfig();
+  if (kind === "nap") return Math.max(1, Math.floor(cfg.napTurns == null ? 20 : cfg.napTurns));
+  return Math.max(1, Math.floor(cfg.researchTurns == null ? 20 : cfg.researchTurns));
+}
+
+/* Opinion a treaty needs. A marauder wants more goodwill than a builder for
+   the same paper, exactly as with an alliance. */
+function getPactOpinionThreshold(empire, kind) {
+  const cfg = getExchangeConfig();
+  const base = kind === "nap"
+    ? (cfg.napMinOpinion == null ? 10 : cfg.napMinOpinion)
+    : (cfg.researchMinOpinion == null ? 20 : cfg.researchMinOpinion);
+  const archetype = getEmpireArchetype(empire);
+  const bias = archetype && typeof archetype.allyBias === "number" ? archetype.allyBias : 1;
+  return Math.round(base * bias);
+}
+
+/* Why a treaty cannot be signed today, as a clause. */
+function getPactBlocker(empire, kind) {
+  if (!empire || !empire.id) return "that power is gone";
+  if (!isExchangeEnabled()) return "treaties are switched off for this run";
+  if (empire.active === false) return "that power is gone";
+  if (!empire.met) return "you have not met it";
+  const relation = getEmpireRelation(empire, "player");
+  if (!relation) return "it keeps no dealings with you";
+  if (relation.stance === "war") return "it is at war with you";
+  if (getEmpirePact(empire, kind)) return "the pact already holds";
+  const need = getPactOpinionThreshold(empire, kind);
+  if (relation.opinion < need) return "it wants more goodwill (" + relation.opinion + " of " + need + ")";
+  return null;
+}
+
+/* The one place a pact is written. */
+function signEmpirePact(empire, kind) {
+  if (!empire || !isExchangeEnabled()) return false;
+  if (kind !== "nap" && kind !== "research") return false;
+  const pact = writeEmpirePact(empire, kind, getPactTurns(kind));
+  if (!pact) return false;
+  const cfg = getExchangeConfig();
+  const bonus = kind === "nap"
+    ? (cfg.opinionNap == null ? 8 : cfg.opinionNap)
+    : (cfg.opinionResearch == null ? 6 : cfg.opinionResearch);
+  rewardEmpireOpinion(empire, bonus);
+  removeOffersBetween("player", empire.id);
+  empire.lastAction = kind === "nap" ? "Signed a pact with you" : "Shared its laboratories";
+  empire.lastActionTurn = state.turn;
+  pushMilitaryLog({
+    tone: "alliance",
+    empireId: empire.id,
+    text: getPactLabel(kind) + " signed with " + empire.name + " · until turn " + pact.untilTurn
+  });
+  if (typeof toast === "function") {
+    toast(kind === "nap" ? "🛡 Pact with " + empire.short : "🔬 Research agreement · " + empire.short);
+  }
+  return true;
+}
+
+function breakEmpirePact(empire, kind) {
+  if (!empire || (kind !== "nap" && kind !== "research")) return false;
+  if (!clearEmpirePact(empire, kind)) return false;
+  const cfg = getExchangeConfig();
+  const penalty = kind === "nap"
+    ? (cfg.opinionNapBroken == null ? -25 : cfg.opinionNapBroken)
+    : (cfg.opinionResearchBroken == null ? -12 : cfg.opinionResearchBroken);
+  adjustEmpireOpinion(empire, "player", penalty);
+  return { opinion: getEmpireOpinion(empire, "player"), penalty: penalty };
+}
+
+/* A treaty lapses on the morning it has no turns left. The tick runs before the
+   turn is played, so a pact past its last turn is already gone from the sheet
+   and from declareWar's eyes. */
+function expireDiplomacyPacts() {
+  const all = getPactsState();
+  if (!all || !state || !isExchangeEnabled()) return 0;
+  let expired = 0;
+  Object.keys(all).forEach(function (id) {
+    const record = all[id];
+    if (!record || typeof record !== "object") return;
+    ["nap", "research"].forEach(function (kind) {
+      const pact = readPactRecord(record, kind);
+      if (!pact || pact.untilTurn >= state.turn) return;
+      delete record[kind];
+      expired += 1;
+      const empire = getEmpire(id);
+      if (!empire) return;
+      pushMilitaryLog({
+        tone: "diplo",
+        empireId: empire.id,
+        text: getPactLabel(kind) + " with " + empire.name + " lapses"
+      });
+    });
+  });
+  return expired;
+}
+
+/* ---------- charts ---------- */
+
+function getChartsCost() {
+  const value = getExchangeConfig().chartsCost;
+  return Math.max(0, Math.floor(value == null ? 15 : value));
+}
+
+function hasEmpireCharts(empire) {
+  const record = getEmpirePacts(empire);
+  return !!(record && typeof record.chartsTurn === "number" && isFinite(record.chartsTurn));
+}
+
+/* How many hexes of the power's home sector its charts would actually add.
+   Buying a map already in hand is not a trade. */
+function getChartsMissingCount(empire) {
+  if (!empire || !empire.sectorId) return 0;
+  const sector = getSector(empire.sectorId);
+  if (!sector) return 0;
+  let missing = 0;
+  for (let row = 0; row < CONFIG.sector.rows; row += 1) {
+    for (let col = 0; col < CONFIG.sector.cols; col += 1) {
+      if (!isInsideSector(row, col)) continue;
+      if (!isHexExplored(row, col, sector.id)) missing += 1;
+    }
+  }
+  return missing;
+}
+
+function getChartsBlocker(empire) {
+  if (!empire || !empire.id) return "that power is gone";
+  if (!isExchangeEnabled()) return "trade is switched off for this run";
+  if (empire.active === false) return "that power is gone";
+  if (!empire.met) return "you have not met it";
+  if (hasEmpireCharts(empire)) return "you already hold its charts";
+  const relation = getEmpireRelation(empire, "player");
+  if (!relation) return "it keeps no dealings with you";
+  if (relation.stance === "war") return "it will not sell charts to an enemy";
+  const cfg = getExchangeConfig();
+  const min = cfg.chartsMinOpinion == null ? 0 : cfg.chartsMinOpinion;
+  if (relation.opinion < min) return "it will not share charts at " + relation.opinion + " goodwill";
+  if (!getChartsMissingCount(empire)) return "its home sector is already charted";
+  if (getPlayerStock("minerals") < getChartsCost()) return "not enough minerals";
+  return null;
+}
+
+/* Charts are data, not vision: they are written into the atlas, so the fog
+   stays open after the purchase. That is the difference between buying a map
+   and standing next to an ally. */
+function revealEmpireCharts(empire) {
+  if (!empire || !empire.sectorId || !state) return 0;
+  const sector = getSector(empire.sectorId);
+  if (!sector) return 0;
+  let charted = 0;
+  for (let row = 0; row < CONFIG.sector.rows; row += 1) {
+    for (let col = 0; col < CONFIG.sector.cols; col += 1) {
+      if (!isInsideSector(row, col)) continue;
+      if (isHexExplored(row, col, sector.id)) continue;
+      markHexExplored(row, col, sector.id);
+      charted += 1;
+    }
+  }
+  return charted;
+}
+
+/* ---------- player actions ---------- */
+
+function playerProposePact(empireId, kind) {
+  const empire = getEmpire(empireId);
+  if (!empire || !canPlayDiplomacy()) return false;
+  if (kind !== "nap" && kind !== "research") return false;
+  const blocker = getPactBlocker(empire, kind);
+  if (blocker) {
+    if (typeof toast === "function") toast("No pact: " + blocker + ".");
+    return false;
+  }
+  if (getPendingOfferBetween("player", empire.id)) {
+    if (typeof toast === "function") toast("An offer is already on the table.");
+    return false;
+  }
+  const offer = createOffer("player", empire.id, kind);
+  if (!offer) {
+    if (typeof toast === "function") toast("No offer would be heard.");
+    return false;
+  }
+  pushMilitaryLog({
+    tone: "diplo",
+    empireId: empire.id,
+    text: "You propose " + getOfferKindPhrase(kind) + " to " + empire.name
+  });
+  if (typeof toast === "function") toast("⚖ " + getPactLabel(kind) + " offered to " + empire.short);
+  refreshDiplomacyView(empire.id);
+  return true;
+}
+
+function playerBreakPact(empireId, kind) {
+  const empire = getEmpire(empireId);
+  if (!empire || !canPlayDiplomacy()) return false;
+  if (kind !== "nap" && kind !== "research") return false;
+  if (!getEmpirePact(empire, kind)) return false;
+  const broken = breakEmpirePact(empire, kind);
+  if (!broken) return false;
+  if (kind === "nap") {
+    /* Tearing up a pact is a war footing: the pair returns to the standing the
+       game shipped with, so a siege is possible again on the same turn. */
+    if (!declareWar("player", empire.id, { opinion: broken.opinion })) return false;
+    pushMilitaryLog({
+      tone: "war",
+      empireId: empire.id,
+      text: "You tear up the pact with " + empire.name + " · war resumes"
+    });
+    if (typeof toast === "function") toast("⚔ Pact broken · war with " + empire.short);
+  } else {
+    pushMilitaryLog({
+      tone: "diplo",
+      empireId: empire.id,
+      text: "Research agreement with " + empire.name + " renounced"
+    });
+    if (typeof toast === "function") toast("🔬 Agreement renounced · " + empire.short);
+  }
+  refreshDiplomacyView(empire.id);
+  return true;
+}
+
+/* One button for the paper: sign while there is none, tear it up while there
+   is. The label on the sheet says which one it will do. */
+function playerPactAction(empireId, kind) {
+  const empire = getEmpire(empireId);
+  if (!empire) return false;
+  if (kind !== "nap" && kind !== "research") return false;
+  return getEmpirePact(empire, kind) ? playerBreakPact(empire.id, kind) : playerProposePact(empire.id, kind);
+}
+
+function playerBuyCharts(empireId) {
+  const empire = getEmpire(empireId);
+  if (!empire || !canPlayDiplomacy()) return false;
+  const blocker = getChartsBlocker(empire);
+  if (blocker) {
+    if (typeof toast === "function") toast("No charts: " + blocker + ".");
+    return false;
+  }
+  const cost = getChartsCost();
+  spendPlayerStock("minerals", cost);
+  const record = ensureEmpirePacts(empire);
+  if (record) record.chartsTurn = state.turn;
+  const cfg = getExchangeConfig();
+  rewardEmpireOpinion(empire, cfg.opinionCharts == null ? 5 : cfg.opinionCharts);
+  const charted = revealEmpireCharts(empire);
+  empire.lastAction = "Sold you its charts";
+  empire.lastActionTurn = state.turn;
+  pushMilitaryLog({
+    tone: "diplo",
+    empireId: empire.id,
+    text: "Charts of " + empire.name + " bought for " + cost + " ⛏ · " + charted + " hexes charted"
+  });
+  if (typeof toast === "function") toast("🗺 " + charted + " hexes charted · " + empire.short);
+  refreshDiplomacyView(empire.id);
+  return true;
+}
+
+/* The terms of a trade in the inbox's own words: what the player sends, then
+   what comes back. Empty for any other kind of offer. */
+function getOfferTermsLabel(offer) {
+  if (!offer || offer.kind !== "trade" || !offer.terms) return "";
+  const sent = [];
+  const got = [];
+  EXCHANGE_GIVE.forEach(function (resource) {
+    const amount = offer.terms.give ? offer.terms.give[resource] : 0;
+    if (amount) sent.push(amount + " " + EXCHANGE_ICONS[resource]);
+  });
+  EXCHANGE_WANT.forEach(function (resource) {
+    const amount = offer.terms.want ? offer.terms.want[resource] : 0;
+    if (amount) got.push(amount + " " + EXCHANGE_ICONS[resource]);
+  });
+  if (!sent.length || !got.length) return "";
+  return sent.join(" ") + " for " + got.join(" ");
 }
 
 /* ---------- shared vision ---------- */

@@ -177,6 +177,167 @@ function saveSheetHTML() {
   return parts.join("");
 }
 
+/* ---------- rival dossier: treaties and the barter table ---------- */
+
+/* Why the table and the chancery are shut, in one sentence. Trade rides on
+   diplomacy, so there are two switches to name. */
+function exchangeOffReason() {
+  if (!isDiplomacyEnabled()) return "Diplomacy is switched off for this run.";
+  return "CONFIG.exchange.enabled is false for this run.";
+}
+
+/* One resource of the barter table: the amount in hand (or the power's own
+   price per unit) and the usual stepper, so a trade reads like every other
+   quantity in the game. */
+function exchangeRowHTML(empire, side, resource, amount) {
+  const meta = RESOURCE_META[resource];
+  const cap = getExchangeMaxAmount();
+  let sub;
+  if (side === "give") {
+    sub = "you hold " + getPlayerStock(resource);
+  } else {
+    const unit = getExchangePrice(resource) * getEmpireAppetite(empire, resource) * getExchangeMargin(empire);
+    sub = formatExchangeValue(unit) + " per unit";
+  }
+  return (
+    '<div class="upkeep-row exchange-row">' +
+      '<span class="upkeep-icon" aria-hidden="true">' + meta.icon + "</span>" +
+      '<span class="upkeep-label">' + meta.name.toUpperCase() + "<small>" + sub + "</small></span>" +
+      '<span class="upkeep-stepper">' +
+        '<button type="button" class="upkeep-step" data-exchange="' + side + ":" + resource + ':-1"' +
+          (amount <= 0 ? " disabled" : "") + ' aria-label="Less ' + meta.name + '">−</button>' +
+        '<b class="upkeep-step-value">' + amount + "</b>" +
+        '<button type="button" class="upkeep-step" data-exchange="' + side + ":" + resource + ':1"' +
+          (amount >= cap ? " disabled" : "") + ' aria-label="More ' + meta.name + '">+</button>' +
+      "</span>" +
+    "</div>"
+  );
+}
+
+/* The quote in one line: what the bundle is worth to the power, what it asks
+   for its own goods, and the margin it is asking at. A refused deal leads with
+   what would close it. */
+function exchangeQuoteLine(quote) {
+  const bits = [];
+  if (quote.credit > 0) bits.push("worth " + formatExchangeValue(quote.credit));
+  if (quote.debt > 0) bits.push("it charges " + formatExchangeValue(quote.debt));
+  if (quote.credit > 0 && quote.debt > 0) bits.push("margin ×" + quote.margin.toFixed(2));
+  if (!quote.ok) {
+    const reason = quote.reason ? quote.reason.charAt(0).toUpperCase() + quote.reason.slice(1) : "";
+    return reason + (bits.length ? " · " + bits.join(" · ") : "");
+  }
+  return bits.join(" · ");
+}
+
+/* The barter table. The quote is the verdict, so the player sees whether the
+   deal closes — and by how much it misses — before committing to it. */
+function exchangeSectionHTML(empire) {
+  const parts = [];
+  parts.push('<div class="sheet-section"><h3>EXCHANGE</h3>');
+  if (!isExchangeEnabled()) {
+    parts.push(breakdownRow("Trade", "SWITCHED OFF", { sub: exchangeOffReason() }));
+    parts.push("</div>");
+    return parts.join("");
+  }
+  const blocker = getTradeBlocker(empire);
+  if (blocker) {
+    parts.push(breakdownRow("Trade", "CLOSED", { sub: blocker.charAt(0).toUpperCase() + blocker.slice(1) + "." }));
+    parts.push("</div>");
+    return parts.join("");
+  }
+  const draft = getTradeDraft();
+  parts.push('<span class="exchange-label">YOU GIVE</span>');
+  EXCHANGE_GIVE.forEach(function (resource) {
+    parts.push(exchangeRowHTML(empire, "give", resource, draft.give[resource] || 0));
+  });
+  parts.push('<span class="exchange-label">YOU RECEIVE</span>');
+  EXCHANGE_WANT.forEach(function (resource) {
+    parts.push(exchangeRowHTML(empire, "want", resource, draft.want[resource] || 0));
+  });
+  const quote = getExchangeQuote(empire, draft.give, draft.want);
+  parts.push(
+    '<div class="exchange-quote' + (quote.ok ? " ok" : "") + '">' +
+      "<b>" + (quote.ok ? "THEY ACCEPT" : "THEY REFUSE") + "</b>" +
+      "<span>" + exchangeQuoteLine(quote) + "</span>" +
+    "</div>"
+  );
+  parts.push(
+    '<div class="sheet-action-row">' +
+      '<button class="primary-btn" type="button" data-exchange-submit="1"' +
+        (quote.ok ? "" : " disabled") + ">EXCHANGE</button>" +
+    "</div>"
+  );
+  parts.push("</div>");
+  return parts.join("");
+}
+
+/* Paper the player can sign. Each treaty names the goodwill it needs, the
+   turns it has left, and the one button that signs or tears it up; the star
+   charts are a purchase rather than a pact, so they sit at the bottom. */
+function treatiesSectionHTML(empire, relation) {
+  const parts = [];
+  parts.push('<div class="sheet-section"><h3>TREATIES</h3>');
+  if (!isExchangeEnabled()) {
+    parts.push(breakdownRow("Treaties", "SWITCHED OFF", { sub: exchangeOffReason() }));
+    parts.push("</div>");
+    return parts.join("");
+  }
+  if (relation.stance === "war") {
+    parts.push(breakdownRow("Treaties", "NO PAPER", {
+      sub: "Nothing is signed across a war: make peace first."
+    }));
+    parts.push("</div>");
+    return parts.join("");
+  }
+  const pending = getPendingOfferBetween("player", empire.id);
+  const actions = [];
+  ["nap", "research"].forEach(function (kind) {
+    const pact = getEmpirePact(empire, kind);
+    const label = getPactLabel(kind);
+    if (pact) {
+      parts.push(breakdownRow(label, "HOLDS · " + getPactTurnsLeft(empire, kind) + " turns", {
+        amountClass: "text-good",
+        sub: "Signed turn " + pact.sinceTurn + " · lapses after turn " + pact.untilTurn
+      }));
+      actions.push(
+        '<button class="secondary-btn danger" type="button" data-pact="' + kind + ":" + empire.id + '">BREAK ' +
+          (kind === "nap" ? "PACT" : "AGREEMENT") + "</button>"
+      );
+      return;
+    }
+    const need = getPactOpinionThreshold(empire, kind);
+    const blocker = getPactBlocker(empire, kind);
+    parts.push(breakdownRow(label, "needs " + need, {
+      amountClass: relation.opinion >= need ? "text-good" : "",
+      sub: pending ? "An offer is already on the table." : (blocker ? blocker.charAt(0).toUpperCase() + blocker.slice(1) + "." : "This power would sign today.")
+    }));
+    actions.push(
+      '<button class="primary-btn" type="button" data-pact="' + kind + ":" + empire.id + '"' +
+        (blocker || pending ? " disabled" : "") + ">PROPOSE " +
+        (kind === "nap" ? "PACT" : "AGREEMENT") + "</button>"
+    );
+  });
+  if (hasEmpireCharts(empire)) {
+    const record = getEmpirePacts(empire);
+    parts.push(breakdownRow("Star charts", "HELD", {
+      amountClass: "text-good",
+      sub: "Bought on turn " + record.chartsTurn + " · its home sector stays on your map"
+    }));
+  } else {
+    const blocker = getChartsBlocker(empire);
+    parts.push(breakdownRow("Star charts", getChartsCost() + " ⛏", {
+      sub: blocker ? blocker.charAt(0).toUpperCase() + blocker.slice(1) + "." : "Its whole home sector, charted for good."
+    }));
+    actions.push(
+      '<button class="secondary-btn" type="button" data-charts="' + empire.id + '"' +
+        (blocker ? " disabled" : "") + ">BUY CHARTS</button>"
+    );
+  }
+  if (actions.length) parts.push('<div class="sheet-action-row">' + actions.join("") + "</div>");
+  parts.push("</div>");
+  return parts.join("");
+}
+
 /* Rival dossier. Opened from the empire tab or from a rival system. */
 function rivalSheetHTML(empire) {
   if (!empire) return "";
@@ -300,9 +461,8 @@ function rivalSheetHTML(empire) {
     const outgoing = pendingOffer.fromId === "player";
     parts.push(breakdownRow(outgoing ? "Your offer" : "Their offer",
       getOfferKindLabel(pendingOffer.kind).toUpperCase(), {
-        sub: outgoing
-          ? "Waiting for an answer · expires turn " + pendingOffer.expiresTurn
-          : "Expires turn " + pendingOffer.expiresTurn
+        sub: (outgoing ? "Waiting for an answer · " : "") + "expires turn " + pendingOffer.expiresTurn +
+          (getOfferTermsLabel(pendingOffer) ? " · " + getOfferTermsLabel(pendingOffer) : "")
       }));
     if (outgoing) {
       diploActions.push('<button class="secondary-btn" type="button" data-diplo-action="withdraw:' +
@@ -325,6 +485,11 @@ function rivalSheetHTML(empire) {
   }
   if (diploActions.length) parts.push('<div class="sheet-action-row">' + diploActions.join("") + "</div>");
   parts.push("</div>");
+
+  /* Treaties and the barter table sit right under the standing they depend
+     on: paper needs goodwill, and a price needs a power that will talk. */
+  parts.push(treatiesSectionHTML(empire, relation));
+  parts.push(exchangeSectionHTML(empire));
 
   parts.push('<div class="sheet-section"><h3>FORCES</h3>');
   parts.push(breakdownRow("Fleet power", String(power), { amountClass: empire.ring >= 3 ? "text-bad" : "" }));

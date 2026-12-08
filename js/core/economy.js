@@ -740,6 +740,22 @@ function getEconomy() {
     (hasTech("diplomacyNetwork") ? TECHS.diplomacyNetwork.influenceBonus : 0);
   income.influence = roundIncome(rawInfluence);
 
+  /* A research agreement adds a share of the empire's own output. It is read
+     here, once, so the ledger, the topbar and the income line report the same
+     bonus, and the source line names the power whose laboratories paid. */
+  if (typeof getResearchTreatyBonus === "function") {
+    const treaty = getResearchTreatyBonus();
+    const base = income.research;
+    if (treaty.share > 0 && base > 0) {
+      treaty.empires.forEach(function (partner) {
+        const bonus = Math.round(base * treaty.share);
+        if (bonus <= 0) return;
+        addEntry(sources.research, "Research agreement · " + partner.name, bonus);
+        income.research += bonus;
+      });
+    }
+  }
+
   const upkeep = infrastructureUpkeep + populationUpkeepEnergy;
   income.energy = roundIncome(income.energy);
   income.minerals = roundIncome(income.minerals);
