@@ -416,6 +416,9 @@ includes(html, "Combat rules", "the military tab reports combat rules");
 includes(html, 'data-debug-path="military.patrolRadius"', "the military tab exposes the patrol radius");
 includes(html, "Corvette", "the military tab lists hull classes");
 includes(html, "Marauders", "the military tab lists rival archetypes");
+includes(html, "Colony sieges", "the military tab reports the siege rules");
+includes(html, 'data-debug-path="siege.baseDefense"', "the military tab exposes the colony defence knob");
+includes(html, 'data-debug-path="siege.captureEnabled"', "the military tab exposes the capture switch");
 excludes(html, "undefined", "the military tab never prints undefined");
 
 run("debugTabId = 'content'; renderDebugScreen();");

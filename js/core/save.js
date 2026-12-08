@@ -332,6 +332,101 @@ function normalizeSavedSystem(system) {
   normalizeColonyEdict(system);
   delete system.growthProgress;
   delete system.populationUpkeep;
+  /* v9 sieges. Progress is a positive integer, the besieger is a live empire
+     id (or the player), and a record that names nobody is dropped rather than
+     trusted: a hand-edited save must not invent a siege. */
+  normalizeSavedSiege(system);
+}
+
+function normalizeSavedSiege(system) {
+  const siege = system.siege;
+  if (!siege || typeof siege !== "object" || Array.isArray(siege)) {
+    delete system.siege;
+    return;
+  }
+  const besiegerId = typeof siege.by === "string" && siege.by ? siege.by : null;
+  if (!besiegerId) {
+    delete system.siege;
+    return;
+  }
+  const progress = Math.floor(Number(siege.progress) || 0);
+  if (progress <= 0) {
+    delete system.siege;
+    return;
+  }
+  system.siege = {
+    by: besiegerId,
+    progress: progress,
+    sinceTurn: typeof siege.sinceTurn === "number" ? Math.floor(siege.sinceTurn) : null,
+    lastTickTurn: typeof siege.lastTickTurn === "number" ? Math.floor(siege.lastTickTurn) : null,
+    attritionDone: !!siege.attritionDone
+  };
+}
+
+/* Rival powers gained relations, memory and a decision trace after the first
+   saves were written. Every field is rebuilt with a default that keeps an
+   older run behaving exactly as it did: the player stays the standing enemy
+   and rivals stay neutral toward each other. */
+function normalizeSavedEmpires(game) {
+  if (!Array.isArray(game.empires)) game.empires = [];
+  game.empires = game.empires.filter(function (empire) {
+    return !!empire && typeof empire === "object" && typeof empire.id === "string";
+  });
+  game.empires.forEach(function (empire) {
+    if (!empire.relations || typeof empire.relations !== "object" || Array.isArray(empire.relations)) {
+      empire.relations = {};
+    }
+    Object.keys(empire.relations).forEach(function (id) {
+      const relation = empire.relations[id];
+      if (!relation || typeof relation !== "object" || Array.isArray(relation)) {
+        delete empire.relations[id];
+        return;
+      }
+      if (["war", "neutral", "ally"].indexOf(relation.stance) === -1) relation.stance = "neutral";
+      const opinion = Number(relation.opinion);
+      relation.opinion = isFinite(opinion) ? Math.round(opinion) : 0;
+      const sinceTurn = Number(relation.sinceTurn);
+      relation.sinceTurn = isFinite(sinceTurn) && sinceTurn > 0 ? Math.floor(sinceTurn) : 1;
+    });
+    if (!empire.memory || typeof empire.memory !== "object" || Array.isArray(empire.memory)) {
+      empire.memory = { lossesBy: {}, lastOutcome: null };
+    }
+    if (!empire.memory.lossesBy || typeof empire.memory.lossesBy !== "object") {
+      empire.memory.lossesBy = {};
+    }
+    if (empire.lastDecision && typeof empire.lastDecision !== "object") empire.lastDecision = null;
+    if (!Array.isArray(empire.systems)) empire.systems = [];
+    if (!empire.stats || typeof empire.stats !== "object") empire.stats = {};
+    ["battles", "kills", "losses", "raids", "shipsBuilt", "coloniesFounded",
+      "coloniesCaptured", "coloniesLost"].forEach(function (key) {
+      if (typeof empire.stats[key] !== "number" || !isFinite(empire.stats[key])) empire.stats[key] = 0;
+    });
+    if (typeof empire.active !== "boolean") empire.active = true;
+    if (typeof empire.shipSerial !== "number" || !isFinite(empire.shipSerial)) empire.shipSerial = 0;
+    /* The colony list is reconciled with actual ownership, so a captured or
+       razed world can never stay on the wrong empire's books. The stored order
+       is kept (the capital stays first) and a colony the list missed, such as
+       one taken before captures were saved, is appended. */
+    if (Array.isArray(game.systems)) {
+      const owned = {};
+      game.systems.forEach(function (system) {
+        if (system && system.owner === empire.id) owned[system.id] = true;
+      });
+      const reconciled = (Array.isArray(empire.systems) ? empire.systems : []).filter(function (id) {
+        return !!owned[id];
+      });
+      Object.keys(owned).forEach(function (id) {
+        if (reconciled.indexOf(id) === -1) reconciled.push(id);
+      });
+      empire.systems = reconciled;
+    }
+    /* A capital that a save names but no longer owns is moved to the first
+       colony the empire still holds, so a loaded run never spawns a hull on a
+       world it lost. */
+    if (!empire.capitalKey || !empire.capitalSystemId) {
+      reassignRivalCapital(empire, game.systems);
+    }
+  });
 }
 
 /* Defaults cover a save made before a field existed. The values are chosen
@@ -354,6 +449,8 @@ function normalizeRestoredState(game) {
   });
   game.systems = game.systems.filter(Boolean);
   game.systems.forEach(normalizeSavedSystem);
+  normalizeSavedEmpires(game);
+  game.capitalLost = !!game.capitalLost;
 
   game.turn = typeof game.turn === "number" && game.turn > 0 ? game.turn : 1;
   game.runId = typeof game.runId === "number" ? game.runId : 1;

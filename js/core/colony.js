@@ -793,6 +793,58 @@ function createStartingPopulationBlocks(system) {
   return blocks;
 }
 
+/* The colony record a fresh or captured world starts with. colonizeSystem()
+   and a capture both go through here, so a world taken by force lands in
+   exactly the same shape as a settled one: same slots, same maintenance
+   policy, same starting population buildings and the same operator defaults.
+   The caller owns ownership (system.owner) and the map selection. */
+function initializeColonyState(system, population) {
+  if (!system) return null;
+  const economy = getEconomyConfig();
+  system.colonized = true;
+  system.foundedTurn = state ? state.turn : 1;
+  system.population = Math.max(0, Math.floor(Number(population) || 0));
+  system.slots = createPlanetSlots(system);
+  system.unlockedBonusSlots = 0;
+  system.maintenance = { energy: economy.defaultEnergyPercent };
+  system.workerStrategy = economy.defaultWorkerStrategy;
+  system.workerOrders = {};
+  system.facilityCrews = {};
+  system.economyReport = null;
+  system.training = null;
+  system.trainingReport = null;
+  system.edict = null;
+  system.edictPace = EDICT_PACE_DEFAULT;
+  system.completedNow = false;
+  /* A settled world is no longer a ruin, whatever happened to it before. */
+  delete system.razedTurn;
+  createStartingPopulationBlocks(system);
+  system.specializations = null;
+  initializeColonySpecializations(system);
+  return system;
+}
+
+/* A world taken by force. The planet keeps a share of whoever survived the
+   siege and loses every production building: conquest gives the player the
+   ground back, not the infrastructure. A rival world carries no population
+   count of its own, so it falls back to a fresh colony's head count before
+   the share is taken. */
+function initializeCapturedColony(system) {
+  if (!system) return null;
+  const cfg = CONFIG.siege || {};
+  const economy = getEconomyConfig();
+  const share = typeof cfg.capturedPopulationShare === "number" ? cfg.capturedPopulationShare : 0.5;
+  const floor = Math.max(1, cfg.minCapturedPopulation == null ? 2 : cfg.minCapturedPopulation);
+  const previous = typeof system.population === "number" && isFinite(system.population)
+    ? Math.max(0, Math.floor(system.population))
+    : 0;
+  const base = previous > 0 ? previous : economy.startingPopulation.colony;
+  const population = Math.max(floor, Math.floor(base * share));
+  initializeColonyState(system, population);
+  system.ruinedTurn = state ? state.turn : null;
+  return system;
+}
+
 /* ---------- region terrain and unlock price ---------- */
 
 function getPopulationRegionHousingMultiplier(region, buildingType) {

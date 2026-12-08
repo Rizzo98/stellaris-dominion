@@ -1407,6 +1407,55 @@ function anomalySectionHTML(anomaly) {
   return parts.join("");
 }
 
+/* A colony under siege, from either side. The map marks the hex; this card
+   is where the pressure numbers live: who presses, how far it has come, how
+   many turns the world has left and what breaks the siege. */
+function siegeSectionHTML(system) {
+  if (!system) return "";
+  const info = getColonySiegeInfo(system);
+  if (!info) return "";
+  const isMine = info.ownerId === "player";
+  /* A rival world only shows a card while the player's own fleet presses it. */
+  if (isMine && !info.active) return "";
+  if (!isMine && (!info.active || info.besiegerId !== "player")) return "";
+
+  const besiegerLabel = info.besieger && info.besieger.id === "player"
+    ? "Your fleet"
+    : (info.besieger ? info.besieger.name : "A hostile fleet");
+  const ownerLabel = getColonyOwnerLabel(system);
+  const turnsLabel = info.turnsLeft === 1 ? "1 turn" : info.turnsLeft + " turns";
+  const title = isMine
+    ? besiegerLabel + " is pressing this world"
+    : "Your fleet is pressing this world";
+  const meta = "Defence " + info.progress + "/" + info.needed + " · " +
+    (isMine ? "falls in " + turnsLabel + " unless answered" : turnsLabel + " to take it");
+  const note = isMine
+    ? "A patrol or stronghold covering this hex lifts the siege outright, and progress decays once the besiegers leave. At half progress a production building and some people burn."
+    : "The world changes hands when the bar fills. Move the fleet off the hex and the progress decays; a " +
+      ownerLabel + " patrol or stronghold covering the hex lifts the siege entirely.";
+
+  return (
+    '<div class="planet-section siege-section ' + (isMine ? "defending" : "pressing") + '">' +
+      '<div class="planet-section-head"><h3>SIEGE</h3><span class="slot-count">' +
+        (isMine ? "UNDER SIEGE" : "ASSAULT") + '</span></div>' +
+      '<div class="siege-card">' +
+        '<div class="siege-head">' +
+          '<span class="siege-glyph" aria-hidden="true">🏴</span>' +
+          '<span class="siege-main">' +
+            '<span class="siege-title">' + title + '</span>' +
+            '<span class="siege-meta">' + meta + '</span>' +
+          '</span>' +
+          '<span class="siege-percent">' + info.percent + "%</span>" +
+        "</div>" +
+        '<div class="siege-bar" role="img" aria-label="Siege progress ' + info.percent + ' percent">' +
+          '<span style="width:' + info.percent + '%"></span>' +
+        "</div>" +
+        '<p class="planet-footnote">' + note + "</p>" +
+      "</div>" +
+    "</div>"
+  );
+}
+
 function worldTabHTML(system, charted, row, col) {
   const parts = [];
   const sector = getCurrentSector();
@@ -1475,9 +1524,10 @@ function worldTabHTML(system, charted, row, col) {
         (empire
           ? '<div class="planet-actions"><button class="secondary-btn" data-rival-sheet="' + empire.id + '">OPEN RIVAL DOSSIER</button></div>'
           : "") +
-        '<p class="planet-footnote">This system is claimed by a rival power and cannot be colonised. Their ships and strongholds can be destroyed by patrols, but the colony remains in their hands. A planet hex cannot be used to build by your builder.</p>' +
+        '<p class="planet-footnote">This system is claimed by a rival power and cannot be colonised. Hold the hex with your fleet, with no rival patrol or stronghold covering it, and the world can be taken by siege. A planet hex cannot be used to build by your builder.</p>' +
       '</div>'
     );
+    parts.push(siegeSectionHTML(system));
     if (structure) parts.push(structureSectionHTML(structure, sector ? sector.id : null, structureKey));
     parts.push(builderPlanetNoteHTML(row, col));
     return parts.join("");
@@ -1561,6 +1611,8 @@ function worldTabHTML(system, charted, row, col) {
   }
 
   const planet = getPlanetBreakdown(system);
+
+  parts.push(siegeSectionHTML(system));
 
   parts.push(
     '<div class="planet-hero">' +

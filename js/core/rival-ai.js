@@ -219,14 +219,16 @@ function maybeRecruit(empire) {
   const rng = state.military.rng;
   const ships = getEmpireShips(empire);
   if (ships.length >= empire.fleetCap) return false;
+  /* A power that has lost every colony has nowhere to lay a hull down. */
+  if (!empire.capitalKey) return false;
+  const sector = getSector(empire.sectorId);
+  if (!sector) return false;
   const cost = SHIP_TYPES.corvette.cost.minerals;
   if (empire.minerals < cost) return false;
   const archetype = getEmpireArchetype(empire);
   const chance = clamp(0.42 + empire.ring * 0.06 + (archetype.growthBias - 1) * 0.12, 0.2, 0.9);
   if (rng() > chance) return false;
   empire.minerals -= cost;
-  const sector = getSector(empire.sectorId);
-  if (!sector) return false;
   const ship = createRivalShip(empire, empire.stateId !== "raid");
   sector.rivalFleets[empire.capitalKey] = (sector.rivalFleets[empire.capitalKey] || []).concat(ship);
   empire.stats.shipsBuilt += 1;
@@ -251,6 +253,8 @@ function maybeColonize(empire) {
   system.rivalSinceTurn = state.turn;
   empire.systems.push(system.id);
   empire.stats.coloniesFounded += 1;
+  /* A beaten power that settles again gets its capital back. */
+  if (!empire.capitalKey) reassignRivalCapital(empire);
   empire.lastAction = "Settled " + system.name;
   empire.lastActionTurn = state.turn;
   return true;
@@ -284,13 +288,16 @@ function maybeBuildStronghold(empire) {
 
 function setHomePatrols(empire) {
   const homeSectorId = empire.sectorId;
+  /* No colonies left means no home station to recall to; the surviving hulls
+     simply hold their ground until the power settles somewhere again. */
+  const anchorKey = empire.capitalKey || null;
   getEmpireShipsWithPositions(empire).forEach(function (entry) {
     const ship = entry.ship;
     if (ship.raidTargetSectorId) return;
     if (entry.sectorId !== homeSectorId) {
-      if (!ship.path && !ship.jumpSector) {
+      if (!ship.path && !ship.jumpSector && anchorKey) {
         ship.returnHome = true;
-        orderRivalToHex(empire, ship, homeSectorId, empire.capitalKey, entry);
+        orderRivalToHex(empire, ship, homeSectorId, anchorKey, entry);
       }
       return;
     }
@@ -402,16 +409,57 @@ function recallRaiders(empire) {
       delete ship.pathSectorId;
       delete ship.jumpSector;
     }
-    if (entry.sectorId === empire.sectorId && entry.key === empire.capitalKey) {
+    if (empire.capitalKey && entry.sectorId === empire.sectorId && entry.key === empire.capitalKey) {
       ship.returnHome = false;
       ship.patrol = true;
       setShipPatrolStation(ship, entry.sectorId, entry.key);
       return;
     }
-    if (ship.returnHome) {
+    if (ship.returnHome && empire.capitalKey) {
       orderRivalToHex(empire, ship, empire.sectorId, empire.capitalKey, entry);
     }
   });
+}
+
+/* ---------- decision trace ---------- */
+
+/* Why the roll landed where it did, in the dossier's language. The state
+   labels say what an empire is doing; this says why, which is the difference
+   between a machine the player can read and one that looks random. */
+function describeStateChoice(nextId, context) {
+  const ctx = context || {};
+  switch (nextId) {
+    case "grow":
+      return ctx.canColonize ? "a free system in its home sector" : "a fleet below its cap";
+    case "patrol":
+      return ctx.playerNear ? "player pressure one lane out" : "quiet borders";
+    case "fortify":
+      return ctx.strongholds < 1 ? "no stronghold yet" : "an outer-ring posture";
+    case "raid":
+      return ctx.sieging ? "a siege already under way" : "a reachable player sector";
+    case "regroup":
+      return ctx.raiders ? "raiders already in the field" : "rebuilding after a raid";
+    default:
+      return "";
+  }
+}
+
+/* What the empire's fleet is actually doing right now. A siege is the most
+   specific state a rival can be in, so it wins the description. */
+function describeRivalActivity(empire) {
+  const sieges = getEmpireSieges(empire);
+  if (sieges.length) {
+    const first = sieges[0];
+    const info = first.info;
+    return "Pressing " + getColonyFogLabel(first.system) + " · " + info.progress + "/" + info.needed;
+  }
+  const raiders = getEmpireRaiders(empire);
+  if (raiders.length) {
+    return "Raiders in the field · " + raiders.length + (raiders.length === 1 ? " hull" : " hulls");
+  }
+  const patrols = getEmpireShips(empire).filter(function (ship) { return ship.patrol; }).length;
+  if (patrols) return "Holding " + patrols + (patrols === 1 ? " station" : " stations");
+  return "No fleet activity";
 }
 
 /* ---------- state machine ---------- */
@@ -470,6 +518,17 @@ function chooseRivalState(empire) {
   const previous = empire.stateId;
   empire.stateId = nextId;
   empire.stateSinceTurn = state.turn;
+  empire.lastDecision = {
+    turn: state.turn,
+    stateId: nextId,
+    reason: describeStateChoice(nextId, {
+      canColonize: canColonize,
+      playerNear: playerNear,
+      strongholds: strongholds.length,
+      raiders: getEmpireRaiders(empire).length,
+      sieging: getEmpireSieges(empire).length > 0
+    })
+  };
   const minTurns = cfg.stateMinTurns == null ? 2 : cfg.stateMinTurns;
   const maxTurns = cfg.stateMaxTurns == null ? 4 : cfg.stateMaxTurns;
   /* Raids must survive the trip: a rim power can spend several turns
@@ -501,6 +560,12 @@ function rivalTurnForEmpire(empire) {
       getPlayerPresenceSectors().indexOf(empire.sectorId) === -1) {
     empire.stateTurns = 0;
   }
+  /* A raid that has a colony under siege does not time out. Recalling the
+     fleet the turn before the world falls would make every siege a coin
+     flip against the timer instead of against the defender. */
+  if (empire.stateId === "raid" && getEmpireSieges(empire).length) {
+    empire.stateTurns = Math.max(empire.stateTurns, 2);
+  }
   if (empire.stateTurns <= 0) chooseRivalState(empire);
   /* Leaving the raid state recalls any hulls still in the field, so the
      displayed state never lies about what the fleet is doing. */
@@ -530,6 +595,14 @@ function rivalTurnForEmpire(empire) {
       setHomePatrols(empire);
       break;
   }
+
+  /* The trace is written last so it describes the fleet as it stands after
+     the state acted: a raise, a settlement or a siege all show up here. */
+  empire.lastDecision = Object.assign({}, empire.lastDecision || {}, {
+    turn: state.turn,
+    stateId: empire.stateId,
+    activity: describeRivalActivity(empire)
+  });
 }
 
 /* Rival ships advance one hex along their path, then finish any lane jump

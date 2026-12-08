@@ -168,6 +168,9 @@ function createInitialState(ethicId) {
       research: CONFIG.startingResources.research,
       influence: CONFIG.startingResources.influence
     },
+    /* Set by a colony assault the moment the capital falls. The turn pipeline
+       turns it into a defeat, so core combat never has to end a run. */
+    capitalLost: false,
     /* Fractional income is carried between turns so 0.25 research per turn
        pays one point every four turns. Energy and mineral carry lives on each
        sector in sector.carry. */

@@ -8,6 +8,7 @@ function renderEmpireMilitary(econ, military) {
   const patrols = getPlayerPatrols().length;
   const strongholds = getPlayerStrongholds().length;
   const activeRaids = getActiveRaids().length;
+  const sieges = getPlayerSieges();
   const cells = [
     { key: "patrols", label: "PATROLS", value: patrols, note: "R1 COVERAGE", tone: patrols ? "good" : "" },
     { key: "strongholds", label: "STRONGHOLDS", value: strongholds, note: "STATIC R2", tone: strongholds ? "good" : "" },
@@ -27,9 +28,11 @@ function renderEmpireMilitary(econ, military) {
     '<div class="military-foot">' +
       '<span>⚔ ' + military.battles + (military.battles === 1 ? " ENGAGEMENT" : " ENGAGEMENTS") +
         ' · 🏴 ' + military.raids + (military.raids === 1 ? " RAID" : " RAIDS") + ' SUFFERED</span>' +
-      (activeRaids
-        ? '<span class="text-gold">⚔ ' + activeRaids + ' RAID' + (activeRaids === 1 ? "" : "S") + ' ACTIVE</span>'
-        : '<span class="text-muted">LANES QUIET</span>') +
+      (sieges.length
+        ? '<span class="text-bad">🏴 ' + sieges.length + ' SIEGE' + (sieges.length === 1 ? "" : "S") + ' IN PROGRESS</span>'
+        : activeRaids
+          ? '<span class="text-gold">⚔ ' + activeRaids + ' RAID' + (activeRaids === 1 ? "" : "S") + ' ACTIVE</span>'
+          : '<span class="text-muted">LANES QUIET</span>') +
     '</div>';
 }
 
@@ -45,14 +48,18 @@ function renderRivalList() {
     const def = getEmpireStateDef(empire);
     const power = getEmpirePower(empire);
     const colonies = getEmpireColonyCount(empire);
+    const pressing = getEmpireSieges(empire).length;
+    /* The decision trace says what the fleet is doing; the fallback keeps an
+       older save readable. */
+    const activity = getEmpireDecisionLabel(empire) || getEmpireActionLabel(empire);
     return (
       '<button class="rival-card" data-rival-sheet="' + empire.id + '" style="--rival-color:' + empire.color + '">' +
         '<span class="rival-emoji" aria-hidden="true">' + empire.emoji + '</span>' +
         '<span class="rival-main">' +
           '<span class="rival-name">' + empire.name + '</span>' +
           '<span class="rival-meta">RING ' + empire.ring + ' · ' + getRivalTierLabel(empire) +
-            ' · ' + (def ? def.label : "PATROL") + '</span>' +
-          '<span class="rival-last">' + getEmpireActionLabel(empire) + '</span>' +
+            ' · ' + (def ? def.label : "PATROL") + (pressing ? ' · 🏴 PRESSING' : '') + '</span>' +
+          '<span class="rival-last">' + activity + '</span>' +
         '</span>' +
         '<span class="rival-side">' +
           '<span class="pill alert">⚔ ' + power + '</span>' +
@@ -188,7 +195,9 @@ function renderEmpireView() {
       return slot && slot.underConstruction;
     });
     let pill;
-    if (hasConstruction) {
+    if (getSystemSiege(system)) {
+      pill = '<span class="pill alert">🏴 SIEGE</span>';
+    } else if (hasConstruction) {
       pill = '<span class="pill alert">BUILDING</span>';
     } else if (planet.workforce.blockedBuildings > 0) {
       pill = '<span class="pill alert">NEEDS POP</span>';

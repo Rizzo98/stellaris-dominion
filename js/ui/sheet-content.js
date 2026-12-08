@@ -192,6 +192,14 @@ function rivalSheetHTML(empire) {
   const battles = (state.military && state.military.log ? state.military.log : []).filter(function (entry) {
     return entry.empireId === empire.id;
   }).length;
+  const relation = getEmpireRelation(empire, "player") || { stance: "neutral", opinion: 0, sinceTurn: 1 };
+  const stanceLabel = relation.stance === "war"
+    ? "AT WAR"
+    : relation.stance === "ally" ? "ALLIED" : "NEUTRAL";
+  const sieges = getEmpireSieges(empire).filter(function (entry) {
+    return entry.info && entry.info.ownerId === "player";
+  });
+  const decision = getEmpireDecisionLabel(empire);
   const parts = [];
 
   parts.push(
@@ -209,9 +217,24 @@ function rivalSheetHTML(empire) {
   parts.push(breakdownRow("AI state", (def ? def.name : "Patrol") + " · " + (def ? def.label : "PATROL"), {
     sub: def ? def.desc : ""
   }));
+  parts.push(breakdownRow("Standing orders", decision || "No recent movement", {
+    sub: "AI decision · turn " + ((empire.lastDecision && empire.lastDecision.turn) || empire.lastActionTurn || 1)
+  }));
   parts.push(breakdownRow("Current action", "Turn " + (empire.lastActionTurn || 1), {
     sub: getEmpireActionLabel(empire)
   }));
+  parts.push(breakdownRow("Relations", stanceLabel, {
+    amountClass: relation.stance === "war" ? "text-bad" : relation.stance === "ally" ? "text-good" : "",
+    sub: "Opinion " + relation.opinion + " · since turn " + relation.sinceTurn
+  }));
+  if (sieges.length) {
+    parts.push(breakdownRow("Pressing", sieges.map(function (entry) {
+      return entry.system.name;
+    }).join(", "), {
+      amountClass: "text-bad",
+      sub: sieges.length === 1 ? "One of your colonies is under siege" : "Several of your colonies are under siege"
+    }));
+  }
   /* Meeting an empire does not chart its home sector. The dossier keeps the
      home sector's name and colony count behind the same fog as the map. */
   const homeCharted = !!home && sectorHasCharts(home);
@@ -240,6 +263,8 @@ function rivalSheetHTML(empire) {
   parts.push(breakdownRow("Losses", String(empire.stats ? empire.stats.losses : 0), {}));
   parts.push(breakdownRow("Raids launched", String(empire.stats ? empire.stats.raids : 0), {}));
   parts.push(breakdownRow("Hulls laid down", String(empire.stats ? empire.stats.shipsBuilt : 0), {}));
+  parts.push(breakdownRow("Colonies captured", String(empire.stats ? (empire.stats.coloniesCaptured || 0) : 0), {}));
+  parts.push(breakdownRow("Colonies lost", String(empire.stats ? (empire.stats.coloniesLost || 0) : 0), {}));
   parts.push("</div>");
 
   parts.push('<div class="sheet-section"><h3>DOCTRINE</h3>');
@@ -252,7 +277,7 @@ function rivalSheetHTML(empire) {
   parts.push("</div>");
 
   parts.push(
-    '<p class="sheet-note">Rival colonies are claimed systems and cannot be colonised. Their ships and strongholds can be destroyed by patrols, but the empire will rebuild. Raids steal minerals and cost 1 stability unless a patrol or stronghold covers the colony hex.</p>'
+    '<p class="sheet-note">Rival colonies are claimed systems and cannot be colonised, but they can be taken by siege: hold a colony hex with your fleet while no rival patrol or stronghold covers it and the world falls to you. A raid is the opening of a siege. The same rule runs against your own colonies, so a patrol or stronghold over a colony hex lifts an attack outright.</p>'
   );
   return parts.join("");
 }

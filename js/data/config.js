@@ -311,6 +311,33 @@ const CONFIG = {
     logLimit: 16
   },
 
+  /* Colony sieges. A colony is not a combat unit: it is a target a hostile
+     fleet presses once it holds the colony hex and no friendly patrol or
+     stronghold covers it. Every besieging hull adds one progress point a turn,
+     progress decays when the fleet leaves, and the colony changes hands when
+     progress reaches its defence. Defence is flat for a rival world and grows
+     with population for a player colony, so a crowded capital is the hardest
+     target on the map. A covering patrol or stronghold lifts the siege
+     outright, which is the same rule raids have always used. */
+  siege: {
+    enabled: true,
+    baseDefense: 6,
+    populationDefensePer: 8,
+    maxPopulationDefense: 6,
+    rivalRingDefense: 1,
+    maxHullsCounted: 3,
+    lootPerTurn: 3,
+    stabilityPerTurn: 1,
+    attritionShare: 0.5,
+    populationLossPerAttrition: 1,
+    capturedPopulationShare: 0.5,
+    minCapturedPopulation: 2,
+    retreatDecay: 1,
+    /* Turn false to make every resolution raze the colony instead of
+       changing hands. Razing leaves an unclaimed system behind. */
+    captureEnabled: true
+  },
+
   /* Rival empires are seeded with the galaxy. Each ring gets at least one
      spawn while the map is large enough; deeper rings produce stronger
      powers so the player meets a difficulty curve outward from the core.

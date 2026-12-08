@@ -105,7 +105,22 @@ function createRivalEmpires(seed, sectors, systems) {
       raidTargetSectorId: null,
       lastAction: "Established a foothold in " + sector.name,
       lastActionTurn: 1,
-      stats: { battles: 0, kills: 0, losses: 0, raids: 0, shipsBuilt: 0, coloniesFounded: 1 }
+      /* Diplomacy starts with the player as the standing enemy, exactly as the
+         game behaved before relations existed. Rivals stay neutral toward each
+         other until one declares war. */
+      relations: { player: { stance: "war", opinion: -20, sinceTurn: 1 } },
+      memory: { lossesBy: {}, lastOutcome: null },
+      lastDecision: null,
+      stats: {
+        battles: 0,
+        kills: 0,
+        losses: 0,
+        raids: 0,
+        shipsBuilt: 0,
+        coloniesFounded: 1,
+        coloniesCaptured: 0,
+        coloniesLost: 0
+      }
     };
 
     capital.owner = empire.id;
@@ -223,6 +238,17 @@ function getEmpireArchetype(empire) {
 function getEmpireStateDef(empire) {
   if (!empire) return RIVAL_AI_STATES.patrol;
   return RIVAL_AI_STATES[empire.stateId] || RIVAL_AI_STATES.patrol;
+}
+
+/* The decision trace as one line for the dossier: what the fleet is doing
+   and why the state machine picked the posture it did. */
+function getEmpireDecisionLabel(empire) {
+  if (!empire || !empire.lastDecision || typeof empire.lastDecision !== "object") return "";
+  const decision = empire.lastDecision;
+  const parts = [];
+  if (decision.activity) parts.push(decision.activity);
+  if (decision.reason) parts.push(decision.reason);
+  return parts.join(" · ");
 }
 
 function getRivalTierLabel(empireOrRing) {
@@ -432,6 +458,335 @@ function getPlayerPresenceSectors() {
     }
   });
   return Object.keys(found);
+}
+
+/* ---------- relations ---------- */
+
+/* Who holds a colony. A player colony has no owner field, a rival colony
+   always carries an empire id, and a captured player world keeps its colony
+   data but gains an owner. This is the single answer to "whose world is it". */
+function getColonyOwnerId(system) {
+  if (!system) return null;
+  if (system.owner) return system.owner;
+  return system.colonized ? "player" : null;
+}
+
+function getColonyOwnerLabel(system) {
+  const id = getColonyOwnerId(system);
+  if (!id) return "Unclaimed";
+  if (id === "player") return getPlayerEmpire().name;
+  const empire = getEmpire(id);
+  return empire ? empire.name : "A rival power";
+}
+
+/* A colony name a screen may publish. The fleet tab and the dossier reach
+   this through the AI activity text, which can mention a world the player has
+   never charted once rivals fight each other. */
+function getColonyFogLabel(system) {
+  if (!system) return "A colony";
+  if (typeof isSystemVisible === "function" && isSystemVisible(system)) return system.name;
+  return "an uncharted colony";
+}
+
+/* The stance used when a pair has never met a diplomacy roll. Rivals are the
+   player's standing enemy (the rule the game shipped with) and neutral toward
+   each other until a war is declared, so an older save behaves as it always
+   did. */
+function createDefaultRelation(targetId, empire) {
+  if (targetId === "player") {
+    return { stance: "war", opinion: -20, sinceTurn: (empire && empire.contactTurn) || 1 };
+  }
+  return { stance: "neutral", opinion: 0, sinceTurn: 1 };
+}
+
+function getEmpireRelation(empire, otherId) {
+  if (!empire || !otherId || otherId === empire.id) return null;
+  const stored = empire.relations ? empire.relations[otherId] : null;
+  if (stored && typeof stored.stance === "string") return stored;
+  return createDefaultRelation(otherId, empire);
+}
+
+/* Writes a stance in place. Omitted options keep the stored opinion and the
+   current turn becomes the relation's birthday. */
+function setEmpireRelation(empire, otherId, stance, options) {
+  if (!empire || !otherId || otherId === empire.id) return null;
+  const opts = options || {};
+  if (!empire.relations || typeof empire.relations !== "object") empire.relations = {};
+  const current = getEmpireRelation(empire, otherId) || { stance: "neutral", opinion: 0 };
+  const relation = {
+    stance: ["war", "neutral", "ally"].indexOf(stance) === -1 ? current.stance : stance,
+    opinion: typeof opts.opinion === "number" ? opts.opinion : current.opinion,
+    sinceTurn: typeof opts.sinceTurn === "number" ? opts.sinceTurn : (state ? state.turn : 1)
+  };
+  empire.relations[otherId] = relation;
+  return relation;
+}
+
+/* Hostility is symmetric for combat, sieges and coverage. Two owners are
+   hostile when the empire's relation to the other side is war. */
+function areEmpiresHostile(ownerA, ownerB) {
+  if (!ownerA || !ownerB || ownerA === ownerB) return false;
+  const aIsPlayer = ownerA === "player";
+  /* The relation lives on the empire object and names the other side, so the
+     empire is whichever owner is not the player and the target is the rest. */
+  const empire = aIsPlayer ? getEmpire(ownerB) : getEmpire(ownerA);
+  if (!empire) return false;
+  const otherId = aIsPlayer ? ownerA : ownerB;
+  const relation = getEmpireRelation(empire, otherId);
+  return !!relation && relation.stance === "war";
+}
+
+/* ---------- colony defence and sieges ---------- */
+
+function getSiegeConfig() {
+  return CONFIG.siege || {};
+}
+
+/* Defence is the number of siege progress points a colony survives. A rival
+   world is a flat platform scaled by its ring; a player colony is a real
+   population centre, so it resists harder the more people it holds. */
+function getColonyDefense(system) {
+  const cfg = getSiegeConfig();
+  if (!system || !getColonyOwnerId(system)) return 0;
+  const base = typeof cfg.baseDefense === "number" ? cfg.baseDefense : 6;
+  const ownerId = getColonyOwnerId(system);
+  if (ownerId === "player") {
+    const per = Math.max(1, Math.floor(cfg.populationDefensePer || 8));
+    const cap = Math.max(0, cfg.maxPopulationDefense == null ? 6 : cfg.maxPopulationDefense);
+    return base + Math.min(cap, Math.floor(getColonyPopulation(system) / per));
+  }
+  const empire = getEmpire(ownerId);
+  const ring = empire ? Math.max(0, empire.ring) : 0;
+  const ringDefense = Math.max(0, cfg.rivalRingDefense == null ? 1 : cfg.rivalRingDefense);
+  return base + ring * ringDefense;
+}
+
+/* The live siege record, or null when nobody is pressing the colony. */
+function getSystemSiege(system) {
+  if (!system || !system.siege || typeof system.siege !== "object") return null;
+  const progress = Math.floor(Number(system.siege.progress) || 0);
+  if (progress <= 0) return null;
+  return system.siege;
+}
+
+function clearSystemSiege(system) {
+  if (!system) return false;
+  if (!system.siege) return false;
+  delete system.siege;
+  delete system.raidIntercepted;
+  return true;
+}
+
+/* Everything a screen needs to describe a siege without re-deriving it:
+   who presses, how far it has come and how much longer it can hold. */
+function getColonySiegeInfo(system) {
+  const ownerId = getColonyOwnerId(system);
+  if (!ownerId) return null;
+  const siege = getSystemSiege(system);
+  const needed = Math.max(1, getColonyDefense(system));
+  if (!siege) {
+    return {
+      active: false,
+      ownerId: ownerId,
+      needed: needed,
+      progress: 0,
+      remaining: needed,
+      percent: 0,
+      perTurn: 1,
+      turnsLeft: needed,
+      besiegerId: null,
+      besieger: null
+    };
+  }
+  const progress = Math.min(needed, Math.max(0, Math.floor(Number(siege.progress) || 0)));
+  const besiegerId = siege.by || null;
+  const besieger = besiegerId === "player" ? getPlayerEmpire() : getEmpire(besiegerId);
+  const cap = Math.max(1, Math.floor(getSiegeConfig().maxHullsCounted || 3));
+  const perTurn = Math.max(1, Math.min(cap, getColonyBesiegers(system).length));
+  const remaining = Math.max(0, needed - progress);
+  return {
+    active: true,
+    ownerId: ownerId,
+    needed: needed,
+    progress: progress,
+    remaining: remaining,
+    percent: Math.round((progress / needed) * 100),
+    perTurn: perTurn,
+    turnsLeft: remaining === 0 ? 0 : Math.ceil(remaining / perTurn),
+    besiegerId: besiegerId,
+    besieger: besieger,
+    sinceTurn: siege.sinceTurn || null
+  };
+}
+
+/* Every player colony under siege right now, for the empire tab. */
+function getPlayerSieges() {
+  const out = [];
+  if (!state || !Array.isArray(state.systems)) return out;
+  state.systems.forEach(function (system) {
+    if (getColonyOwnerId(system) !== "player") return;
+    if (!getSystemSiege(system)) return;
+    out.push({ system: system, info: getColonySiegeInfo(system) });
+  });
+  return out;
+}
+
+/* Every colony currently being pressed by one empire. The AI uses this to
+   keep a raid alive, and the empire tab uses it to warn the player. */
+function getEmpireSieges(empire) {
+  const out = [];
+  if (!empire || !empire.id || !state || !Array.isArray(state.systems)) return out;
+  state.systems.forEach(function (system) {
+    const siege = getSystemSiege(system);
+    if (!siege || siege.by !== empire.id) return;
+    out.push({ system: system, siege: siege, info: getColonySiegeInfo(system) });
+  });
+  return out;
+}
+
+/* Enemy fleets pressing one colony, from the point of view of its owner.
+   Only live military hulls in the colony hex count; a civilian hull is a
+   bystander. Hostility comes from the relation table, so an ally parked in
+   orbit never presses the world. */
+function getColonyBesiegers(system) {
+  const sector = system ? getSector(system.sectorId) : null;
+  const ownerId = getColonyOwnerId(system);
+  if (!sector || !ownerId) return [];
+  const key = hexKey(system.row, system.col);
+  const out = [];
+  function consider(ships, side) {
+    (ships || []).forEach(function (ship) {
+      if (!ship) return;
+      const type = SHIP_TYPES[ship.type];
+      if (!type || !type.military || getShipHull(ship) <= 0) return;
+      const shipOwner = ship.owner || "player";
+      if (shipOwner === ownerId) return;
+      if (!areEmpiresHostile(shipOwner, ownerId)) return;
+      out.push({ ship: ship, owner: shipOwner, side: side });
+    });
+  }
+  consider((sector.rivalFleets || {})[key], "rival");
+  consider((sector.fleets || {})[key], "player");
+  return out;
+}
+
+/* ---------- capture ---------- */
+
+/* The seat of power moves to another owned world when a capital is taken. An
+   empire that loses every colony keeps its surviving fleets but cannot lay
+   down new hulls until it settles somewhere again. */
+function reassignRivalCapital(empire, systems) {
+  if (!empire) return null;
+  const list = Array.isArray(systems) ? systems : ((state && state.systems) || []);
+  const owned = (empire.systems || []).map(function (id) {
+    return list.find(function (system) { return system && system.id === id; }) || null;
+  }).filter(function (system) {
+    return !!system && system.owner === empire.id;
+  });
+  owned.sort(function (a, b) {
+    if (a.row !== b.row) return a.row - b.row;
+    return a.col - b.col;
+  });
+  if (!owned.length) {
+    empire.capitalSystemId = null;
+    empire.capitalKey = null;
+    return null;
+  }
+  const next = owned[0];
+  empire.capitalSystemId = next.id;
+  empire.capitalKey = hexKey(next.row, next.col);
+  return next;
+}
+
+function detachColonyFromEmpire(empire, systemId) {
+  if (!empire || !systemId) return false;
+  if (!Array.isArray(empire.systems)) return false;
+  const before = empire.systems.length;
+  empire.systems = empire.systems.filter(function (id) { return id !== systemId; });
+  if (empire.systems.length === before) return false;
+  if (!empire.stats) empire.stats = {};
+  empire.stats.coloniesLost = (empire.stats.coloniesLost || 0) + 1;
+  if (empire.capitalSystemId === systemId) reassignRivalCapital(empire);
+  return true;
+}
+
+/* The one ownership transfer. newOwnerId is "player" or an empire id. A world
+   taken by force is a ruin of its former self: the player gets the planet
+   back with a fraction of its people and no buildings, and a rival that
+   captures a world counts it as a colony but cannot develop it. */
+function captureColony(system, newOwnerId) {
+  if (!system || !state) return null;
+  const previousOwnerId = getColonyOwnerId(system);
+  if (!previousOwnerId || previousOwnerId === newOwnerId) return null;
+  if (newOwnerId !== "player" && !getEmpire(newOwnerId)) return null;
+
+  const wasCapital = !!system.home;
+  clearSystemSiege(system);
+  if (previousOwnerId !== "player") {
+    const previous = getEmpire(previousOwnerId);
+    if (previous) detachColonyFromEmpire(previous, system.id);
+  }
+  delete system.rivalCapital;
+  system.capturedTurn = state.turn;
+
+  if (newOwnerId === "player") {
+    delete system.owner;
+    initializeCapturedColony(system);
+    return {
+      systemId: system.id,
+      name: system.name,
+      sectorId: system.sectorId,
+      previousOwnerId: previousOwnerId,
+      ownerId: "player",
+      capital: wasCapital
+    };
+  }
+
+  const empire = getEmpire(newOwnerId);
+  if (!empire) return null;
+  system.owner = empire.id;
+  system.colonized = false;
+  system.rivalSinceTurn = state.turn;
+  if (!Array.isArray(empire.systems)) empire.systems = [];
+  if (empire.systems.indexOf(system.id) === -1) empire.systems.push(system.id);
+  if (!empire.stats) empire.stats = {};
+  empire.stats.coloniesCaptured = (empire.stats.coloniesCaptured || 0) + 1;
+  if (!empire.capitalSystemId || !empire.capitalKey) reassignRivalCapital(empire);
+  return {
+    systemId: system.id,
+    name: system.name,
+    sectorId: system.sectorId,
+    previousOwnerId: previousOwnerId,
+    ownerId: empire.id,
+    capital: wasCapital
+  };
+}
+
+/* The raze variant: the world is emptied and left unclaimed. Used when
+   CONFIG.siege.captureEnabled is false, and by any caller that wants a
+   destroyed rather than a conquered colony. */
+function razeColony(system) {
+  if (!system) return null;
+  const previousOwnerId = getColonyOwnerId(system);
+  if (!previousOwnerId) return null;
+  const wasCapital = !!system.home;
+  clearSystemSiege(system);
+  if (previousOwnerId !== "player") {
+    const previous = getEmpire(previousOwnerId);
+    if (previous) detachColonyFromEmpire(previous, system.id);
+  }
+  delete system.owner;
+  delete system.rivalCapital;
+  system.colonized = false;
+  system.razedTurn = state.turn;
+  return {
+    systemId: system.id,
+    name: system.name,
+    sectorId: system.sectorId,
+    previousOwnerId: previousOwnerId,
+    ownerId: null,
+    capital: wasCapital
+  };
 }
 
 function getActiveRaids() {

@@ -168,6 +168,26 @@ function colonyBadge(x, y, empire, capital) {
   );
 }
 
+/* A besieged colony wears a breach chip opposite its owner pin. The ring is
+   the siege share, so the map answers "how close is it to falling" without a
+   tap. Reacting to it (reinforcing the hex) is what the chip is for. */
+function siegeBadge(x, y, info) {
+  const percent = Math.max(0, Math.min(100, info.percent || 0));
+  const radius = 5.1;
+  const circumference = 2 * Math.PI * radius;
+  const filled = (percent / 100) * circumference;
+  const color = info.ownerId === "player" ? "#ff7a7a" : "#f4c96b";
+  return (
+    '<g class="siege-badge" transform="translate(' + x.toFixed(1) + " " + y.toFixed(1) + ')" ' +
+      'aria-hidden="true" style="--siege-color:' + color + '">' +
+      '<circle class="siege-badge-disc" cx="0" cy="0" r="7.6"></circle>' +
+      '<circle class="siege-badge-ring" cx="0" cy="0" r="' + radius + '" transform="rotate(-90)" ' +
+        'stroke-dasharray="' + filled.toFixed(2) + " " + (circumference - filled).toFixed(2) + '"></circle>' +
+      '<text class="siege-badge-icon" x="0" y="0.5">⚔</text>' +
+    "</g>"
+  );
+}
+
 /* A contested hex replaces its centre marker with a pulsing war icon.
    The fleet badges still show both counts; tapping the icon opens the
    battle sheet instead of the hex dossier. A ranged defence is anchored on
@@ -496,6 +516,9 @@ function renderMap() {
       const rivalSystemEmpire = system && system.owner ? getEmpire(system.owner) : null;
       const colonySystem = isColonySystem(system);
       const colonyEmpire = colonySystem ? getSystemColonyEmpire(system) : null;
+      /* Sieges are live telemetry, so they only show on a charted colony. */
+      const siegeInfo = charted && colonySystem ? getColonySiegeInfo(system) : null;
+      const siege = siegeInfo && siegeInfo.active ? siegeInfo : null;
       const rivalFleetEmpire = rivalFleet.length ? getEmpire(rivalFleet[0].owner) : null;
       const structure = charted && sector.structures ? sector.structures[key] : null;
       const structureDef = structure ? STRUCTURE_TYPES[structure.type] : null;
@@ -515,6 +538,7 @@ function renderMap() {
       if (rivalFleet.length) classList.push("has-rival-fleet");
       if (rivalFleetEmpire) classList.push("rival-fleet-" + rivalFleetEmpire.id);
       if (battle) classList.push("has-battle");
+      if (siege) classList.push("has-siege");
       if (structure) classList.push("has-structure", "structure-" + structure.type);
       if (structure && structure.type === "trading" && !structure.underConstruction) {
         classList.push(sectorHasGate ? "trade-online" : "trade-offline");
@@ -583,6 +607,10 @@ function renderMap() {
           : battle.inHex ? "battle in progress" : "ranged defence in progress") +
           "; open the war icon for the battle forecast";
       }
+      if (siege) {
+        label += ", under siege by " + (siege.besieger ? siege.besieger.name : "a hostile fleet") +
+          ", " + siege.percent + " percent of the way to falling";
+      }
       if (patrolZone) label += ", covered by a friendly patrol or stronghold";
       if (raidWarning) {
         const fromName = raidWarning.fromSector
@@ -617,6 +645,9 @@ function renderMap() {
         if (raidWarning) {
           pieces.push('<polygon class="raid-warning-outline" points="' + points + '"></polygon>');
         }
+        if (siege) {
+          pieces.push('<polygon class="siege-outline" points="' + points + '"></polygon>');
+        }
         if (battle) {
           pieces.push(battleBadge(center.x, center.y - 8, battle, !move));
         } else {
@@ -627,6 +658,9 @@ function renderMap() {
           (colonySystem ? (system.home ? "CAPITAL" : "COLONY") : "SIGNAL") + "</text>");
         if (colonySystem) {
           pieces.push(colonyBadge(center.x + 15, center.y - 4, colonyEmpire, !!system.home));
+        }
+        if (siege) {
+          pieces.push(siegeBadge(center.x - 19, center.y - 4, siege));
         }
         if (rivalSystemEmpire) {
           pieces.push('<text class="sys-rival-flag" x="' + (center.x + 18).toFixed(1) + '" y="' + (center.y + 23).toFixed(1) + '">⚑</text>');

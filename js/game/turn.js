@@ -320,6 +320,12 @@ function endTurn() {
   runRivalTurn();
   resolveMilitaryTurn();
   if (state.phase === "ended") return;
+  /* A siege that takes the capital ends the run. Core combat only raises the
+     flag; the turn pipeline owns the defeat screen. */
+  if (state.capitalLost) {
+    endGame("capital");
+    return;
+  }
   if (state.stability <= 0) {
     endGame("stability");
     return;
@@ -424,6 +430,11 @@ function endGame(reason) {
     kicker = "REBELLION";
     title = "REBELLION";
     copy = "Stability hit zero. Your colonies have turned against you and the empire is gone.";
+  } else if (reason === "capital") {
+    glyph = "🏴";
+    kicker = "CAPITAL LOST";
+    title = "CONQUERED";
+    copy = "A hostile fleet broke the siege of your capital before a patrol could answer. Without its seat, the empire is gone.";
   }
 
   const colonies = state.systems.filter(function (system) { return system.colonized; }).length;

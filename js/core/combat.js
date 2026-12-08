@@ -25,6 +25,7 @@ function createMilitaryState(seed) {
     kills: 0,
     losses: 0,
     raids: 0,
+    sacks: 0,
     salvage: 0,
     strongholdsLost: 0,
     strongholdsDestroyed: 0,
@@ -1173,67 +1174,6 @@ function getSectorReport(reports, sectorId) {
   return reports[sectorId];
 }
 
-function resolveRaids() {
-  const events = [];
-  state.systems.forEach(function (system) {
-    if (!system.colonized) return;
-    const raiders = getRivalFleetAt(system.row, system.col, system.sectorId).filter(function (ship) {
-      const type = SHIP_TYPES[ship.type];
-      return !!type && type.military && getShipHull(ship) > 0;
-    });
-    if (!raiders.length) {
-      system.raidIntercepted = false;
-      return;
-    }
-    const raider = raiders[0];
-    const empire = getEmpire(raider.owner);
-    /* Hostile hulls in a colony hex are visible, so a raid identifies its
-       empire even if the player has not charted its home sector yet. */
-    if (empire) markEmpireMet(empire, "raid");
-    const defenders = getPlayerDefenseCoverageAt(system.sectorId, system.row, system.col);
-    if (defenders.length) {
-      if (!system.raidIntercepted) {
-        system.raidIntercepted = true;
-        pushMilitaryLog({
-          tone: "hold",
-          text: "Patrol holds " + system.name + " · " + (empire ? empire.name : "raiders") + " repelled"
-        });
-      }
-      return;
-    }
-    system.raidIntercepted = false;
-    if (system.lastRaidTurn === state.turn) return;
-    /* Raiders loot the sector the colony belongs to, not a global pool. */
-    const stolen = Math.min(3, Math.max(0, Math.floor(getSectorStock(system.sectorId, "minerals"))));
-    addSectorStock(system.sectorId, "minerals", -stolen);
-    state.stability = clamp(state.stability - 1, 0, 100);
-    state.military.raids += 1;
-    system.lastRaidTurn = state.turn;
-    if (empire) {
-      empire.minerals += stolen;
-      empire.stats.raids += 1;
-      empire.lastAction = "Raided " + system.name + " for " + stolen + " minerals";
-      empire.lastActionTurn = state.turn;
-    }
-    events.push({
-      sectorId: system.sectorId,
-      sectorName: getSector(system.sectorId) ? getSector(system.sectorId).name : "",
-      systemName: system.name,
-      empireId: empire ? empire.id : null,
-      empireName: empire ? empire.name : "Raiders",
-      stolen: stolen,
-      stability: 1
-    });
-    pushMilitaryLog({
-      tone: "raid",
-      empireId: empire ? empire.id : null,
-      text: (empire ? empire.name : "Raiders") + " raided " + system.name +
-        " · −" + stolen + " ⛏ · −1 stability"
-    });
-  });
-  return events;
-}
-
 function repairMilitaryUnits() {
   const repair = (CONFIG.military && CONFIG.military.repairPerTurn) || 2;
   const strongholdRepair = (CONFIG.military && CONFIG.military.strongholdRepairPerTurn) || 1;
@@ -1255,6 +1195,7 @@ function repairMilitaryUnits() {
 
     (state.empires || []).forEach(function (empire) {
       if (sector.id !== empire.sectorId) return;
+      if (!empire.capitalKey) return;
       (sector.rivalFleets[empire.capitalKey] || []).forEach(function (ship) {
         if (ship.owner !== empire.id) return;
         if (ship.damagedTurn === state.turn) return;
@@ -1273,6 +1214,295 @@ function repairMilitaryUnits() {
       structure.hull = clamp(getStructureHull(structure) + strongholdRepair, 0, max);
     });
   });
+}
+
+/* ---------- colony assaults ---------- */
+
+/* A colony is a target, not a unit: it has no hull and never appears in the
+   combat entity list. Instead a hostile fleet that holds the colony hex
+   presses the world, exactly as a beachhead works in the real thing. The
+   same resolver runs for every colony on the map, so the player takes a
+   rival world with the identical rules a rival uses on the player.
+
+   One tick per colony, once per turn:
+   1. no besiegers          -> progress decays, the siege lifts at zero
+   2. friendly coverage     -> the patrol holds, the siege lifts outright
+   3. otherwise             -> progress += hulls, loot and stability loss
+   4. half the defence      -> one production building and a few people burn
+   5. progress >= defence   -> the colony changes hands (or is razed)
+
+   Coverage is the same rule that has always stopped a raid: a patrolling
+   corvette on station or an online stronghold covering the hex protects it. */
+function getSiegeBesiegerId(besiegers) {
+  const counts = {};
+  (besiegers || []).forEach(function (entry) {
+    const owner = entry.owner || "player";
+    counts[owner] = (counts[owner] || 0) + 1;
+  });
+  let best = null;
+  Object.keys(counts).sort().forEach(function (id) {
+    if (!best || counts[id] > counts[best]) best = id;
+  });
+  return best;
+}
+
+/* Loot moves between the two ledgers the two sides actually keep: a player
+   colony is paid out of the local sector stock, a rival colony out of the
+   empire's abstract reserve. Only the player's sectors carry a stability
+   price. */
+function lootBesiegedColony(system, besiegerId, ownerId, besieger) {
+  const cfg = getSiegeConfig();
+  const max = Math.max(0, Math.floor(cfg.lootPerTurn == null ? 3 : cfg.lootPerTurn));
+  const stabilityLoss = Math.max(0, Math.floor(cfg.stabilityPerTurn == null ? 1 : cfg.stabilityPerTurn));
+  const result = { stolen: 0, stability: 0 };
+  if (!max) return result;
+
+  if (ownerId === "player") {
+    const stock = Math.max(0, Math.floor(getSectorStock(system.sectorId, "minerals")));
+    result.stolen = Math.min(max, stock);
+    if (result.stolen > 0) addSectorStock(system.sectorId, "minerals", -result.stolen);
+    if (stabilityLoss > 0) {
+      state.stability = clamp(state.stability - stabilityLoss, 0, 100);
+      result.stability = stabilityLoss;
+    }
+    state.military.raids += 1;
+    if (besieger) {
+      besieger.minerals += result.stolen;
+      besieger.stats.raids += 1;
+      besieger.lastAction = "Raided " + system.name + " for " + result.stolen + " minerals";
+      besieger.lastActionTurn = state.turn;
+    }
+    return result;
+  }
+
+  const owner = getEmpire(ownerId);
+  const reserve = owner ? Math.max(0, Math.floor(owner.minerals)) : 0;
+  result.stolen = Math.min(max, reserve);
+  if (result.stolen > 0) {
+    if (owner) owner.minerals = Math.max(0, owner.minerals - result.stolen);
+    if (besiegerId === "player") {
+      addSectorStock(system.sectorId, "minerals", result.stolen);
+      state.military.salvage += result.stolen;
+      state.military.sacks += 1;
+    } else if (besieger) {
+      besieger.minerals += result.stolen;
+      besieger.stats.raids += 1;
+    }
+  }
+  return result;
+}
+
+/* One production building and a few people are lost at half progress. Rival
+   worlds carry no infrastructure model of their own, so there is nothing to
+   burn there: the pressure only matters once the world changes hands. */
+function applySiegeAttrition(system, ownerId) {
+  if (ownerId !== "player") return null;
+  const cfg = getSiegeConfig();
+  const lost = { building: null, people: 0 };
+  const slots = Array.isArray(system.slots) ? system.slots : [];
+  for (let i = slots.length - 1; i >= 0; i -= 1) {
+    const slot = slots[i];
+    if (!slot || slot.underConstruction) continue;
+    const def = BUILDINGS[slot.type];
+    lost.building = def ? def.name : slot.type;
+    slots[i] = null;
+    break;
+  }
+  const people = Math.max(0, Math.floor(cfg.populationLossPerAttrition == null
+    ? 1
+    : cfg.populationLossPerAttrition));
+  if (people) lost.people = removeColonyPopulation(system, people);
+  if (!lost.building && !lost.people) return null;
+  return lost;
+}
+
+function resolveColonyAssaults() {
+  const events = [];
+  const cfg = getSiegeConfig();
+  if (!state || !state.systems || cfg.enabled === false) return events;
+  state.systems.forEach(function (system) {
+    const ownerId = getColonyOwnerId(system);
+    if (!ownerId) return;
+
+    const besiegers = getColonyBesiegers(system);
+    if (!besiegers.length) {
+      /* A siege is not undone by one turn of distance: it fades. */
+      const siege = getSystemSiege(system);
+      if (siege) {
+        const decay = Math.max(1, Math.floor(cfg.retreatDecay == null ? 1 : cfg.retreatDecay));
+        siege.progress = Math.max(0, Math.floor(siege.progress || 0) - decay);
+        if (siege.progress <= 0) {
+          clearSystemSiege(system);
+          pushMilitaryLog({ tone: "hold", text: "Siege of " + system.name + " lifted" });
+        }
+      }
+      system.raidIntercepted = false;
+      return;
+    }
+
+    const besiegerId = getSiegeBesiegerId(besiegers);
+    if (!besiegerId) return;
+    const besieger = besiegerId === "player" ? null : getEmpire(besiegerId);
+    /* A fight the player is not part of only reaches the log — and only names
+       an empire — once the sector is charted. */
+    const involvesPlayer = ownerId === "player" || besiegerId === "player";
+    const sector = getSector(system.sectorId);
+    const visible = involvesPlayer || (!!sector && sectorHasCharts(sector));
+    if (besieger && visible) markEmpireMet(besieger, "siege");
+
+    const defenders = getDefenseCoverageAt(system.sectorId, system.row, system.col, ownerId);
+    if (defenders.length) {
+      clearSystemSiege(system);
+      if (!system.raidIntercepted) {
+        system.raidIntercepted = true;
+        events.push({
+          kind: "hold",
+          systemId: system.id,
+          systemName: system.name,
+          sectorId: system.sectorId,
+          ownerId: ownerId,
+          besiegerId: besiegerId,
+          involvesPlayer: involvesPlayer
+        });
+        if (visible) {
+          pushMilitaryLog({
+            tone: "hold",
+            text: "Defences hold " + system.name + " · " +
+              (besieger ? besieger.name : "hostiles") + " repelled"
+          });
+        }
+      }
+      return;
+    }
+    system.raidIntercepted = false;
+
+    const turn = state.turn;
+    const needed = Math.max(1, getColonyDefense(system));
+    const hullCap = Math.max(1, Math.floor(cfg.maxHullsCounted == null ? 3 : cfg.maxHullsCounted));
+    const hulls = Math.min(hullCap, besiegers.length);
+    if (!system.siege || typeof system.siege !== "object") {
+      system.siege = { by: besiegerId, sinceTurn: turn, progress: 0, lastTickTurn: null };
+    }
+    const siege = system.siege;
+    /* The progress belongs to the hex, not to the flag: a second power that
+       takes over the siege inherits the damage already done. */
+    siege.by = besiegerId;
+    if (siege.lastTickTurn === turn) return;
+    siege.lastTickTurn = turn;
+    siege.progress = Math.min(needed, Math.max(0, Math.floor(siege.progress || 0)) + hulls);
+    const progress = Math.min(needed, Math.max(0, Math.floor(siege.progress || 0)));
+
+    const loot = lootBesiegedColony(system, besiegerId, ownerId, besieger);
+    const event = {
+      kind: "siege",
+      systemId: system.id,
+      systemName: system.name,
+      sectorId: system.sectorId,
+      ownerId: ownerId,
+      besiegerId: besiegerId,
+      besiegerName: besieger ? besieger.name : getPlayerEmpire().name,
+      progress: progress,
+      needed: needed,
+      percent: Math.round((progress / needed) * 100),
+      hulls: hulls,
+      stolen: loot.stolen,
+      stability: loot.stability,
+      involvesPlayer: involvesPlayer
+    };
+
+    if (ownerId === "player" && (loot.stolen > 0 || loot.stability > 0)) {
+      pushMilitaryLog({
+        tone: "raid",
+        empireId: besiegerId === "player" ? null : besiegerId,
+        text: (besieger ? besieger.name : "Raiders") + " presses " + system.name +
+          " · " + progress + "/" + needed +
+          (loot.stolen ? " · −" + loot.stolen + " ⛏" : "") +
+          (loot.stability ? " · −" + loot.stability + " stability" : "")
+      });
+    }
+
+    const share = clamp(Number(cfg.attritionShare) || 0.5, 0, 1);
+    const attritionAt = Math.max(1, Math.ceil(needed * share));
+    if (!siege.attritionDone && progress >= attritionAt) {
+      siege.attritionDone = true;
+      const lost = applySiegeAttrition(system, ownerId);
+      if (lost) {
+        event.attrition = lost;
+        pushMilitaryLog({
+          tone: "loss",
+          text: system.name + " burns · " +
+            (lost.building ? lost.building + " destroyed" : "") +
+            (lost.building && lost.people ? " · " : "") +
+            (lost.people ? lost.people + (lost.people === 1 ? " person" : " people") + " lost" : "")
+        });
+      }
+    }
+
+    events.push(event);
+    if (progress < needed) return;
+
+    /* The world falls. The capture keeps the loser's name for the report
+       before the transfer rewrites the ownership fields. */
+    const previousOwnerId = ownerId;
+    const ownerEmpire = previousOwnerId === "player" ? null : getEmpire(previousOwnerId);
+    const previousName = previousOwnerId === "player"
+      ? getPlayerEmpire().name
+      : (ownerEmpire ? ownerEmpire.name : "The defenders");
+    const outcome = cfg.captureEnabled === false
+      ? razeColony(system)
+      : captureColony(system, besiegerId);
+    if (!outcome) return;
+
+    const playerTook = besiegerId === "player";
+    if (playerTook) markHexExplored(system.row, system.col, system.sectorId);
+    if (previousOwnerId === "player" && outcome.capital) state.capitalLost = true;
+    const fallen = {
+      kind: outcome.ownerId ? "capture" : "raze",
+      systemId: system.id,
+      systemName: system.name,
+      sectorId: system.sectorId,
+      ownerId: outcome.ownerId,
+      previousOwnerId: previousOwnerId,
+      previousName: previousName,
+      besiegerId: besiegerId,
+      besiegerName: playerTook ? getPlayerEmpire().name : (besieger ? besieger.name : "Hostiles"),
+      capital: !!outcome.capital,
+      byPlayer: playerTook,
+      lostByPlayer: previousOwnerId === "player",
+      involvesPlayer: involvesPlayer
+    };
+    events.push(fallen);
+    if (playerTook) {
+      pushMilitaryLog({
+        tone: "victory",
+        empireId: previousOwnerId === "player" ? null : previousOwnerId,
+        text: system.name + " taken from " + previousName +
+          (outcome.ownerId ? "" : " and razed")
+      });
+    } else if (previousOwnerId === "player") {
+      pushMilitaryLog({
+        tone: "loss",
+        empireId: besiegerId,
+        text: system.name + " falls to " + fallen.besiegerName +
+          (outcome.capital ? " · CAPITAL LOST" : "")
+      });
+    } else if (visible) {
+      /* A war between two other powers is only dispatch-worthy once the
+         player can see the sector. */
+      pushMilitaryLog({
+        tone: "rival",
+        empireId: besiegerId,
+        text: fallen.besiegerName + " takes " + system.name + " from " + previousName
+      });
+    }
+  });
+  return events;
+}
+
+/* Legacy name. A raid is the player-facing half of a colony assault, and the
+   harness and older call sites still ask for it. */
+function resolveRaids() {
+  return resolveColonyAssaults();
 }
 
 /* ---------- spaceport services: refits and emergency repairs ---------- */
@@ -1490,7 +1720,17 @@ function resolveMilitaryTurn() {
   /* The fight is over for any patrol whose target hex is now empty: the
      surviving corvette flies back to its station and the red trace clears. */
   settlePatrolInterceptions();
-  const raids = resolveRaids();
+  /* Colonies are resolved after the volley: a defender that survived the
+     exchange gets its coverage before the world starts burning. */
+  const assaults = resolveColonyAssaults();
+  const raids = assaults.filter(function (event) {
+    return event.kind === "siege" && event.ownerId === "player" &&
+      (event.stolen > 0 || event.stability > 0);
+  });
+  const sieges = assaults.filter(function (event) { return event.kind === "siege"; });
+  const captures = assaults.filter(function (event) {
+    return event.kind === "capture" || event.kind === "raze";
+  });
   repairMilitaryUnits();
 
   const sectorReports = Object.keys(reports).map(function (sectorId) {
@@ -1516,8 +1756,12 @@ function resolveMilitaryTurn() {
     playerStrongholdsLost: strongholdsLost,
     rivalStrongholdsDestroyed: strongholdsDestroyed,
     raids: raids,
+    sieges: sieges,
+    captures: captures,
     salvage: salvageGained,
-    playerInvolved: sectorReports.length > 0 || raids.length > 0
+    playerInvolved: sectorReports.length > 0 || assaults.some(function (event) {
+      return !!event.involvesPlayer;
+    })
   };
   state.military.lastReport = report;
 
@@ -1527,6 +1771,14 @@ function resolveMilitaryTurn() {
     if (strongholdsDestroyed) parts.push(strongholdsDestroyed + " stronghold razed");
     if (playerLosses) parts.push(playerLosses + (playerLosses === 1 ? " ship lost" : " ships lost"));
     if (strongholdsLost) parts.push(strongholdsLost + " stronghold lost");
+    const playerSieges = sieges.filter(function (event) { return event.ownerId === "player"; });
+    if (playerSieges.length) {
+      parts.push(playerSieges.length + (playerSieges.length === 1 ? " colony besieged" : " colonies besieged"));
+    }
+    captures.forEach(function (event) {
+      if (event.byPlayer) parts.push(event.systemName + " taken");
+      else if (event.lostByPlayer) parts.push(event.systemName + " lost");
+    });
     if (raids.length) {
       const stolen = raids.reduce(function (sum, raid) { return sum + raid.stolen; }, 0);
       parts.push(raids.length + (raids.length === 1 ? " raid" : " raids") + " · −" + stolen + " ⛏");

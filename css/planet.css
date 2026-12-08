@@ -735,6 +735,43 @@ button.structure-card[aria-expanded="true"] .structure-card-chevron{
   border-radius:5px;padding:2px 5px;background:rgba(40,17,24,.45);
 }
 
+/* ---------- colony sieges ---------- */
+.siege-section.defending .planet-section-head h3{color:var(--red)}
+.siege-section.pressing .planet-section-head h3{color:var(--gold)}
+.siege-card{
+  display:flex;flex-direction:column;gap:8px;
+  border:1px solid rgba(255,122,122,.34);border-radius:12px;padding:10px;
+  background:linear-gradient(150deg,rgba(46,20,26,.8),rgba(11,18,30,.9));
+}
+.siege-section.pressing .siege-card{
+  border-color:rgba(244,201,107,.32);
+  background:linear-gradient(150deg,rgba(44,34,16,.78),rgba(11,18,30,.9));
+}
+.siege-head{display:flex;align-items:center;gap:9px}
+.siege-glyph{
+  width:34px;height:34px;flex:0 0 34px;border-radius:50%;display:grid;place-items:center;
+  font-size:16px;border:1px solid rgba(255,122,122,.4);background:rgba(28,10,16,.7);
+}
+.siege-section.pressing .siege-glyph{border-color:rgba(244,201,107,.4);background:rgba(30,24,11,.7)}
+.siege-main{min-width:0;flex:1 1 auto;display:flex;flex-direction:column;gap:2px}
+.siege-title{font-size:12.5px;font-weight:800;line-height:1.25;color:#ffd7dc}
+.siege-section.pressing .siege-title{color:#ffe4a8}
+.siege-meta{font-family:var(--mono);font-size:6.8px;letter-spacing:.03em;color:var(--muted)}
+.siege-percent{font-family:var(--mono);font-size:12px;font-weight:800;color:var(--red)}
+.siege-section.pressing .siege-percent{color:var(--gold)}
+.siege-bar{
+  height:6px;border-radius:999px;background:rgba(8,15,25,.9);
+  border:1px solid rgba(255,255,255,.08);overflow:hidden;
+}
+.siege-bar span{
+  display:block;height:100%;border-radius:999px;
+  background:linear-gradient(90deg,rgba(255,122,122,.9),rgba(255,80,90,.96));
+}
+.siege-section.pressing .siege-bar span{
+  background:linear-gradient(90deg,rgba(244,201,107,.9),rgba(255,180,90,.96));
+}
+.siege-card .planet-footnote{margin:0}
+
 /* ---------- empire military / rivals / log ---------- */
 .empire-military{
   display:flex;flex-direction:column;gap:7px;

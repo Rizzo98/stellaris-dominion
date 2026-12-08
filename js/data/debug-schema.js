@@ -338,6 +338,32 @@ const DEBUG_FIELD_META = {
   "config:rivals.stateMinTurns": { label: "AI state minimum turns", min: 0, max: 50, step: 1 },
   "config:rivals.stateMaxTurns": { label: "AI state maximum turns", min: 1, max: 50, step: 1 },
 
+  /* ---------- colony sieges ---------- */
+  "config:siege.baseDefense": { label: "Base colony defence", min: 1, max: 200, step: 1 },
+  "config:siege.populationDefensePer": {
+    label: "People per defence point",
+    help: "Every N people on a player colony add one defence point, up to the cap below.",
+    min: 1,
+    max: 100,
+    step: 1
+  },
+  "config:siege.maxPopulationDefense": { label: "Population defence cap", min: 0, max: 200, step: 1 },
+  "config:siege.rivalRingDefense": { label: "Rival defence per ring", min: 0, max: 20, step: 1 },
+  "config:siege.maxHullsCounted": { label: "Hulls counted per siege", min: 1, max: 20, step: 1 },
+  "config:siege.lootPerTurn": { label: "Loot ⛏ / turn", min: 0, max: 100, step: 1 },
+  "config:siege.stabilityPerTurn": { label: "Stability lost / turn", min: 0, max: 100, step: 1 },
+  "config:siege.attritionShare": {
+    label: "Attrition at progress share",
+    help: "A colony loses a building and some people once progress reaches this share of its defence.",
+    min: 0,
+    max: 1,
+    step: 0.05
+  },
+  "config:siege.populationLossPerAttrition": { label: "People lost at attrition", min: 0, max: 100, step: 1 },
+  "config:siege.capturedPopulationShare": { label: "Population kept on capture", min: 0, max: 1, step: 0.05 },
+  "config:siege.minCapturedPopulation": { label: "Minimum captured people", min: 1, max: 100, step: 1 },
+  "config:siege.retreatDecay": { label: "Progress lost / turn", min: 0, max: 20, step: 1 },
+
   /* ---------- content ---------- */
   "ships:attack": { label: "Attack", min: 0, max: 1000, step: 1 },
   "ships:hull": { label: "Hull", min: 1, max: 10000, step: 1 },

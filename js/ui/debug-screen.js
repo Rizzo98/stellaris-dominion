@@ -1170,6 +1170,15 @@ function debugMilitaryHTML(live) {
         source: "config",
         keys: ["raidMinTurn", "raidLaneRange", "maxConcurrentRaids", "stateMinTurns", "stateMaxTurns"]
       })),
+    debugSectionHTML("military-siege", "Colony sieges",
+      "A hostile fleet that holds a colony hex with no friendly coverage presses the world. Every besieging hull adds progress, defence is the size of the bar, and the colony changes hands when it fills.",
+      renderDebugObjectHTML(CONFIG.siege, "siege", {
+        source: "config",
+        keys: ["enabled", "baseDefense", "populationDefensePer", "maxPopulationDefense",
+          "rivalRingDefense", "maxHullsCounted", "lootPerTurn", "stabilityPerTurn",
+          "attritionShare", "populationLossPerAttrition", "capturedPopulationShare",
+          "minCapturedPopulation", "retreatDecay", "captureEnabled"]
+      })),
     debugContentEntriesSection("archetypes", "Rival archetypes",
       "Marauders raid harder and grow slower; builders fortify and expand. These multipliers feed the rival AI.",
       false),

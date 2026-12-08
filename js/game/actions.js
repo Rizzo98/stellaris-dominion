@@ -20,31 +20,10 @@ function colonizeSystem(systemId) {
     return;
   }
   state.resources.influence -= CONFIG.colonizeCost.influence;
-  const economy = getEconomyConfig();
-  system.colonized = true;
-  system.foundedTurn = state.turn;
-  system.population = economy.startingPopulation.colony;
-  system.slots = createPlanetSlots(system);
-  system.unlockedBonusSlots = 0;
-  system.maintenance = {
-    energy: economy.defaultEnergyPercent
-  };
-  system.workerStrategy = economy.defaultWorkerStrategy;
-  system.workerOrders = {};
-  system.facilityCrews = {};
-  system.economyReport = null;
-  system.training = null;
-  system.trainingReport = null;
-  /* A freshly founded colony starts under manual management with the shared
-     Conservative buying pace ready for the first edict. */
-  system.edict = null;
-  system.edictPace = EDICT_PACE_DEFAULT;
-  system.completedNow = false;
-  /* Every colony is founded with its starting population buildings (one
-     Housing Block by default) and an all-worker population mix. */
-  createStartingPopulationBlocks(system);
-  system.specializations = null;
-  initializeColonySpecializations(system);
+  /* One colony record for both a settled world and a captured one: fresh
+     slots, the shared maintenance policy, the starting Housing Block and an
+     all-worker population mix. */
+  initializeColonyState(system, getEconomyConfig().startingPopulation.colony);
   markHexExplored(system.row, system.col, system.sectorId);
   state.ui.selectedHex = hexKey(system.row, system.col);
   state.ui.selectedSystem = system.id;
