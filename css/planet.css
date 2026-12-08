@@ -821,7 +821,7 @@ button.structure-card[aria-expanded="true"] .structure-card-chevron{
 }
 .military-log-row .log-turn{font-family:var(--mono);font-size:6.5px;font-weight:750;color:var(--faint)}
 .military-log-row .log-text{font-family:var(--mono);font-size:7.2px;line-height:1.5;color:var(--muted)}
-.military-log-row.tone-battle,.military-log-row.tone-raid,.military-log-row.tone-loss{
+.military-log-row.tone-battle,.military-log-row.tone-raid,.military-log-row.tone-loss,.military-log-row.tone-war{
   border-left-color:var(--red);background:rgba(45,20,27,.38);
 }
 .military-log-row.tone-victory,.military-log-row.tone-hold{border-left-color:var(--green);background:rgba(17,37,31,.36)}

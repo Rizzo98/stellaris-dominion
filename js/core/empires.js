@@ -111,6 +111,11 @@ function createRivalEmpires(seed, sectors, systems) {
       relations: { player: { stance: "war", opinion: -20, sinceTurn: 1 } },
       memory: { lossesBy: {}, lastOutcome: null },
       lastDecision: null,
+      /* The rival this power is currently campaigning against, and the turn it
+         last declared war on anyone. Both are diplomacy state, not fleet
+         state, and both travel with the save. */
+      campaign: null,
+      warDeclaredTurn: null,
       stats: {
         battles: 0,
         kills: 0,
@@ -536,6 +541,157 @@ function areEmpiresHostile(ownerA, ownerB) {
   return !!relation && relation.stance === "war";
 }
 
+/* The same question asked by combat: may these two hulls shoot at each other?
+   A side with no empire record (a hand-edited save, a stub in a harness)
+   keeps the pre-relations rule and counts as hostile, so combat never
+   silently stops; a known power at neutral or allied is left alone. */
+function canSidesEngage(ownerA, ownerB) {
+  if (!ownerA || !ownerB || ownerA === ownerB) return false;
+  if (areEmpiresHostile(ownerA, ownerB)) return true;
+  const aKnown = ownerA === "player" || !!getEmpire(ownerA);
+  const bKnown = ownerB === "player" || !!getEmpire(ownerB);
+  return !aKnown || !bKnown;
+}
+
+function getRelationStanceLabel(stance) {
+  if (stance === "war") return "AT WAR";
+  if (stance === "ally") return "ALLIED";
+  return "NEUTRAL";
+}
+
+/* Every power this empire is at war with, the player included. */
+function getEmpireEnemies(empire) {
+  const out = [];
+  if (!empire || !empire.id) return out;
+  if (getEmpireRelation(empire, "player").stance === "war") out.push(getPlayerEmpire());
+  (state.empires || []).forEach(function (other) {
+    if (!other || other.id === empire.id || other.active === false) return;
+    if (getEmpireRelation(empire, other.id).stance !== "war") return;
+    out.push(other);
+  });
+  return out;
+}
+
+/* One stance written on both sides of a pair. The player has no empire
+   record, so a pair involving the player writes only the empire's side.
+   Returns false when either side is missing, which keeps a hand-edited save
+   from inventing a relation to a power that no longer exists. */
+function setEmpirePairRelation(idA, idB, stance, options) {
+  if (!idA || !idB || idA === idB) return false;
+  const a = idA === "player" ? null : getEmpire(idA);
+  const b = idB === "player" ? null : getEmpire(idB);
+  if (idA !== "player" && !a) return false;
+  if (idB !== "player" && !b) return false;
+  if (a) setEmpireRelation(a, idB, stance, options);
+  if (b) setEmpireRelation(b, idA, stance, options);
+  return true;
+}
+
+function getWarConfig() {
+  return CONFIG.war || {};
+}
+
+/* The aggressor's campaign remembers the enemy it picked, so the fleet keeps
+   pressing the same power instead of re-rolling its front every turn. */
+function startCampaign(empire, enemyId) {
+  if (!empire || !enemyId || enemyId === empire.id) return null;
+  if (empire.campaign && empire.campaign.enemyId === enemyId) return empire.campaign;
+  empire.campaign = {
+    enemyId: enemyId,
+    sinceTurn: state ? state.turn : 1,
+    taken: 0,
+    lost: 0
+  };
+  return empire.campaign;
+}
+
+function clearCampaign(empire) {
+  if (empire) delete empire.campaign;
+}
+
+/* A campaign only stands while its war does. A peace, a dead enemy or a
+   hand-edited save drops it, so no screen shows a war that already ended. */
+function getEmpireCampaign(empire) {
+  const campaign = empire && empire.campaign;
+  if (!campaign || typeof campaign !== "object" || typeof campaign.enemyId !== "string") return null;
+  const enemyId = campaign.enemyId;
+  if (enemyId === "player") {
+    return getEmpireRelation(empire, "player").stance === "war" ? campaign : null;
+  }
+  const enemy = getEmpire(enemyId);
+  if (!enemy || enemy.active === false) return null;
+  return getEmpireRelation(empire, enemyId).stance === "war" ? campaign : null;
+}
+
+/* A world changing hands is a campaign statistic for both sides. */
+function trackWarCapture(winnerId, loserId) {
+  const winner = winnerId === "player" ? null : getEmpire(winnerId);
+  if (winner && winner.campaign && winner.campaign.enemyId === loserId) {
+    winner.campaign.taken = (winner.campaign.taken || 0) + 1;
+  }
+  const loser = loserId === "player" ? null : getEmpire(loserId);
+  if (loser && loser.campaign && loser.campaign.enemyId === winnerId) {
+    loser.campaign.lost = (loser.campaign.lost || 0) + 1;
+  }
+}
+
+function declareWar(idA, idB, options) {
+  const opts = options || {};
+  const cfg = getWarConfig();
+  const opinion = typeof opts.opinion === "number"
+    ? opts.opinion
+    : (typeof cfg.opinionDeclare === "number" ? cfg.opinionDeclare : -45);
+  if (!setEmpirePairRelation(idA, idB, "war", { opinion: opinion })) return false;
+  const attacker = idA === "player" ? null : getEmpire(idA);
+  if (attacker) startCampaign(attacker, idB);
+  return true;
+}
+
+function makePeace(idA, idB, options) {
+  const opts = options || {};
+  const cfg = getWarConfig();
+  const opinion = typeof opts.opinion === "number"
+    ? opts.opinion
+    : (typeof cfg.opinionPeace === "number" ? cfg.opinionPeace : -10);
+  if (!setEmpirePairRelation(idA, idB, "neutral", { opinion: opinion })) return false;
+  [idA, idB].forEach(function (id) {
+    const empire = id === "player" ? null : getEmpire(id);
+    if (empire && empire.campaign && empire.campaign.enemyId === (id === idA ? idB : idA)) {
+      clearCampaign(empire);
+    }
+  });
+  return true;
+}
+
+/* A power that has lost every colony stops being a belligerent: its surviving
+   hulls hold their ground and its wars lapse, so no dead empire keeps a siege
+   on a living one. */
+function endEmpireWars(empire, options) {
+  if (!empire || !empire.id) return 0;
+  const opts = options || {};
+  let ended = 0;
+  if (opts.keepPlayer !== true && getEmpireRelation(empire, "player").stance === "war") {
+    if (makePeace(empire.id, "player", opts)) ended += 1;
+  }
+  (state.empires || []).forEach(function (other) {
+    if (!other || other.id === empire.id) return;
+    if (getEmpireRelation(empire, other.id).stance !== "war") return;
+    if (makePeace(empire.id, other.id, opts)) ended += 1;
+  });
+  return ended;
+}
+
+/* The powers this empire is fighting that are not the player, for the empire
+   tab. Only met powers are named: an unnamed war must not leak a contact. */
+function getEmpireWarLabel(empire) {
+  if (!empire || !empire.id) return "";
+  return getEmpireEnemies(empire).filter(function (other) {
+    return other.id !== "player" && other.met;
+  }).map(function (other) {
+    return other.short || other.name;
+  }).join(", ");
+}
+
 /* ---------- colony defence and sieges ---------- */
 
 function getSiegeConfig() {
@@ -749,6 +905,7 @@ function captureColony(system, newOwnerId) {
   system.rivalSinceTurn = state.turn;
   if (!Array.isArray(empire.systems)) empire.systems = [];
   if (empire.systems.indexOf(system.id) === -1) empire.systems.push(system.id);
+  trackWarCapture(empire.id, previousOwnerId);
   if (!empire.stats) empire.stats = {};
   empire.stats.coloniesCaptured = (empire.stats.coloniesCaptured || 0) + 1;
   if (!empire.capitalSystemId || !empire.capitalKey) reassignRivalCapital(empire);
@@ -779,6 +936,11 @@ function razeColony(system) {
   delete system.rivalCapital;
   system.colonized = false;
   system.razedTurn = state.turn;
+  /* A razed world still counts as a loss for the power that held it. */
+  if (previousOwnerId !== "player") {
+    const previous = getEmpire(previousOwnerId);
+    if (previous && previous.campaign) previous.campaign.lost = (previous.campaign.lost || 0) + 1;
+  }
   return {
     systemId: system.id,
     name: system.name,

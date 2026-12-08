@@ -171,19 +171,21 @@ function getPatrolExcursion(ship, sectorId, currentKey) {
   };
 }
 
-/* Living hostile hulls in one hex, from the point of view of 'ship'. */
+/* Living hostile hulls in one hex, from the point of view of 'ship'. A
+   hostile is an owner this ship is at war with: two rival powers sharing a
+   hex while neutral are neighbours, not targets, and an ally is never one. */
 function getHostileShipsAtKey(sector, ship, key) {
   if (!sector || !ship) return [];
   const owner = ship.owner || "player";
   const out = [];
-  if (owner !== "player") {
+  if (owner !== "player" && canSidesEngage(owner, "player")) {
     ((sector.fleets || {})[key] || []).forEach(function (other) {
       if (other && getShipHull(other) > 0) out.push(other);
     });
   }
   ((sector.rivalFleets || {})[key] || []).forEach(function (other) {
     if (!other) return;
-    if ((other.owner || "player") === owner) return;
+    if (!canSidesEngage(owner, other.owner || "player")) return;
     if (getShipHull(other) > 0) out.push(other);
   });
   return out;
@@ -373,18 +375,28 @@ function getShipPatrolStatus(ship, sectorId, row, col) {
   return "returning";
 }
 
-/* A player corvette on patrol physically grapples whatever shares its hex.
-   Rival movement checks this before following a path: an engaged hostile
-   holds its hex until the fight is over instead of kiting the patrol. */
-function getEngagedPatrolAt(sectorId, row, col) {
+/* A corvette on patrol physically grapples whatever shares its hex. Rival
+   movement checks this before following a path: an engaged hostile holds its
+   hex until the fight is over instead of kiting the patrol. Without an owner
+   argument the answer is the legacy one (a player patrol), which keeps the
+   rival-only call sites unchanged; with an owner, every patrol the mover is
+   at war with counts, so two AI powers can lock each other in place. */
+function getEngagedPatrolAt(sectorId, row, col, ownerId) {
   const sector = getSector(sectorId);
   if (!sector) return null;
-  const fleet = (sector.fleets || {})[hexKey(row, col)] || [];
-  for (let i = 0; i < fleet.length; i += 1) {
-    const ship = fleet[i];
-    if (!ship || !ship.patrol) continue;
-    const type = SHIP_TYPES[ship.type];
-    if (type && type.military) return ship;
+  const key = hexKey(row, col);
+  const pools = ownerId ? [sector.fleets || {}, sector.rivalFleets || {}] : [sector.fleets || {}];
+  for (let p = 0; p < pools.length; p += 1) {
+    const fleet = pools[p][key] || [];
+    for (let i = 0; i < fleet.length; i += 1) {
+      const ship = fleet[i];
+      if (!ship || !ship.patrol) continue;
+      const type = SHIP_TYPES[ship.type];
+      if (!type || !type.military) continue;
+      const patrolOwner = ship.owner || "player";
+      if (ownerId && ownerId === patrolOwner) continue;
+      if (!ownerId || canSidesEngage(patrolOwner, ownerId)) return ship;
+    }
   }
   return null;
 }
@@ -1109,12 +1121,14 @@ function collectCombatEntities() {
 }
 
 /* Warships are the preferred target, strongholds next, civilians last.
-   Randomness comes from the seeded military stream. */
+   Only an owner this attacker is at war with is a candidate, so a neutral
+   neighbour parked in the same hex is not shot at. Randomness comes from the
+   seeded military stream. */
 function pickCombatTarget(rng, attacker, entities) {
   const candidates = [];
   let total = 0;
   entities.forEach(function (target) {
-    if (target === attacker || target.side === attacker.side) return;
+    if (target === attacker || !canSidesEngage(attacker.side, target.side)) return;
     if (target.sectorId !== attacker.sectorId) return;
     if (target.hull <= 0) return;
     if (hexDistance(attacker.row, attacker.col, target.row, target.col) > attacker.range) return;
@@ -1333,7 +1347,11 @@ function resolveColonyAssaults() {
         siege.progress = Math.max(0, Math.floor(siege.progress || 0) - decay);
         if (siege.progress <= 0) {
           clearSystemSiege(system);
-          pushMilitaryLog({ tone: "hold", text: "Siege of " + system.name + " lifted" });
+          /* A war between two other powers only reaches the log once the
+             player can see the colony it happened at. */
+          if (ownerId === "player" || sectorHasCharts(system.sectorId)) {
+            pushMilitaryLog({ tone: "hold", text: "Siege of " + system.name + " lifted" });
+          }
         }
       }
       system.raidIntercepted = false;
@@ -1587,6 +1605,18 @@ function getShipRepairBlockReason(ship, sectorId) {
   return null;
 }
 
+/* A war between two other powers reaches the dispatch log only once the
+   player can see the sector, and only a couple of lines a turn: naming an
+   empire the player has never charted would leak a first contact. */
+function pushRivalWarNote(sector, killer, victimId, budget, text) {
+  if (!sector || !killer || !budget || budget.budget <= 0) return false;
+  if (!sectorHasCharts(sector)) return false;
+  if (!areEmpiresHostile(killer.id, victimId)) return false;
+  pushMilitaryLog({ tone: "rival", empireId: killer.id, text: text });
+  budget.budget -= 1;
+  return true;
+}
+
 /* The single military step of a turn. Returns the report used by the map
    note, the empire dossier and the tests. */
 function resolveMilitaryTurn() {
@@ -1605,11 +1635,17 @@ function resolveMilitaryTurn() {
   });
 
   const reports = {};
+  /* How many lines about a war between two other powers this turn's log may
+     carry. The player's own fight is always reported in full. */
+  const rivalWarNotes = { budget: 2 };
   attacks.forEach(function (pair) {
     const attacker = pair.attacker;
     const target = pair.target;
     target.hull -= attacker.attack;
     target.damagedTurn = state.turn;
+    /* Remembered so a kill can name the power that made it, even after the
+       attacker's own hull is gone from the roster. */
+    target.hitByOwner = attacker.side;
     if (target.kind === "ship") {
       target.ship.hull = target.hull;
       target.ship.damagedTurn = state.turn;
@@ -1683,8 +1719,8 @@ function resolveMilitaryTurn() {
         empire.lastActionTurn = state.turn;
       }
     }
-    const report = getSectorReport(reports, entity.sectorId);
     if (entity.hitByPlayer) {
+      const report = getSectorReport(reports, entity.sectorId);
       report.playerKills += 1;
       state.military.kills += 1;
       const salvage = (CONFIG.military && CONFIG.military.salvagePerShip) || 2;
@@ -1692,6 +1728,17 @@ function resolveMilitaryTurn() {
       state.military.salvage += salvage;
       salvageGained += salvage;
       report.shipNames.push(entity.ship.name);
+      return;
+    }
+    /* Neither hull was the player's: a war between two other powers. It is
+       still a kill on the victor's record, and it reaches the dispatch log
+       once the fight happens somewhere the player has charted. */
+    const killer = getEmpire(entity.hitByOwner);
+    if (killer && areEmpiresHostile(killer.id, entity.side)) {
+      if (!killer.stats) killer.stats = {};
+      killer.stats.kills = (killer.stats.kills || 0) + 1;
+      pushRivalWarNote(sector, killer, entity.side, rivalWarNotes,
+        killer.name + " destroys " + (empire ? empire.name : "a rival") + " hull in " + sector.name);
     }
   });
 
@@ -1699,21 +1746,27 @@ function resolveMilitaryTurn() {
     const sector = getSector(entity.sectorId);
     if (!sector) return;
     delete sector.structures[entity.key];
-    const report = getSectorReport(reports, entity.sectorId);
     if (entity.side === "player") {
       state.military.strongholdsLost += 1;
-      report.playerStrongholdsLost += 1;
+      getSectorReport(reports, entity.sectorId).playerStrongholdsLost += 1;
       pushMilitaryLog({ tone: "loss", text: "Stronghold lost in " + sector.name });
       return;
     }
     if (entity.hitByPlayer) {
       state.military.strongholdsDestroyed += 1;
-      report.rivalStrongholdsLost += 1;
+      getSectorReport(reports, entity.sectorId).rivalStrongholdsLost += 1;
       const salvage = (CONFIG.military && CONFIG.military.salvagePerStronghold) || 6;
       addSectorStock(entity.sectorId, "minerals", salvage);
       state.military.salvage += salvage;
       salvageGained += salvage;
       pushMilitaryLog({ tone: "victory", text: "Rival stronghold destroyed in " + sector.name });
+      return;
+    }
+    const killer = getEmpire(entity.hitByOwner);
+    if (killer && areEmpiresHostile(killer.id, entity.side)) {
+      const victim = getEmpire(entity.side);
+      pushRivalWarNote(sector, killer, entity.side, rivalWarNotes,
+        killer.name + " razes " + (victim ? victim.name : "a rival") + "'s stronghold in " + sector.name);
     }
   });
 

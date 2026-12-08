@@ -379,6 +379,9 @@ function getRaidWarningsForSector(sectorOrId) {
   const intelligence = getSectorIntelligence(sector);
   const byKey = {};
   (state.empires || []).forEach(function (empire) {
+    /* A raid between two other powers is not a warning the player can act on,
+       and it would advertise a lane they have no stake in. */
+    if (!areEmpiresHostile(empire.id, "player")) return;
     getEmpireShipsWithPositions(empire).forEach(function (entry) {
       const targetId = entry.ship.raidTargetSectorId;
       if (!targetId || entry.sectorId === sector.id) return;

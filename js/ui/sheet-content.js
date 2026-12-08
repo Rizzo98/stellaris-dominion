@@ -193,9 +193,7 @@ function rivalSheetHTML(empire) {
     return entry.empireId === empire.id;
   }).length;
   const relation = getEmpireRelation(empire, "player") || { stance: "neutral", opinion: 0, sinceTurn: 1 };
-  const stanceLabel = relation.stance === "war"
-    ? "AT WAR"
-    : relation.stance === "ally" ? "ALLIED" : "NEUTRAL";
+  const stanceLabel = getRelationStanceLabel(relation.stance);
   const sieges = getEmpireSieges(empire).filter(function (entry) {
     return entry.info && entry.info.ownerId === "player";
   });
@@ -227,6 +225,30 @@ function rivalSheetHTML(empire) {
     amountClass: relation.stance === "war" ? "text-bad" : relation.stance === "ally" ? "text-good" : "",
     sub: "Opinion " + relation.opinion + " · since turn " + relation.sinceTurn
   }));
+  /* Wars against other powers, and the campaign this one is running. Only
+     met powers are named, so the dossier never publishes a first contact. */
+  const foreignWars = getEmpireEnemies(empire).filter(function (other) {
+    return other.id !== "player" && other.met;
+  });
+  if (foreignWars.length) {
+    parts.push(breakdownRow("Foreign wars", foreignWars.map(function (other) {
+      return other.name;
+    }).join(", "), {
+      amountClass: "text-bad",
+      sub: foreignWars.length === 1 ? "Fighting one other power" : "Fighting " + foreignWars.length + " other powers"
+    }));
+  }
+  const campaign = getEmpireCampaign(empire);
+  if (campaign) {
+    const enemy = campaign.enemyId === "player" ? getPlayerEmpire() : getEmpire(campaign.enemyId);
+    let enemyLabel = "an unknown power";
+    if (enemy) enemyLabel = enemy.met === false ? "an uncharted power" : enemy.name;
+    parts.push(breakdownRow("Campaign", "Pressing " + enemyLabel, {
+      sub: "Since turn " + campaign.sinceTurn + " · " + campaign.taken +
+        (campaign.taken === 1 ? " world taken" : " worlds taken") +
+        (campaign.lost ? " · " + campaign.lost + " lost" : "")
+    }));
+  }
   if (sieges.length) {
     parts.push(breakdownRow("Pressing", sieges.map(function (entry) {
       return entry.system.name;
@@ -260,6 +282,7 @@ function rivalSheetHTML(empire) {
   parts.push('<div class="sheet-section"><h3>INTELLIGENCE</h3>');
   parts.push(breakdownRow("Contacted", "Turn " + (empire.discoveredTurn || state.turn), {}));
   parts.push(breakdownRow("Dispatches filed", String(battles), {}));
+  parts.push(breakdownRow("Hulls destroyed", String(empire.stats ? (empire.stats.kills || 0) : 0), {}));
   parts.push(breakdownRow("Losses", String(empire.stats ? empire.stats.losses : 0), {}));
   parts.push(breakdownRow("Raids launched", String(empire.stats ? empire.stats.raids : 0), {}));
   parts.push(breakdownRow("Hulls laid down", String(empire.stats ? empire.stats.shipsBuilt : 0), {}));
@@ -277,7 +300,7 @@ function rivalSheetHTML(empire) {
   parts.push("</div>");
 
   parts.push(
-    '<p class="sheet-note">Rival colonies are claimed systems and cannot be colonised, but they can be taken by siege: hold a colony hex with your fleet while no rival patrol or stronghold covers it and the world falls to you. A raid is the opening of a siege. The same rule runs against your own colonies, so a patrol or stronghold over a colony hex lifts an attack outright.</p>'
+    '<p class="sheet-note">Rival colonies are claimed systems and cannot be colonised, but they can be taken by siege: hold a colony hex with your fleet while no rival patrol or stronghold covers it and the world falls to you. A raid is the opening of a siege. The same rule runs against your own colonies, so a patrol or stronghold over a colony hex lifts an attack outright. Rival powers also fight each other: a declaration opens a campaign against a neighbouring world, and a war that takes nothing for long enough ends in peace. A power with no colonies left drops out of the war — its surviving hulls hold their ground and its wars lapse.</p>'
   );
   return parts.join("");
 }

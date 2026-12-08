@@ -337,6 +337,21 @@ const DEBUG_FIELD_META = {
   "config:rivals.maxConcurrentRaids": { label: "Concurrent raids", min: 0, max: 20, step: 1 },
   "config:rivals.stateMinTurns": { label: "AI state minimum turns", min: 0, max: 50, step: 1 },
   "config:rivals.stateMaxTurns": { label: "AI state maximum turns", min: 1, max: 50, step: 1 },
+  "config:war.minTurn": { label: "First declaration turn", min: 0, max: 500, step: 1 },
+  "config:war.declareChance": { label: "War chance / turn", min: 0, max: 1, step: 0.01 },
+  "config:war.declareCooldown": { label: "Turns between declarations", min: 0, max: 200, step: 1 },
+  "config:war.maxConcurrent": { label: "Rival wars at once", min: 0, max: 12, step: 1 },
+  "config:war.minFleetRatio": {
+    label: "Strength needed to declare",
+    help: "The aggressor needs this share of the defender's fleet power before it will declare. Below 1 it will attack a stronger neighbour.",
+    min: 0,
+    max: 4,
+    step: 0.05
+  },
+  "config:war.opinionDeclare": { label: "Opinion on declaration", min: -200, max: 0, step: 1 },
+  "config:war.peaceAfterTurns": { label: "War turns before peace", min: 1, max: 200, step: 1 },
+  "config:war.peaceChance": { label: "Peace chance after that", min: 0, max: 1, step: 0.05 },
+  "config:war.opinionPeace": { label: "Opinion on peace", min: -200, max: 100, step: 1 },
 
   /* ---------- colony sieges ---------- */
   "config:siege.baseDefense": { label: "Base colony defence", min: 1, max: 200, step: 1 },

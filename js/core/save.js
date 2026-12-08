@@ -395,6 +395,25 @@ function normalizeSavedEmpires(game) {
       empire.memory.lossesBy = {};
     }
     if (empire.lastDecision && typeof empire.lastDecision !== "object") empire.lastDecision = null;
+    /* War state added with the diplomacy pass. The campaign is only a pointer
+       at a war the relations table already holds, so a corrupted one is
+       dropped instead of trusted; the war itself survives either way. */
+    const campaign = empire.campaign;
+    if (campaign && typeof campaign === "object" && !Array.isArray(campaign) &&
+        typeof campaign.enemyId === "string" && campaign.enemyId && campaign.enemyId !== empire.id) {
+      empire.campaign = {
+        enemyId: campaign.enemyId,
+        sinceTurn: typeof campaign.sinceTurn === "number" && campaign.sinceTurn > 0
+          ? Math.floor(campaign.sinceTurn) : 1,
+        taken: typeof campaign.taken === "number" && campaign.taken > 0 ? Math.floor(campaign.taken) : 0,
+        lost: typeof campaign.lost === "number" && campaign.lost > 0 ? Math.floor(campaign.lost) : 0
+      };
+    } else {
+      empire.campaign = null;
+    }
+    if (typeof empire.warDeclaredTurn !== "number" || !isFinite(empire.warDeclaredTurn)) {
+      empire.warDeclaredTurn = null;
+    }
     if (!Array.isArray(empire.systems)) empire.systems = [];
     if (!empire.stats || typeof empire.stats !== "object") empire.stats = {};
     ["battles", "kills", "losses", "raids", "shipsBuilt", "coloniesFounded",

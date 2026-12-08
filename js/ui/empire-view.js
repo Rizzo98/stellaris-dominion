@@ -49,6 +49,9 @@ function renderRivalList() {
     const power = getEmpirePower(empire);
     const colonies = getEmpireColonyCount(empire);
     const pressing = getEmpireSieges(empire).length;
+    /* Wars against other powers are the news on this card: a rival the player
+       is not the only enemy of behaves very differently. */
+    const atWarWith = getEmpireWarLabel(empire);
     /* The decision trace says what the fleet is doing; the fallback keeps an
        older save readable. */
     const activity = getEmpireDecisionLabel(empire) || getEmpireActionLabel(empire);
@@ -58,7 +61,8 @@ function renderRivalList() {
         '<span class="rival-main">' +
           '<span class="rival-name">' + empire.name + '</span>' +
           '<span class="rival-meta">RING ' + empire.ring + ' · ' + getRivalTierLabel(empire) +
-            ' · ' + (def ? def.label : "PATROL") + (pressing ? ' · 🏴 PRESSING' : '') + '</span>' +
+            ' · ' + (def ? def.label : "PATROL") + (pressing ? ' · 🏴 PRESSING' : '') +
+            (atWarWith ? ' · VS ' + atWarWith : '') + '</span>' +
           '<span class="rival-last">' + activity + '</span>' +
         '</span>' +
         '<span class="rival-side">' +

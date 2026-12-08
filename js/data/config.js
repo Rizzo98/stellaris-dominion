@@ -356,6 +356,34 @@ const CONFIG = {
     stateMaxTurns: 4
   },
 
+  /* War between powers, not only between a power and the player. A rival
+     looks one raid reach away for a neighbour it thinks it can beat, declares
+     war when its mood and the odds agree, presses a neighbouring colony, and
+     makes peace once the campaign has stalled. Raise declareChance for a
+     bloodier galaxy or turn enabled off to return to player-only raids. */
+  war: {
+    enabled: true,
+    /* No power attacks another before this turn: the opening is about
+       settling, not about a war the player cannot influence yet. */
+    minTurn: 7,
+    /* Chance per empire per turn that a good opportunity becomes a war. */
+    declareChance: 0.14,
+    /* Turns one empire waits after declaring before it looks again. */
+    declareCooldown: 8,
+    /* Wars one empire fights against other rivals at the same time. Wars
+       against the player are not counted: they are the standing default. */
+    maxConcurrent: 1,
+    /* Fleet power the aggressor needs, as a share of the defender's, before
+       the roll is worth making. Below 1 it will attack a stronger neighbour. */
+    minFleetRatio: 0.85,
+    /* Opinion a declaration writes on both sides. */
+    opinionDeclare: -45,
+    /* A war older than this may end in peace when the roll lands. */
+    peaceAfterTurns: 18,
+    peaceChance: 0.3,
+    opinionPeace: -10
+  },
+
   /* Encounter cards are paced, not drawn every turn. The opening card lands
      on openingTurn; after that one card is due every 'interval' turns.
      intervalRamp can accelerate the deck later, for example

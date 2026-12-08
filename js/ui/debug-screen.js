@@ -1170,6 +1170,13 @@ function debugMilitaryHTML(live) {
         source: "config",
         keys: ["raidMinTurn", "raidLaneRange", "maxConcurrentRaids", "stateMinTurns", "stateMaxTurns"]
       })),
+    debugSectionHTML("military-war", "Wars between powers",
+      "A rival declares war on a neighbouring power, presses its colonies and makes peace when the campaign stalls. Read every endTurn by the rival AI.",
+      renderDebugObjectHTML(CONFIG.war, "war", {
+        source: "config",
+        keys: ["enabled", "minTurn", "declareChance", "declareCooldown", "maxConcurrent",
+          "minFleetRatio", "opinionDeclare", "peaceAfterTurns", "peaceChance", "opinionPeace"]
+      })),
     debugSectionHTML("military-siege", "Colony sieges",
       "A hostile fleet that holds a colony hex with no friendly coverage presses the world. Every besieging hull adds progress, defence is the size of the bar, and the colony changes hands when it fills.",
       renderDebugObjectHTML(CONFIG.siege, "siege", {
