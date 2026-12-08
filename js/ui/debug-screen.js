@@ -1168,7 +1168,15 @@ function debugMilitaryHTML(live) {
       "Rival raiders cross lanes toward nearby player space. The state machine below chooses what each power does.",
       renderDebugObjectHTML(CONFIG.rivals, "rivals", {
         source: "config",
-        keys: ["raidMinTurn", "raidLaneRange", "maxConcurrentRaids", "stateMinTurns", "stateMaxTurns"]
+        keys: ["raidMinTurn", "raidLaneRange", "maxConcurrentRaids", "stateMinTurns", "stateMaxTurns",
+          "raidCooldown", "raidMaxTurns", "retreatHull", "retreatSolo", "retreatRatio"]
+      })),
+    debugSectionHTML("military-intent", "AI intent",
+      "Every few turns a power scores its five postures from what it can see: its fleet against its cap, hostile firepower at its border, the best world it can reach, the hulls it remembers losing. The softmax turns those scores into odds, so the weights below are the whole tuning surface of the state machine. Lower temperature commits harder to the best option.",
+      renderDebugObjectHTML(CONFIG.rivals, "rivals", {
+        source: "config",
+        keys: ["softmax", "threatLaneRange", "weights", "grudgeDecay", "grudgeSpan",
+          "grudgeRaid", "grudgeWar", "strongholdCap", "strongholdPerRing", "colonyReach"]
       })),
     debugSectionHTML("military-war", "Wars between powers",
       "A rival declares war on a neighbouring power, presses its colonies and makes peace when the campaign stalls. Read every endTurn by the rival AI.",

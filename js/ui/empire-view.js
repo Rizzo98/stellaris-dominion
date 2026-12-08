@@ -105,6 +105,9 @@ function renderRivalList() {
     /* A treaty changes what the power will do to the player, so it is worth a
        chip. At war is the standing default and prints nothing. */
     const treaty = getPlayerTreatyLabel(empire);
+    /* A power that remembers losing hulls to the player is a different
+       neighbour from one that does not, so the card says so. */
+    const grudge = getEmpireGrudge(empire, "player");
     /* The decision trace says what the fleet is doing; the fallback keeps an
        older save readable. */
     const activity = getEmpireDecisionLabel(empire) || getEmpireActionLabel(empire);
@@ -121,6 +124,7 @@ function renderRivalList() {
         '<span class="rival-side">' +
           (treaty === "ALLIED" ? '<span class="pill allied">🤝 ALLY</span>' : "") +
           (treaty === "PACTED" ? '<span class="pill quiet">🛡 PACT</span>' : "") +
+          (grudge >= 0.34 ? '<span class="pill alert">🩸 GRUDGE</span>' : "") +
           (treaty === "NEUTRAL" ? '<span class="pill quiet">⚖ ' + treaty + '</span>' : "") +
           '<span class="pill alert">⚔ ' + power + '</span>' +
           '<span class="rival-cols">⚑ ' + colonies + '</span>' +

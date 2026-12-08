@@ -353,7 +353,49 @@ const CONFIG = {
     raidLaneRange: 2,
     maxConcurrentRaids: 2,
     stateMinTurns: 2,
-    stateMaxTurns: 4
+    stateMaxTurns: 4,
+    /* How a power picks its posture. Every posture is scored as a 0..1
+       utility (see getRivalStateUtilities) and the softmax below turns those
+       scores into odds, so a better option is likelier but never certain.
+       Lower temperature = it commits to its best option; higher = it spreads
+       itself across the options. */
+    softmax: 0.22,
+    /* A posting decision of its own: how far a hostile fleet must be from the
+       home sector before the empire counts it as a threat. */
+    threatLaneRange: 1,
+    /* The weights behind each utility. They are the whole tuning surface of
+       the state machine: raise a row and that posture wins more often. */
+    weights: {
+      grow: { base: 0.30, ships: 0.35, colonize: 0.30, bias: 0.10 },
+      patrol: { base: 0.25, threat: 0.50, fleet: 0.15 },
+      fortify: { base: 0.20, need: 0.35, threat: 0.30, ring: 0.15 },
+      raid: { base: 0.55, target: 0.45, near: 1.35, campaign: 1.2, threatDamp: 0.6, grudge: 0.35 },
+      regroup: { base: 0.20, damage: 0.50, wear: 0.15 }
+    },
+    /* Raids are a per-empire budget, not a global one: a power keeps one
+       group in the field, must wait out the cooldown after it comes home, and
+       cannot stay out raiding past raidMaxTurns unless a siege is under way. */
+    raidCooldown: 3,
+    raidMaxTurns: 10,
+    /* A raid that is losing its fight withdraws: a group below this share of
+       its hulls facing more firepower than it can answer, or a single hull
+       below the second number. */
+    retreatHull: 0.5,
+    retreatSolo: 0.25,
+    retreatRatio: 0.7,
+    /* Memory: every hull lost to a power is remembered, and the grudge fades
+       by this share each turn. Four remembered hulls are a full grudge. */
+    grudgeDecay: 0.94,
+    grudgeSpan: 4,
+    grudgeRaid: 0.8,
+    grudgeWar: 0.5,
+    /* One stronghold is the opening posture; an outer power holds more of the
+       approaches as it grows. */
+    strongholdCap: 1,
+    strongholdPerRing: 0.5,
+    /* Colonists move outward one hex ring at a time from a world the power
+       already holds, so its territory grows as a shape rather than as dots. */
+    colonyReach: 4
   },
 
   /* War between powers, not only between a power and the player. A rival

@@ -376,9 +376,47 @@ function rivalSheetHTML(empire) {
   parts.push(breakdownRow("AI state", (def ? def.name : "Patrol") + " · " + (def ? def.label : "PATROL"), {
     sub: def ? def.desc : ""
   }));
-  parts.push(breakdownRow("Standing orders", decision || "No recent movement", {
-    sub: "AI decision · turn " + ((empire.lastDecision && empire.lastDecision.turn) || empire.lastActionTurn || 1)
+  /* The row splits the trace in two: what the fleet is doing is the value,
+     and why it chose to is the sub, so neither has to carry the whole
+     sentence. */
+  const lastDecision = empire.lastDecision || {};
+  const decisionTurn = lastDecision.turn || empire.lastActionTurn || 1;
+  const activity = lastDecision.activity || getEmpireActionLabel(empire) || "No recent movement";
+  const decisionReason = lastDecision.reason || "";
+  parts.push(breakdownRow("Standing orders", activity, {
+    sub: (decisionReason ? decisionReason + " · " : "AI decision · ") + "turn " + decisionTurn
   }));
+  /* The odds behind the last roll. A posture is never a certainty: the
+     softmax prints what the machine nearly did, which is the difference
+     between a rival that reads as deliberate and one that reads as random. */
+  const intents = getEmpireIntentRows(empire);
+  if (intents.length) {
+    const topIntent = intents[0];
+    const nearMisses = intents.slice(1).map(function (row) {
+      return row.label + " " + row.percent + "%";
+    }).join(" · ");
+    parts.push(breakdownRow("Intent odds", topIntent.label + " " + topIntent.percent + "%", {
+      sub: (nearMisses ? "then " + nearMisses + " · " : "the only posture in play · ") +
+        "turn " + ((empire.lastDecision && empire.lastDecision.turn) || state.turn)
+    }));
+  }
+  /* What it can see at its own border: a power watching a fleet one lane out
+     patrols and fortifies, which is why the odds above move the way they do. */
+  const border = getEmpireThreat(empire);
+  if (border.power > 0) {
+    parts.push(breakdownRow("Border watch",
+      Math.round(border.power) + " hostile power", {
+        amountClass: border.ratio >= 0.7 ? "text-bad" : "",
+        sub: (border.distance === 0 ? "Inside its home sector" : "One lane from its home") +
+          " · counterweight " + Math.round(border.ratio * 100) + "%"
+      }));
+  }
+  /* Who it blames for the hulls it has lost. This is the memory the raid and
+     war rolls read, so the player can see why a power will not let go. */
+  const grudgeLabel = getEmpireGrudgeLabel(empire);
+  if (grudgeLabel) {
+    parts.push(breakdownRow("Grudge", grudgeLabel, { amountClass: "text-bad" }));
+  }
   parts.push(breakdownRow("Current action", "Turn " + (empire.lastActionTurn || 1), {
     sub: getEmpireActionLabel(empire)
   }));

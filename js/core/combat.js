@@ -1726,6 +1726,10 @@ function resolveMilitaryTurn() {
     const empire = getEmpire(entity.side);
     if (empire) {
       empire.stats.losses += 1;
+      /* A hull lost to a named power is remembered as a grudge. The killer is
+         stamped on the entity when the shot lands, so it still holds even if
+         the attacker's hull is gone from the roster by now. */
+      recordEmpireLoss(empire, entity.hitByOwner);
       if (empire.met) {
         empire.lastAction = "Lost a corvette in " + sector.name;
         empire.lastActionTurn = state.turn;
@@ -1758,6 +1762,9 @@ function resolveMilitaryTurn() {
     const sector = getSector(entity.sectorId);
     if (!sector) return;
     delete sector.structures[entity.key];
+    /* A stronghold is worth two hulls in the ledger of grievances. */
+    const razed = getEmpire(entity.side);
+    if (razed && entity.hitByOwner) recordEmpireLoss(razed, entity.hitByOwner, 2);
     if (entity.side === "player") {
       state.military.strongholdsLost += 1;
       getSectorReport(reports, entity.sectorId).playerStrongholdsLost += 1;

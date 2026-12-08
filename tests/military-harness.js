@@ -603,7 +603,11 @@ function testAiGrowth() {
     ok(run("RIVAL_AI_STATE_ORDER.indexOf('" + entry.state + "')") !== -1, entry.id + " keeps a valid AI state");
     ok(entry.ships <= entry.cap, entry.id + " respects its fleet cap");
     ok(entry.cols <= entry.colcap, entry.id + " respects its colony cap");
-    ok(entry.strong <= 1, entry.id + " keeps one stronghold");
+    /* The stronghold cap grows with the ring: a rim power covers more of its
+       approaches than a near-core neighbour. */
+    ok(entry.strong <= run("getStrongholdCap(getEmpire('" + entry.id + "'))"),
+      entry.id + " keeps no more strongholds than its cap");
+    ok(entry.strong >= 1, entry.id + " raises at least one stronghold");
     ok(entry.minerals >= 0, entry.id + " treasury stays non-negative");
   });
   ok(stats.some(function (entry) { return entry.cols > 1; }) ||

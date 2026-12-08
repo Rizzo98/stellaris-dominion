@@ -430,6 +430,15 @@ includes(html, 'data-debug-path="exchange.margin"', "the military tab exposes th
 includes(html, 'data-debug-path="exchange.napTurns"', "the military tab exposes the pact length");
 includes(html, 'data-debug-path="exchange.price.research"', "the military tab exposes the price list");
 includes(html, 'data-debug-path="war.redeclareChance"', "the military tab exposes the truce-breaking chance");
+includes(html, "Raids & AI tempo", "the military tab reports the raid tempo");
+includes(html, 'data-debug-path="rivals.raidCooldown"', "the military tab exposes the raid cooldown");
+includes(html, 'data-debug-path="rivals.retreatHull"', "the military tab exposes the withdrawal threshold");
+includes(html, "AI intent", "the military tab reports the intent layer");
+includes(html, 'data-debug-path="rivals.softmax"', "the military tab exposes the intent temperature");
+includes(html, 'data-debug-path="rivals.weights.grow.base"', "the military tab exposes the posture weights");
+includes(html, 'data-debug-path="rivals.weights.raid.grudge"', "the military tab exposes the raid grudge bonus");
+includes(html, 'data-debug-path="rivals.grudgeDecay"', "the military tab exposes the grudge decay");
+includes(html, 'data-debug-path="rivals.colonyReach"', "the military tab exposes the colony reach");
 excludes(html, "undefined", "the military tab never prints undefined");
 
 run("debugTabId = 'content'; renderDebugScreen();");

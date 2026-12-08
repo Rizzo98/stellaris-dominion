@@ -1,14 +1,37 @@
 /* ============================================================
    RIVAL AI — a small state machine that simulates another empire
    Each rival owns one sector (its home) and runs one of five states:
-   grow, patrol, fortify, raid or regroup. States are re-seeded with a
-   weighted random roll every few turns. Actions spend a mineral reserve
-   on corvettes, claims unowned systems in the home sector, raises one
-   stronghold over the central approach, and sends raiders across lanes
-   toward nearby player space. Rival fleets use the same per-hex path model
-   as player ships but are allowed to use lane jumps without a gate; their
-   logistics are abstracted. They cross at the same lane ports as the player.
+   grow, patrol, fortify, raid or regroup. Every few turns it scores all
+   five as 0..1 utilities from what it can actually see — its fleet, a
+   hostile fleet at its border, a world worth taking, the hulls it has lost
+   to each neighbour — and a softmax turns those scores into odds, so the
+   best option is usually but not always the one it takes. Actions spend a
+   mineral reserve on corvettes, claim systems outward from its capital,
+   raise strongholds over the approaches, and send one raider group across
+   lanes toward nearby enemy space; a group that is losing its fight comes
+   home and remembers who beat it. Rival fleets use the same per-hex path
+   model as player ships but are allowed to use lane jumps without a gate;
+   their logistics are abstracted. They cross at the same lane ports as the
+   player.
    ============================================================ */
+
+function getRivalsConfig() {
+  return CONFIG.rivals || {};
+}
+
+/* A weight from CONFIG.rivals.weights, with the shipped value as the
+   fallback so a save made before a knob existed still runs. */
+function getRivalWeight(group, key, fallback) {
+  const weights = getRivalsConfig().weights || {};
+  const table = weights[group];
+  if (!table || typeof table !== "object") return fallback;
+  const value = table[key];
+  return typeof value === "number" && isFinite(value) ? value : fallback;
+}
+
+function getRivalTurnNumber() {
+  return state && typeof state.turn === "number" ? state.turn : 1;
+}
 
 function getEmpireIncome(empire) {
   const archetype = getEmpireArchetype(empire);
@@ -85,11 +108,203 @@ function getRaidLaneRange() {
   return Math.max(0, Math.floor(range));
 }
 
+/* ---------- memory: who hurt this empire ---------- */
+
+/* Every power keeps a small ledger of the hulls it has lost, keyed by the
+   power that killed them. It is the only long-lived grudge in the game: a
+   raid that ends badly makes the next one likelier to go after the same
+   enemy, which is what makes a machine feel like it remembers you. */
+function getEmpireMemory(empire) {
+  if (!empire) return { lossesBy: {}, lastOutcome: null };
+  if (!empire.memory || typeof empire.memory !== "object" || Array.isArray(empire.memory)) {
+    empire.memory = { lossesBy: {}, lastOutcome: null };
+  }
+  if (!empire.memory.lossesBy || typeof empire.memory.lossesBy !== "object" ||
+      Array.isArray(empire.memory.lossesBy)) {
+    empire.memory.lossesBy = {};
+  }
+  return empire.memory;
+}
+
+/* A loss is stored as { n, turn }: the count is what the grudge is worth and
+   the turn is when it was last refreshed. Keeping the turn lets the value
+   fade without walking the table every tick. A colony is worth more than a
+   corvette, which is why the weight is a parameter. */
+function recordEmpireLoss(empire, byOwnerId, weight) {
+  if (!empire || !byOwnerId || byOwnerId === empire.id) return false;
+  const memory = getEmpireMemory(empire);
+  const amount = typeof weight === "number" && weight > 0 ? weight : 1;
+  const existing = memory.lossesBy[byOwnerId];
+  const previous = existing && typeof existing.n === "number" && isFinite(existing.n) ? existing.n : 0;
+  memory.lossesBy[byOwnerId] = { n: previous + amount, turn: getRivalTurnNumber() };
+  memory.lastOutcome = { kind: "loss", by: byOwnerId, turn: getRivalTurnNumber() };
+  return true;
+}
+
+/* A withdrawal is remembered as an outcome rather than as a grudge: it is
+   the empire's own failure, and the regroup posture reads it. */
+function recordEmpireRetreat(empire, sectorId, hulls) {
+  if (!empire) return false;
+  const memory = getEmpireMemory(empire);
+  memory.lastOutcome = {
+    kind: "retreat",
+    sectorId: sectorId || null,
+    hulls: Math.max(0, Math.floor(hulls || 0)),
+    turn: getRivalTurnNumber()
+  };
+  return true;
+}
+
+/* How much this empire still resents a power, unclamped. The count decays by
+   grudgeDecay every turn since the last loss, so an old war is forgiven and
+   a fresh one is not. */
+function getEmpireGrudgeRaw(empire, ownerId) {
+  if (!empire || !ownerId || ownerId === empire.id) return 0;
+  const memory = getEmpireMemory(empire);
+  const record = memory.lossesBy[ownerId];
+  if (!record || typeof record !== "object") return 0;
+  const n = typeof record.n === "number" && isFinite(record.n) ? record.n : 0;
+  if (n <= 0) return 0;
+  const cfg = getRivalsConfig();
+  const decay = cfg.grudgeDecay == null ? 0.94 : clamp(cfg.grudgeDecay, 0, 1);
+  const last = typeof record.turn === "number" ? record.turn : 1;
+  const age = Math.max(0, getRivalTurnNumber() - last);
+  return n * Math.pow(decay, age);
+}
+
+/* The grudge as a 0..1 multiplier: grudgeSpan remembered hulls is a full
+   grudge, and anything older than a few wars has faded to nothing. */
+function getEmpireGrudge(empire, ownerId) {
+  const cfg = getRivalsConfig();
+  const span = Math.max(1, cfg.grudgeSpan == null ? 4 : cfg.grudgeSpan);
+  return clamp(getEmpireGrudgeRaw(empire, ownerId) / span, 0, 1);
+}
+
+/* The power this empire resents most, or null when it holds no grudge at
+   all. Ties break on the id so the pick is stable across turns. */
+function getEmpireTopGrudge(empire) {
+  if (!empire) return null;
+  const memory = getEmpireMemory(empire);
+  let best = null;
+  Object.keys(memory.lossesBy).forEach(function (id) {
+    if (!id || id === empire.id) return;
+    const raw = getEmpireGrudgeRaw(empire, id);
+    if (raw <= 0.01) return;
+    if (!best || raw > best.value || (raw === best.value && id < best.id)) {
+      best = { id: id, value: raw, grudge: getEmpireGrudge(empire, id) };
+    }
+  });
+  return best;
+}
+
+/* ---------- perception: what is at the border ---------- */
+
+/* Firepower of everyone this empire is at war with inside one sector. The
+   player's ships count as the player's, rivals' as their owner's, so a
+   power can read its own border without reading the whole galaxy. */
+function getSectorHostilePower(empire, sectorId) {
+  const out = { power: 0, byId: {}, ships: 0 };
+  const sector = getSector(sectorId);
+  if (!sector || !empire) return out;
+  function add(ownerId, power) {
+    if (!ownerId || !power || ownerId === empire.id) return;
+    if (!areEmpiresHostile(empire.id, ownerId)) return;
+    out.power += power;
+    out.ships += 1;
+    out.byId[ownerId] = (out.byId[ownerId] || 0) + power;
+  }
+  Object.keys(sector.rivalFleets || {}).forEach(function (key) {
+    (sector.rivalFleets[key] || []).forEach(function (ship) {
+      if (!ship) return;
+      add(ship.owner, getShipPower(ship.type));
+    });
+  });
+  Object.keys(sector.fleets || {}).forEach(function (key) {
+    (sector.fleets[key] || []).forEach(function (ship) {
+      if (!ship) return;
+      add("player", getShipPower(ship.type));
+    });
+  });
+  Object.keys(sector.structures || {}).forEach(function (key) {
+    const structure = sector.structures[key];
+    if (!structure || structure.underConstruction) return;
+    if (!isStrongholdStructure(structure)) return;
+    const def = STRUCTURE_TYPES[structure.type];
+    if (!def || !def.power) return;
+    add(isPlayerStructure(structure) ? "player" : structure.owner, def.power);
+  });
+  return out;
+}
+
+/* The hostile firepower closest to this empire's home sector, inside
+   threatLaneRange lanes, weighed against its own fleet: a power with ten
+   hulls is not frightened of one corvette, and a power with one corvette
+   is frightened of ten. */
+function getEmpireThreat(empire) {
+  const out = { power: 0, fleet: 0, ratio: 0, distance: null, byId: {}, sectors: 0 };
+  if (!empire) return out;
+  const cfg = getRivalsConfig();
+  const range = Math.max(0, Math.floor(cfg.threatLaneRange == null ? 1 : cfg.threatLaneRange));
+  out.fleet = getEmpireFleetPower(empire);
+  const distances = getSectorLaneDistances(empire.sectorId);
+  Object.keys(distances).forEach(function (sectorId) {
+    const distance = distances[sectorId];
+    if (distance > range) return;
+    const found = getSectorHostilePower(empire, sectorId);
+    if (found.power <= 0) return;
+    /* Only firepower inside the empire's own sector counts in full: a fleet
+       parked at a neighbour's capital one lane out is a neighbour's problem
+       until it moves. The border is watched, not panicked over. */
+    const weight = distance === 0 ? 1 : 0.25;
+    out.power += found.power * weight;
+    out.sectors += 1;
+    if (out.distance == null || distance < out.distance) out.distance = distance;
+    Object.keys(found.byId).forEach(function (id) {
+      out.byId[id] = (out.byId[id] || 0) + found.byId[id];
+    });
+  });
+  out.ratio = out.power > 0 ? clamp(out.power / (out.fleet + 1), 0, 1) : 0;
+  return out;
+}
+
 /* Every colony this empire could attack: hostile-owned, within lane reach and
-   not already its own. Each entry carries what an assault would face and how
-   far the fleet must travel. The campaign's enemy comes first so a war has a
-   front instead of a new target every turn; distance breaks the tie, and a
-   weaker world wins between two worlds the same distance away. */
+   not already its own. Each entry carries what an assault would face, how
+   far the fleet must travel and what the world is worth. The campaign's
+   enemy comes first so a war has a front instead of a new target every
+   turn; among those (and among everything else) the best quality wins —
+   a rich, soft, near world beats a poor, fortified, distant one — and
+   distance is the tie-break. */
+/* What a world is worth to whoever takes it. A player colony is a
+   population centre, so its people are its value; a rival world is a tier,
+   so its ring is. */
+function getColonyTargetValue(system) {
+  const ownerId = getColonyOwnerId(system);
+  if (!ownerId) return 0;
+  if (ownerId === "player") {
+    const people = typeof getColonyPopulation === "function" ? getColonyPopulation(system) : 0;
+    return 10 + Math.min(20, Math.max(0, Math.floor(people || 0)));
+  }
+  const empire = getEmpire(ownerId);
+  return 8 + (empire ? Math.max(0, empire.ring) * 3 : 0);
+}
+
+/* How good a target is, as a number the target list sorts on: worth divided
+   by what defends it and by how far away it is, multiplied by the grudge the
+   empire holds against that owner. A world already under siege is worth
+   pressing, because the work is half done. */
+function getEmpireTargetQuality(empire, target) {
+  if (!empire || !target) return 0;
+  const cfg = getRivalsConfig();
+  const value = Math.max(1, getColonyTargetValue(target.system));
+  const defence = Math.max(1, target.defence || 1);
+  const distance = Math.max(0, target.distance || 0);
+  let quality = (value / defence) / (1 + distance);
+  const bonus = cfg.grudgeRaid == null ? 0 : cfg.grudgeRaid;
+  if (bonus > 0) quality *= 1 + getEmpireGrudge(empire, target.enemyId) * bonus;
+  if (target.siege) quality *= 1.4;
+  return quality;
+}
+
 function getEmpireAttackTargets(empire) {
   const out = [];
   if (!empire || !state || !Array.isArray(state.systems)) return out;
@@ -109,11 +324,17 @@ function getEmpireAttackTargets(empire) {
       enemyId: ownerId,
       distance: distance,
       defence: getColonyDefense(system),
+      value: getColonyTargetValue(system),
+      siege: !!getSystemSiege(system),
       campaign: !!campaign && campaign.enemyId === ownerId
     });
   });
+  out.forEach(function (target) {
+    target.quality = getEmpireTargetQuality(empire, target);
+  });
   out.sort(function (a, b) {
     if (a.campaign !== b.campaign) return a.campaign ? -1 : 1;
+    if (b.quality !== a.quality) return b.quality - a.quality;
     if (a.distance !== b.distance) return a.distance - b.distance;
     if (a.defence !== b.defence) return a.defence - b.defence;
     return a.systemId.localeCompare(b.systemId);
@@ -311,11 +532,77 @@ function orderRivalToHex(empire, ship, targetSectorId, targetKey, position) {
 
 /* ---------- AI actions ---------- */
 
+/* Every system this empire could still settle, ordered by how close it is to
+   ground the empire already holds: colonists move outward one hex ring at a
+   time, so a territory grows as a shape instead of as scattered dots. A power
+   with nothing inside that reach may still take the nearest system, so a
+   crowded sector never freezes its growth. */
 function getColonizableSystems(empire) {
-  if (!empire) return [];
-  return state.systems.filter(function (system) {
+  if (!empire || !state || !Array.isArray(state.systems)) return [];
+  const candidates = state.systems.filter(function (system) {
     return system.sectorId === empire.sectorId && !system.owner && !system.colonized;
   });
+  if (!candidates.length) return [];
+  const owned = (empire.systems || []).map(function (id) {
+    return getSystem(id);
+  }).filter(function (system) {
+    return !!system && system.owner === empire.id;
+  });
+  if (!owned.length) {
+    candidates.sort(function (a, b) { return a.id.localeCompare(b.id); });
+    return candidates;
+  }
+  const cfg = getRivalsConfig();
+  const reach = Math.max(1, cfg.colonyReach == null ? 4 : cfg.colonyReach);
+  const scored = candidates.map(function (system) {
+    let best = Infinity;
+    owned.forEach(function (home) {
+      const distance = hexDistance(home.row, home.col, system.row, system.col);
+      if (distance < best) best = distance;
+    });
+    return { system: system, reach: best };
+  });
+  const near = scored.filter(function (entry) { return entry.reach <= reach; });
+  const pool = near.length ? near : scored;
+  pool.sort(function (a, b) {
+    if (a.reach !== b.reach) return a.reach - b.reach;
+    return a.system.id.localeCompare(b.system.id);
+  });
+  return pool.map(function (entry) { return entry.system; });
+}
+
+/* How many strongholds this power is willing to hold: one at its core plus
+   one for every two rings, so an outer power covers more approaches. */
+function getStrongholdCap(empire) {
+  if (!empire) return 0;
+  const cfg = getRivalsConfig();
+  const base = cfg.strongholdCap == null ? 1 : cfg.strongholdCap;
+  const perRing = cfg.strongholdPerRing == null ? 0.5 : cfg.strongholdPerRing;
+  return Math.max(1, Math.floor(base + Math.max(0, empire.ring || 0) * perRing));
+}
+
+/* Where the next platform could stand, best first: the capital, then the lane
+   port a hostile fleet would arrive at, then any colony the power holds. A
+   hex already built on is skipped, so a second stronghold never overwrites
+   the first. */
+function getStrongholdSpots(empire) {
+  const out = [];
+  const sector = empire ? getSector(empire.sectorId) : null;
+  if (!sector) return out;
+  function consider(key) {
+    if (!key) return;
+    if (sector.structures[key]) return;
+    if (out.indexOf(key) !== -1) return;
+    out.push(key);
+  }
+  consider(empire.capitalKey);
+  consider(hexKey(sector.entryRow, sector.entryCol));
+  (empire.systems || []).forEach(function (id) {
+    const system = getSystem(id);
+    if (!system || system.owner !== empire.id) return;
+    consider(hexKey(system.row, system.col));
+  });
+  return out;
 }
 
 function maybeRecruit(empire) {
@@ -351,7 +638,9 @@ function maybeColonize(empire) {
   const archetype = getEmpireArchetype(empire);
   const chance = clamp(0.28 + empire.ring * 0.035 + (archetype.growthBias - 1) * 0.12, 0.12, 0.72);
   if (rng() > chance) return false;
-  const system = rngPick(rng, candidates);
+  /* The list is already sorted outward from the empire's own worlds, so the
+     nearest footing is the one it takes: growth is a shape, not a scatter. */
+  const system = candidates[0];
   empire.minerals -= cost;
   system.owner = empire.id;
   system.rivalSinceTurn = state.turn;
@@ -366,16 +655,19 @@ function maybeColonize(empire) {
 
 function maybeBuildStronghold(empire) {
   const rng = state.military.rng;
-  if (getEmpireStrongholds(empire).length) return false;
+  /* A power keeps one platform per two rings, not one for ever: a rim empire
+     holds three approaches while a near-core neighbour still holds one. */
+  if (getEmpireStrongholds(empire).length >= getStrongholdCap(empire)) return false;
   const def = STRUCTURE_TYPES.stronghold;
   if (empire.minerals < def.cost.minerals) return false;
   const sector = getSector(empire.sectorId);
   if (!sector) return false;
-  const entryKey = hexKey(sector.entryRow, sector.entryCol);
-  const targetKey = !sector.structures[entryKey] ? entryKey
-    : (!sector.structures[empire.capitalKey] ? empire.capitalKey : null);
-  if (!targetKey) return false;
-  const chance = clamp(0.38 + empire.ring * 0.05, 0.3, 0.85);
+  const spots = getStrongholdSpots(empire);
+  if (!spots.length) return false;
+  const targetKey = spots[0];
+  /* A threatened border is the best reason to raise a platform, so the roll
+     is better while a hostile fleet is one lane out. */
+  const chance = clamp(0.38 + empire.ring * 0.05 + getEmpireThreat(empire).ratio * 0.2, 0.3, 0.9);
   if (rng() > chance) return false;
   empire.minerals -= def.cost.minerals;
   /* A rival platform obeys the same build time as the player's builders. */
@@ -498,6 +790,12 @@ function orderRaidShips(empire, targetSectorId) {
     orderRivalToHex(empire, entry.ship, targetSectorId, targetKey, entry);
   });
   empire.raidStartedTurn = state.turn;
+  /* A new group starts the raid's clock and clears the cooldown it was
+     waiting on; a retarget of an existing group does not restart it. */
+  if (raiders.length === 0) {
+    empire.raidBeganTurn = state.turn;
+    empire.raidCooldownUntil = 0;
+  }
   /* A target sector the player has never named stays unnamed in the dispatch
      text too: the trace is read on a screen like every other label. */
   empire.lastAction = "Raiding " + getSectorLabel(getSector(targetSectorId));
@@ -521,7 +819,124 @@ function launchRaid(empire) {
   return false;
 }
 
+/* ---------- the raid budget ---------- */
+
+/* A raid that ends starts a cooldown: the power has to rebuild and re-plan
+   before it can mount another. This is the per-empire cap on raiding — the
+   galaxy-wide maxConcurrentRaids decides how many powers are in the field at
+   once, this decides how often any one of them can go. */
+function markRaidEnded(empire) {
+  if (!empire) return false;
+  const cfg = getRivalsConfig();
+  const cooldown = Math.max(0, cfg.raidCooldown == null ? 3 : cfg.raidCooldown);
+  empire.raidCooldownUntil = getRivalTurnNumber() + cooldown;
+  empire.raidEndedTurn = getRivalTurnNumber();
+  return true;
+}
+
+/* May this empire open a new raid this turn? Every gate is a cheap read, so
+   the state machine can ask without touching the military RNG. */
+function isEmpireRaidReady(empire) {
+  if (!empire) return false;
+  const cfg = getRivalsConfig();
+  const minTurn = cfg.raidMinTurn == null ? 4 : cfg.raidMinTurn;
+  if (getRivalTurnNumber() < minTurn) return false;
+  if (typeof empire.raidCooldownUntil === "number" &&
+      getRivalTurnNumber() < empire.raidCooldownUntil) return false;
+  const max = cfg.maxConcurrentRaids == null ? 2 : cfg.maxConcurrentRaids;
+  if (countActiveRaids() >= max) return false;
+  return true;
+}
+
+/* Pull one hull out of the field: it stops raiding, comes home, and stops
+   pretending to hold a station where it was. */
+function withdrawRaider(empire, entry) {
+  if (!empire || !entry || !entry.ship) return false;
+  const ship = entry.ship;
+  ship.raidTargetSectorId = null;
+  ship.returnHome = true;
+  ship.patrol = false;
+  clearShipPatrolStation(ship);
+  delete ship.path;
+  delete ship.pathSectorId;
+  delete ship.jumpSector;
+  if (empire.capitalKey) orderRivalToHex(empire, ship, empire.sectorId, empire.capitalKey, entry);
+  return true;
+}
+
+/* A raid that is losing its fight comes home. Two triggers: the group is
+   down to retreatHull of its hulls while facing more firepower than it can
+   answer, or a single hull is down to retreatSolo and no longer worth
+   losing. The withdrawal stamps the cooldown and is remembered as an
+   outcome, so the next raid is planned by a power that has learned
+   something. */
+function maybeRetreatRaiders(empire) {
+  const raiders = getEmpireRaiders(empire);
+  if (!raiders.length) return 0;
+  const cfg = getRivalsConfig();
+  const hullFloor = clamp(cfg.retreatHull == null ? 0.5 : cfg.retreatHull, 0, 1);
+  const soloFloor = clamp(cfg.retreatSolo == null ? 0.25 : cfg.retreatSolo, 0, 1);
+  const ratio = Math.max(0, cfg.retreatRatio == null ? 0.7 : cfg.retreatRatio);
+  const groups = {};
+  raiders.forEach(function (entry) {
+    const id = entry.ship.raidTargetSectorId;
+    if (!groups[id]) groups[id] = [];
+    groups[id].push(entry);
+  });
+  let withdrawn = 0;
+  Object.keys(groups).forEach(function (sectorId) {
+    const group = groups[sectorId];
+    let hull = 0;
+    let hullMax = 0;
+    let power = 0;
+    group.forEach(function (entry) {
+      const max = Math.max(1, getShipHullMax(entry.ship));
+      const current = Math.max(0, getShipHull(entry.ship));
+      hull += current;
+      hullMax += max;
+      power += getShipPower(entry.ship.type) * (current / max);
+    });
+    const share = hullMax ? hull / hullMax : 1;
+    const foe = getSectorHostilePower(empire, sectorId);
+    const outgunned = foe.power > 0 && power * ratio < foe.power;
+    const crippled = share <= soloFloor;
+    const losing = share <= hullFloor && outgunned;
+    if (!crippled && !losing) return;
+    group.forEach(function (entry) { withdrawRaider(empire, entry); });
+    withdrawn += group.length;
+    recordEmpireRetreat(empire, sectorId, group.length);
+    const sector = getSector(sectorId);
+    /* The same fog rule as every other dispatch: a withdrawal the player
+       could not have seen is not printed. */
+    if (empire.met && sector && (sectorHasCharts(sector) || sectorHasPlayerPresence(sector))) {
+      pushMilitaryLog({
+        tone: "hold",
+        empireId: empire.id,
+        text: empire.name + " withdraws from " + getSectorLabel(sector)
+      });
+    }
+  });
+  if (!withdrawn) return 0;
+  markRaidEnded(empire);
+  return withdrawn;
+}
+
+/* A raid that has run its course comes home even when nothing is shooting at
+   it: one group and a limited campaign, not a permanent occupation. A siege
+   is the exception, because the world is about to fall. */
+function retireLongRaids(empire) {
+  if (!empire || typeof empire.raidBeganTurn !== "number") return false;
+  const cfg = getRivalsConfig();
+  const max = Math.max(1, cfg.raidMaxTurns == null ? 10 : cfg.raidMaxTurns);
+  if (getRivalTurnNumber() - empire.raidBeganTurn < max) return false;
+  if (!getEmpireRaiders(empire).length) return false;
+  if (getEmpireSieges(empire).length) return false;
+  recallRaiders(empire);
+  return true;
+}
+
 function recallRaiders(empire) {
+  const before = getEmpireRaiders(empire).length;
   getEmpireShipsWithPositions(empire).forEach(function (entry) {
     const ship = entry.ship;
     if (ship.raidTargetSectorId) {
@@ -541,6 +956,9 @@ function recallRaiders(empire) {
       orderRivalToHex(empire, ship, empire.sectorId, empire.capitalKey, entry);
     }
   });
+  /* Only a recall that actually brought a raid home spends the budget; a
+     power that never raided is not on cooldown for nothing. */
+  if (before > 0) markRaidEnded(empire);
 }
 
 /* ---------- diplomacy ---------- */
@@ -571,9 +989,18 @@ function getRivalWarCandidates(empire) {
     if (getEmpireRelation(empire, other.id).stance !== "neutral") return;
     const distance = getEmpireColonyLaneDistance(empire, other);
     if (distance == null || distance > reach) return;
-    out.push({ empire: other, distance: distance, power: getEmpirePower(other) });
+    out.push({
+      empire: other,
+      distance: distance,
+      power: getEmpirePower(other),
+      grudge: getEmpireGrudge(empire, other.id)
+    });
   });
+  /* A remembered grudge outranks a weaker neighbour: a power settles the
+     score before it goes looking for a fresh one. Distance and strength only
+     break ties between neighbours it holds nothing against. */
   out.sort(function (a, b) {
+    if (b.grudge !== a.grudge) return b.grudge - a.grudge;
     if (a.distance !== b.distance) return a.distance - b.distance;
     if (a.power !== b.power) return a.power - b.power;
     return a.empire.id.localeCompare(b.empire.id);
@@ -638,7 +1065,9 @@ function maybeDeclareRivalWar(empire) {
 
   const base = cfg.declareChance == null ? 0.14 : cfg.declareChance;
   const archetype = getEmpireArchetype(empire);
-  const chance = clamp(base * (0.5 + empire.aggression) * (archetype.raidBias || 1), 0.01, 0.95);
+  /* A grudge is a reason to go to war, not only a reason to raid. */
+  const grudge = 1 + (cfg.grudgeWar == null ? 0.5 : cfg.grudgeWar) * (target.grudge || 0);
+  const chance = clamp(base * (0.5 + empire.aggression) * (archetype.raidBias || 1) * grudge, 0.01, 0.95);
   if (state.military.rng() > chance) return false;
   if (!declareWar(empire.id, target.empire.id)) return false;
 
@@ -672,7 +1101,10 @@ function maybeDeclareWarOnPlayer(empire) {
   const base = cfg.declareChance == null ? 0.14 : cfg.declareChance;
   const share = cfg.redeclareChance == null ? 0.5 : cfg.redeclareChance;
   const archetype = getEmpireArchetype(empire);
-  const chance = clamp(base * share * (0.5 + empire.aggression) * (archetype.raidBias || 1), 0.01, 0.95);
+  /* A power that remembers losing hulls to the player is likelier to renew
+     the war than one that simply drifted to zero goodwill. */
+  const grudge = 1 + (cfg.grudgeWar == null ? 0.5 : cfg.grudgeWar) * getEmpireGrudge(empire, "player");
+  const chance = clamp(base * share * (0.5 + empire.aggression) * (archetype.raidBias || 1) * grudge, 0.01, 0.95);
   if (state.military.rng() > chance) return false;
   if (!declareWar(empire.id, "player")) return false;
   empire.warDeclaredTurn = turn;
@@ -998,19 +1430,28 @@ function rivalDiplomacyTick(empire) {
    between a machine the player can read and one that looks random. */
 function describeStateChoice(nextId, context) {
   const ctx = context || {};
+  const threat = ctx.threat || {};
+  const strongholds = ctx.strongholds && typeof ctx.strongholds.length === "number"
+    ? ctx.strongholds.length
+    : 0;
   switch (nextId) {
     case "grow":
-      return ctx.canColonize ? "a free system in its home sector" : "a fleet below its cap";
+      return ctx.canColonize
+        ? "room to settle next to its own worlds"
+        : "a fleet below its cap";
     case "patrol":
-      return ctx.enemyNear ? "a hostile border one lane out" : "quiet borders";
+      return threat.power > 0 ? "a hostile fleet at its border" : "quiet borders";
     case "fortify":
-      return ctx.strongholds < 1 ? "no stronghold yet" : "an outer-ring posture";
+      if (strongholds < (ctx.strongholdCap || 1)) return "an approach it has not covered yet";
+      return threat.power > 0 ? "a border it means to hold" : "an outer-ring posture";
     case "raid":
       if (ctx.sieging) return "a siege already under way";
       if (ctx.campaign) return "a war it is already fighting";
-      return ctx.targets ? "an enemy colony in reach" : "a hostile fleet to hunt";
+      if (ctx.grudge) return "a grudge it means to settle";
+      return ctx.best ? "the best world it can reach" : "a hostile fleet to hunt";
     case "regroup":
-      return ctx.raiders ? "raiders already in the field" : "rebuilding after a raid";
+      if (ctx.hullShare != null && ctx.hullShare < 0.9) return "hulls to repair";
+      return "the end of a raid";
     default:
       return "";
   }
@@ -1038,61 +1479,167 @@ function describeRivalActivity(empire) {
   return "No fleet activity";
 }
 
+/* ---------- intent: scoring the five postures ---------- */
+
+/* Everything the utility functions read, gathered once per decision. Passing
+   one context object around means the scores, the reason and the odds printed
+   on the dossier all describe the same turn. */
+function getRivalStateContext(empire) {
+  const cfg = getRivalsConfig();
+  const archetype = getEmpireArchetype(empire);
+  const ships = getEmpireShips(empire);
+  const targets = getEmpireRaidTargets(empire);
+  const raiders = getEmpireRaiders(empire);
+  const strongholds = getEmpireStrongholds(empire);
+  const threat = getEmpireThreat(empire);
+  const fleetCap = Math.max(1, empire.fleetCap || 1);
+  let hull = 0;
+  let hullMax = 0;
+  ships.forEach(function (ship) {
+    hull += Math.max(0, getShipHull(ship));
+    hullMax += Math.max(1, getShipHullMax(ship));
+  });
+  return {
+    cfg: cfg,
+    archetype: archetype,
+    fleet: ships,
+    fleetCount: ships.length,
+    fleetCap: fleetCap,
+    fleetGap: clamp(1 - ships.length / fleetCap, 0, 1),
+    hullShare: hullMax ? clamp(hull / hullMax, 0, 1) : 1,
+    strongholds: strongholds,
+    strongholdCap: getStrongholdCap(empire),
+    targets: targets,
+    best: pickEmpireAttackTarget(empire),
+    raiders: raiders,
+    threat: threat,
+    campaign: getEmpireCampaign(empire),
+    grudge: getEmpireTopGrudge(empire),
+    sieging: getEmpireSieges(empire).length > 0,
+    enemyNear: targets.some(function (target) { return target.distance <= 1; }),
+    canColonize: getEmpireColonyCount(empire) < empire.colonyCap &&
+      getColonizableSystems(empire).length > 0,
+    /* A group already in the field keeps its budget: the galaxy-wide cap is
+       about opening new raids, not about abandoning the one it is running. */
+    raidReady: raiders.length > 0 || isEmpireRaidReady(empire)
+  };
+}
+
+/* The five postures as 0..1 utilities. Every term is something the empire
+   can see about itself: its fleet against its cap, the firepower at its
+   border against its own, the quality of the best world it can reach, the
+   hulls it remembers losing. Nothing here rolls dice; the roll is the
+   softmax below, which is the only random step in the decision. */
+function getRivalStateUtilities(empire, ctx) {
+  const c = ctx;
+  const threat = clamp(c.threat.ratio, 0, 1);
+  const ring = clamp(Math.max(0, empire.ring || 0) / 4, 0, 1);
+
+  const grow = getRivalWeight("grow", "base", 0.30) +
+    getRivalWeight("grow", "ships", 0.35) * c.fleetGap +
+    getRivalWeight("grow", "colonize", 0.30) * (c.canColonize ? 1 : 0) +
+    getRivalWeight("grow", "bias", 0.10) * ((c.archetype.growthBias || 1) - 1) * 2;
+
+  const patrol = getRivalWeight("patrol", "base", 0.25) +
+    getRivalWeight("patrol", "threat", 0.50) * threat +
+    getRivalWeight("patrol", "fleet", 0.15) * (c.fleetCount > 0 ? 1 : 0);
+
+  const room = c.strongholds.length < c.strongholdCap ? 1 : 0;
+  const fortify = getRivalWeight("fortify", "base", 0.20) +
+    getRivalWeight("fortify", "need", 0.35) * room +
+    getRivalWeight("fortify", "threat", 0.30) * threat +
+    getRivalWeight("fortify", "ring", 0.15) * ring;
+
+  let raid = 0;
+  /* A siege is the end of a raid: never abandon one that is about to land,
+     whatever the budget or the border says. */
+  if (c.sieging) {
+    raid = 1;
+  } else if (c.raidReady && c.fleetCount > 0 && c.targets.length) {
+    const quality = c.best ? c.best.quality : 0;
+    const opportunity = clamp(quality / 0.6, 0, 1);
+    /* Zeal scales a power against the middling aggression of the galaxy, so
+       a rim empire is not simply twice as likely to raid because its ring is
+       bigger: it is, but through this ratio rather than a raw weight. */
+    const zeal = clamp((empire.aggression || 0.3) / 0.45, 0.35, 1.5);
+    const bias = clamp((c.archetype.raidBias || 1) / 1.6, 0.3, 1);
+    raid = zeal * bias *
+      (getRivalWeight("raid", "base", 0.55) + getRivalWeight("raid", "target", 0.45) * opportunity);
+    if (c.enemyNear) raid *= getRivalWeight("raid", "near", 1.35);
+    if (c.campaign) raid *= getRivalWeight("raid", "campaign", 1.2);
+    /* A power whose own border is on fire does not go adventuring, and a
+       remembered enemy is a reason to go. */
+    raid *= 1 - getRivalWeight("raid", "threatDamp", 0.6) * threat;
+    if (c.grudge) raid *= 1 + getRivalWeight("raid", "grudge", 0.35) * c.grudge.grudge;
+  }
+
+  const regroup = getRivalWeight("regroup", "base", 0.20) +
+    getRivalWeight("regroup", "damage", 0.50) * (1 - c.hullShare) +
+    getRivalWeight("regroup", "wear", 0.15) * getEmpireWarWeariness(empire);
+
+  return {
+    grow: clamp(grow, 0, 1),
+    patrol: clamp(patrol, 0, 1),
+    fortify: clamp(fortify, 0, 1),
+    raid: clamp(raid, 0, 1),
+    regroup: clamp(regroup, 0, 1)
+  };
+}
+
+/* Softmax over the utilities: p_i = e^(u_i / T) / sum e^(u_j / T). The peak
+   is subtracted first so no score can overflow the exponent, and the shares
+   always sum to one. A low temperature makes the best option near-certain; a
+   high one flattens the five into a lottery.
+
+   A utility of exactly zero is a veto, not merely a long shot: the gates
+   (no target, no fleet, a raid on cooldown) are promises, so a posture that
+   scores nothing gets no odds at all. If every posture were vetoed the
+   fallback is a flat table, because a power always does something. */
+function getRivalStateOdds(utilities, temperature) {
+  const ids = RIVAL_AI_STATE_ORDER;
+  const t = Math.max(0.05, typeof temperature === "number" ? temperature : 0.22);
+  let peak = -Infinity;
+  ids.forEach(function (id) {
+    const value = utilities && typeof utilities[id] === "number" ? utilities[id] : 0;
+    if (value > peak) peak = value;
+  });
+  if (!isFinite(peak)) peak = 0;
+  const odds = {};
+  let total = 0;
+  ids.forEach(function (id) {
+    const value = utilities && typeof utilities[id] === "number" ? utilities[id] : 0;
+    const weight = value > 0 ? Math.exp((value - peak) / t) : 0;
+    odds[id] = weight;
+    total += weight;
+  });
+  if (!(total > 0) || !isFinite(total)) {
+    ids.forEach(function (id) { odds[id] = 1 / ids.length; });
+    return odds;
+  }
+  ids.forEach(function (id) { odds[id] = odds[id] / total; });
+  return odds;
+}
+
+/* One draw against the odds, in the fixed state order. */
+function pickRivalStateFromOdds(rng, odds) {
+  const ids = RIVAL_AI_STATE_ORDER;
+  let roll = rng();
+  for (let i = 0; i < ids.length; i += 1) {
+    roll -= odds[ids[i]] || 0;
+    if (roll < 0) return ids[i];
+  }
+  return ids[ids.length - 1];
+}
+
 /* ---------- state machine ---------- */
 
 function chooseRivalState(empire) {
   const rng = state.military.rng;
-  const cfg = CONFIG.rivals || {};
-  const archetype = getEmpireArchetype(empire);
-  const ships = getEmpireShips(empire);
-  const fleetCount = ships.length;
-  const strongholds = getEmpireStrongholds(empire);
-  const targets = getEmpireRaidTargets(empire);
-  const campaign = getEmpireCampaign(empire);
-  const canColonize = getEmpireColonyCount(empire) < empire.colonyCap &&
-    getColonizableSystems(empire).length > 0;
-  /* "Near" now means any hostile border, not only the player's: a rival at war
-     with its neighbour keeps its fleet at home just as it does when the
-     player is one lane out. */
-  const enemyNear = targets.length > 0 && targets[0].distance <= 1;
-  const activeRaids = countActiveRaids();
-
-  const weights = {
-    grow: 2.2 + (fleetCount < empire.fleetCap ? 1.1 : 0) +
-      (canColonize ? 1.4 : 0) + archetype.growthBias,
-    patrol: 1.1 + (enemyNear ? 1.8 : 0) + (fleetCount > 0 ? 0.5 : 0),
-    fortify: 1.0 + (empire.ring >= 2 ? 0.7 : 0) + (strongholds.length < 1 ? 1.4 : 0),
-    raid: 0,
-    regroup: 0.4 + (getEmpireRaiders(empire).length ? 1.6 : 0)
-  };
-  if (state.turn >= (cfg.raidMinTurn == null ? 4 : cfg.raidMinTurn) &&
-      fleetCount > 0 &&
-      activeRaids < (cfg.maxConcurrentRaids == null ? 2 : cfg.maxConcurrentRaids)) {
-    if (targets.length) {
-      weights.raid = empire.aggression * 9 * (archetype.raidBias || 1) *
-        (enemyNear ? 1.35 : 1) * (campaign ? 1.2 : 1);
-    }
-  }
-  if (!fleetCount) {
-    weights.raid = 0;
-    weights.grow += 3;
-    weights.patrol = 0.4;
-    weights.regroup = 0.2;
-  }
-
-  const ids = RIVAL_AI_STATE_ORDER;
-  let total = 0;
-  ids.forEach(function (id) { total += Math.max(0, weights[id] || 0); });
-  let nextId = "grow";
-  if (total <= 0) {
-    nextId = "grow";
-  } else {
-    let roll = rng() * total;
-    for (let i = 0; i < ids.length; i += 1) {
-      roll -= Math.max(0, weights[ids[i]] || 0);
-      if (roll < 0) { nextId = ids[i]; break; }
-    }
-  }
+  const cfg = getRivalsConfig();
+  const ctx = getRivalStateContext(empire);
+  const utilities = getRivalStateUtilities(empire, ctx);
+  const odds = getRivalStateOdds(utilities, cfg.softmax);
+  const nextId = pickRivalStateFromOdds(rng, odds);
 
   const previous = empire.stateId;
   empire.stateId = nextId;
@@ -1100,15 +1647,11 @@ function chooseRivalState(empire) {
   empire.lastDecision = {
     turn: state.turn,
     stateId: nextId,
-    reason: describeStateChoice(nextId, {
-      canColonize: canColonize,
-      enemyNear: enemyNear,
-      strongholds: strongholds.length,
-      raiders: getEmpireRaiders(empire).length,
-      sieging: getEmpireSieges(empire).length > 0,
-      campaign: !!campaign,
-      targets: targets.length
-    })
+    reason: describeStateChoice(nextId, ctx),
+    utilities: utilities,
+    odds: odds,
+    threat: { power: ctx.threat.power, distance: ctx.threat.distance },
+    grudge: ctx.grudge ? { id: ctx.grudge.id, value: ctx.grudge.grudge } : null
   };
   const minTurns = cfg.stateMinTurns == null ? 2 : cfg.stateMinTurns;
   const maxTurns = cfg.stateMaxTurns == null ? 4 : cfg.stateMaxTurns;
@@ -1129,12 +1672,65 @@ function chooseRivalState(empire) {
   return nextId;
 }
 
+/* The odds behind the last roll, best first: what the machine did and what
+   it nearly did instead. A posture with no odds at all is left out, so the
+   list is the support of the distribution rather than five fixed rows. */
+function getEmpireIntentRows(empire) {
+  const decision = empire && empire.lastDecision;
+  const odds = decision && decision.odds;
+  if (!odds || typeof odds !== "object") return [];
+  return RIVAL_AI_STATE_ORDER.map(function (id) {
+    return { id: id, value: typeof odds[id] === "number" ? odds[id] : 0 };
+  }).filter(function (row) {
+    return row.value > 0.005;
+  }).sort(function (a, b) {
+    if (b.value !== a.value) return b.value - a.value;
+    return RIVAL_AI_STATE_ORDER.indexOf(a.id) - RIVAL_AI_STATE_ORDER.indexOf(b.id);
+  }).map(function (row) {
+    const def = RIVAL_AI_STATES[row.id];
+    return {
+      id: row.id,
+      label: def ? def.label : row.id,
+      percent: Math.round(row.value * 100)
+    };
+  });
+}
+
+/* The one-line read of them, used where the space is short. */
+function getEmpireIntentLabel(empire, limit) {
+  const max = Math.max(1, Math.floor(limit || 3));
+  return getEmpireIntentRows(empire).slice(0, max).map(function (row) {
+    return row.label + " " + row.percent + "%";
+  }).join(" · ");
+}
+
+/* Who this empire blames, in the dossier's language. Only a power the player
+   has met is named, because the fog applies to grudges too. */
+function getEmpireGrudgeLabel(empire) {
+  const top = getEmpireTopGrudge(empire);
+  if (!top) return "";
+  const raw = Math.max(1, Math.round(getEmpireGrudgeRaw(empire, top.id)));
+  let name = "an unknown power";
+  if (top.id === "player") {
+    name = "You";
+  } else {
+    const other = getEmpire(top.id);
+    if (other && other.met) name = other.short || other.name;
+  }
+  return name + " · " + raw + (raw === 1 ? " hull" : " hulls") + " remembered";
+}
+
 function rivalTurnForEmpire(empire) {
   if (!empire || !empire.active) return;
   rivalEconomyTick(empire);
   /* A declaration of war, or a peace, re-rolls the posture the same turn: the
      fleet should answer the news, not finish its current mood first. */
   if (rivalDiplomacyTick(empire)) empire.stateTurns = 0;
+  /* A raid that is losing its fight, or that has run its course, comes home
+     before the posture is reconsidered, so the same tick already answers
+     the news. */
+  if (maybeRetreatRaiders(empire)) empire.stateTurns = 0;
+  if (retireLongRaids(empire)) empire.stateTurns = 0;
   if (empire.stateTurns != null) empire.stateTurns -= 1;
 
   const wasRaiding = empire.stateId === "raid";

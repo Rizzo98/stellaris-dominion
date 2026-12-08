@@ -391,9 +391,43 @@ function normalizeSavedEmpires(game) {
     if (!empire.memory || typeof empire.memory !== "object" || Array.isArray(empire.memory)) {
       empire.memory = { lossesBy: {}, lastOutcome: null };
     }
-    if (!empire.memory.lossesBy || typeof empire.memory.lossesBy !== "object") {
+    if (!empire.memory.lossesBy || typeof empire.memory.lossesBy !== "object" ||
+        Array.isArray(empire.memory.lossesBy)) {
       empire.memory.lossesBy = {};
     }
+    /* A grudge is a record, not a bare number. A save written before the
+       memory pass could only hold the placeholder table, but a hand-edited
+       one might hold anything, so each entry is rebuilt or dropped. */
+    Object.keys(empire.memory.lossesBy).forEach(function (id) {
+      const record = empire.memory.lossesBy[id];
+      const count = record && typeof record === "object" ? Number(record.n) : Number(record);
+      if (!id || id === empire.id || !isFinite(count) || count <= 0) {
+        delete empire.memory.lossesBy[id];
+        return;
+      }
+      const since = record && typeof record === "object" ? Number(record.turn) : 1;
+      empire.memory.lossesBy[id] = {
+        n: count,
+        turn: isFinite(since) && since > 0 ? Math.floor(since) : 1
+      };
+    });
+    const outcome = empire.memory.lastOutcome;
+    if (!outcome || typeof outcome !== "object" || Array.isArray(outcome) ||
+        ["loss", "retreat"].indexOf(outcome.kind) === -1) {
+      empire.memory.lastOutcome = null;
+    }
+    /* The raid budget travels with the save: a power in the middle of a raid
+       or waiting out a cooldown resumes exactly where it was. */
+    ["raidCooldownUntil", "raidBeganTurn", "raidEndedTurn"].forEach(function (key) {
+      const raw = empire[key];
+      if (raw == null) {
+        empire[key] = null;
+        return;
+      }
+      const value = Number(raw);
+      /* Zero is a real value for the cooldown: it means "may raid now". */
+      empire[key] = isFinite(value) && value >= 0 ? Math.floor(value) : null;
+    });
     if (empire.lastDecision && typeof empire.lastDecision !== "object") empire.lastDecision = null;
     /* War state added with the diplomacy pass. The campaign is only a pointer
        at a war the relations table already holds, so a corrupted one is

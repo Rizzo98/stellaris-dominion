@@ -116,6 +116,11 @@ function createRivalEmpires(seed, sectors, systems) {
          state, and both travel with the save. */
       campaign: null,
       warDeclaredTurn: null,
+      /* The raid budget: when the group went out, when the last one came
+         home, and the turn it may go out again. */
+      raidBeganTurn: null,
+      raidEndedTurn: null,
+      raidCooldownUntil: null,
       stats: {
         battles: 0,
         kills: 0,
@@ -632,6 +637,11 @@ function trackWarCapture(winnerId, loserId) {
   const loser = loserId === "player" ? null : getEmpire(loserId);
   if (loser && loser.campaign && loser.campaign.enemyId === winnerId) {
     loser.campaign.lost = (loser.campaign.lost || 0) + 1;
+  }
+  /* Losing a world is the heaviest entry in an empire's memory: it outlives
+     the campaign and follows the power that took it. */
+  if (loser && typeof recordEmpireLoss === "function") {
+    recordEmpireLoss(loser, winnerId, 3);
   }
 }
 
