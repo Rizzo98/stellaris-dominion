@@ -108,6 +108,9 @@ function renderRivalList() {
     /* A power that remembers losing hulls to the player is a different
        neighbour from one that does not, so the card says so. */
     const grudge = getEmpireGrudge(empire, "player");
+    /* The hull tier is the card's one number that says how modern its fleet
+       is; destroyers change the silhouette, so they get a chip. */
+    const tech = getRivalTechSummary(empire);
     /* The decision trace says what the fleet is doing; the fallback keeps an
        older save readable. */
     const activity = getEmpireDecisionLabel(empire) || getEmpireActionLabel(empire);
@@ -117,7 +120,7 @@ function renderRivalList() {
         '<span class="rival-main">' +
           '<span class="rival-name">' + empire.name + '</span>' +
           '<span class="rival-meta">RING ' + empire.ring + ' · ' + getRivalTierLabel(empire) +
-            ' · ' + (def ? def.label : "PATROL") + (pressing ? ' · 🏴 PRESSING' : '') +
+            ' · ' + (def ? def.label : "PATROL") + ' · ' + tech.label + (pressing ? ' · 🏴 PRESSING' : '') +
             (atWarWith ? ' · VS ' + atWarWith : '') + '</span>' +
           '<span class="rival-last">' + activity + '</span>' +
         '</span>' +
@@ -125,6 +128,7 @@ function renderRivalList() {
           (treaty === "ALLIED" ? '<span class="pill allied">🤝 ALLY</span>' : "") +
           (treaty === "PACTED" ? '<span class="pill quiet">🛡 PACT</span>' : "") +
           (grudge >= 0.34 ? '<span class="pill alert">🩸 GRUDGE</span>' : "") +
+          (tech.destroyers ? '<span class="pill quiet">🚢 DESTROYERS</span>' : "") +
           (treaty === "NEUTRAL" ? '<span class="pill quiet">⚖ ' + treaty + '</span>' : "") +
           '<span class="pill alert">⚔ ' + power + '</span>' +
           '<span class="rival-cols">⚑ ' + colonies + '</span>' +

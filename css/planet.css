@@ -332,6 +332,7 @@
   box-shadow:inset 0 0 18px rgba(65,143,190,.1);
 }
 .fleet-emblem.fleet-emblem-corvette{border-color:rgba(124,184,255,.36)}
+.fleet-emblem.fleet-emblem-destroyer{border-color:rgba(198,168,255,.4)}
 .fleet-emblem.fleet-emblem-science{border-color:rgba(103,232,213,.36)}
 .fleet-emblem.fleet-emblem-builder{border-color:rgba(244,201,107,.36)}
 .fleet-emblem.fleet-emblem-mixed{border-color:rgba(184,204,228,.32)}

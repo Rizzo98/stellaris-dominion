@@ -9,8 +9,10 @@
    It covers the five postures as utilities, the softmax that turns them
    into odds, the state roll, target quality, the memory of losses and the
    grudge it feeds, the withdrawal of a losing raid, the per-empire raid
-   budget, the stronghold cap, outward colonisation, the save round-trip and
-   the two screens that read the decision trace.
+   budget, the stronghold cap, outward colonisation, the research tiers and
+   the destroyer they unlock, the yards and gates a power raises, the
+   AI-vs-AI dispatch lines, the save round-trip and the two screens that read
+   the decision trace.
    ============================================================ */
 
 const fs = require("fs");
@@ -166,7 +168,24 @@ const RIVAL_DEFAULTS = {
   grudgeWar: 0.5,
   strongholdCap: 1,
   strongholdPerRing: 0.5,
-  colonyReach: 4
+  colonyReach: 4,
+  tech: {
+    enabled: true,
+    researchBase: 0.8,
+    researchPerColony: 0.5,
+    researchPerRing: 0.2,
+    firstCost: 6,
+    costGrowth: 1.7,
+    startRing: 3,
+    destroyerLevel: 3
+  },
+  works: {
+    enabled: true,
+    chance: 0.5,
+    spaceportTurn: 6,
+    gateTurn: 12,
+    gateColonies: 2
+  }
 };
 
 function resetConfig() {
@@ -894,6 +913,7 @@ function testSave() {
   run("recordEmpireLoss(" + ref + ", 'player');");
   run("recordEmpireLoss(" + ref + ", 'player');");
   run("markRaidEnded(" + ref + ");");
+  run(ref + ".techLevel = 4; " + ref + ".techPoints = 77.5;");
   run("state.turn = 16;");
   const save = run("JSON.stringify(createSaveSnapshot(state))");
   const restored = run("restoreSaveSnapshot(parseSaveText(" + JSON.stringify(save) + "))");
@@ -905,6 +925,8 @@ function testSave() {
   eq(empire.memory.lastOutcome.kind, "loss", "the last outcome survives");
   eq(empire.raidCooldownUntil, 17, "the raid cooldown survives");
   eq(empire.raidEndedTurn, 14, "and the turn the raid ended");
+  eq(empire.techLevel, 4, "the hull tier survives");
+  eq(empire.techPoints, 77.5, "and the banked research");
 
   /* A legacy entry was a bare number; a hand-edited one may be rubbish. */
   const legacy = run("JSON.parse(" + JSON.stringify(save) + ")");
@@ -913,6 +935,8 @@ function testSave() {
     entry.memory.lossesBy.player = 3;
     entry.memory.lossesBy["emp-2"] = { n: "rubbish" };
     entry.memory.lossesBy[entry.id] = { n: 4, turn: 2 };
+    entry.techLevel = 99;
+    entry.techPoints = "rubbish";
   });
   const repaired = run("restoreSaveSnapshot(" + JSON.stringify(legacy) + ")");
   const fixed = repaired.empires.find(function (entry) { return entry.id === id; });
@@ -920,6 +944,8 @@ function testSave() {
   eq(fixed.memory.lossesBy.player.turn, 1, "and dated to the opening turn");
   eq(fixed.memory.lossesBy["emp-2"], undefined, "a rubbish entry is dropped");
   eq(fixed.memory.lossesBy[id], undefined, "a power cannot blame itself in a save either");
+  eq(fixed.techLevel, 5, "a hand-edited tier is clamped to the table");
+  eq(fixed.techPoints, 0, "and a rubbish research balance is dropped");
 
   /* The decision trace is data, so the dossier can read it after a load. */
   reset();
@@ -944,6 +970,14 @@ function testScreens() {
   placePlayerShip(run(ref + ".sectorId"), run(ref + ".capitalKey"), 20);
   const html = run("rivalSheetHTML(" + ref + ")");
   includes(html, "THREAT PROFILE", "the dossier still opens with its profile");
+  includes(html, "Hull tech", "the dossier prints the power's hull tier");
+  /* A yard in its home sector is a row on the dossier, not only a map icon. */
+  run("(function () { var e = " + ref + "; var s = getSector(e.sectorId); " +
+    "s.structures[e.capitalKey] = { type: 'spaceport', owner: e.id, underConstruction: false, startedTurn: 1 }; })()");
+  const worksHtml = run("rivalSheetHTML(" + ref + ")");
+  includes(worksHtml, "Orbital works", "the dossier prints the power's yards and gates");
+  includes(worksHtml, "1 yard", "and counts them");
+  excludes(worksHtml, "undefined", "the works row prints no undefined");
   includes(html, "Intent odds", "the dossier prints the odds behind the last roll");
   includes(html, "Border watch", "the dossier prints what the power can see at its border");
   includes(html, "Grudge", "the dossier prints who the power blames");
@@ -965,6 +999,139 @@ function testScreens() {
     "the dossier label joins the trace");
 }
 
+/* ---------- 13. technology tiers ---------- */
+
+function testTechTiers() {
+  reset();
+  const id = empireId(0);
+  const ref = "getEmpire(" + JSON.stringify(id) + ")";
+  /* Technology is positional: ring-3 powers open one tier ahead. */
+  ok(run("state.empires.every(function (e) { return getRivalTechLevel(e) === (e.ring >= 3 ? 1 : 0); })"),
+    "outer powers open the game one tier ahead");
+  eq(run("getRivalTechThreshold(0)"), 0, "the opening tier is free");
+  ok(run("getRivalTechThreshold(2) > getRivalTechThreshold(1)"),
+    "each tier costs more banked research than the one before");
+  ok(run("getRivalTechResearch(" + ref + ") > 0"), "a power banks research every turn");
+  eq(run("getRivalShipUpgrades(" + ref + ").power >= 0"), true, "a tier maps onto refit levels");
+
+  /* A banked balance buys the next tier and refits the standing fleet. */
+  const sectorId = run(ref + ".sectorId");
+  const key = run(ref + ".capitalKey");
+  placeRivalShip(id, sectorId, key);
+  run("state.military.rng = function () { return 0; };");
+  run(ref + ".techLevel = 2; " + ref + ".techPoints = getRivalTechThreshold(3) - 0.01;");
+  eq(run("isRivalHullUnlocked(" + ref + ", 'destroyer')"), false,
+    "the destroyer is locked before its tier");
+  eq(run("maybeAdvanceRivalTech(" + ref + ")"), 1, "banked research buys the next tier");
+  eq(run("getRivalTechLevel(" + ref + ")"), 3, "the power reaches the destroyer tier");
+  eq(run("isRivalHullUnlocked(" + ref + ", 'destroyer')"), true,
+    "the destroyer opens with that tier");
+  eq(run("getEmpireShips(" + ref + ")[0].type"), "destroyer",
+    "its flagship is rebuilt on the new keel");
+  eq(run("getShipPower(getEmpireShips(" + ref + ")[0])"), 11,
+    "the new hull carries the tier refits (8 + 3 power)");
+  eq(run("getShipHullMax(getEmpireShips(" + ref + ")[0])"), 16,
+    "and the armour (9 + 7 hull)");
+  const summary = run("getRivalTechSummary(" + ref + ")");
+  eq(summary.level, 3, "the summary reads the tier");
+  eq(summary.destroyers, true, "and knows the destroyer is fielded");
+  ok(summary.turns == null || summary.turns >= 1, "the next tier has an ETA");
+
+  /* The player hull is locked the same way, by its own technology. */
+  reset();
+  eq(run("isShipUnlocked('corvette')"), true, "the corvette needs no research");
+  eq(run("isShipUnlocked('destroyer')"), false, "the destroyer starts locked");
+  eq(run("SHIP_TYPES.destroyer.requiresTech"), "destroyerHull", "and names its technology");
+  run("state.tech.done.push('destroyerHull');");
+  eq(run("isShipUnlocked('destroyer')"), true, "completing the technology opens the yard");
+  eq(run("TECHS.destroyerHull.unlocksShip"), "destroyer",
+    "the technology declares the hull it opens");
+  eq(run("TECHS.destroyerPower1.requiresTech.join(',')"), "destroyerHull",
+    "a destroyer refit waits for the hull itself");
+  eq(run("TECHS.destroyerHull.group"), "destroyer", "the technology sits in the destroyer group");
+}
+
+/* ---------- 14. yards and gates ---------- */
+
+function testWorks() {
+  reset();
+  run("state.turn = 20;");
+  const id = empireId(0);
+  const ref = "getEmpire(" + JSON.stringify(id) + ")";
+  run(ref + ".minerals = 100;");
+  eq(run("getEmpireSpaceports(" + ref + ").length"), 0, "a power opens with no yard");
+  eq(run("getRivalWorkPlan(" + ref + ")"), "spaceport", "the first work is a yard");
+  run("state.military.rng = function () { return 0; };");
+  eq(run("maybeBuildWorks(" + ref + ")"), true, "the yard is ordered");
+  const port = run("getEmpireSpaceports(" + ref + ")[0]");
+  ok(!!port && port.structure.underConstruction === true, "the yard takes its build time");
+  eq(port.key, run(ref + ".capitalKey"), "it goes at the capital");
+  eq(run("getRivalWorkPlan(" + ref + ")"), null, "one yard is enough for the quota");
+
+  /* A completed yard becomes the shipyard; a gate is the corridor. */
+  run("(function () { var p = getEmpireSpaceports(" + ref + ")[0]; p.structure.underConstruction = false; })()");
+  const yard = run("getRivalShipyard(" + ref + ")");
+  eq(yard.key, port.key, "the completed yard is where hulls are laid down");
+  eq(run("getEmpireRaidReach(" + ref + ")"), run("getRaidLaneRange()"),
+    "a yard does not change raid reach");
+
+  const second = run("(function () { var e = " + ref + "; var list = state.systems.filter(function (s) { return s.sectorId === e.sectorId && !s.owner; }); return list.length ? list[0].id : null; })()");
+  ok(!!second, "the sector holds an unsettled system to claim");
+  if (second) {
+    run("(function () { getSystem(" + JSON.stringify(second) + ").owner = " + JSON.stringify(id) + "; " +
+      ref + ".systems.push(" + JSON.stringify(second) + "); })()");
+  }
+  run(ref + ".minerals = 100;");
+  eq(run("getRivalWorkPlan(" + ref + ")"), "gate", "a two-colony power wants a gate next");
+  eq(run("maybeBuildWorks(" + ref + ")"), true, "the gate is ordered");
+  eq(run("getEmpireGates(" + ref + ").length"), 1, "the gate is on the map");
+  eq(run("getEmpireRaidReach(" + ref + ")"), run("getRaidLaneRange()"),
+    "a gate under construction is not a corridor yet");
+  run("(function () { var g = getEmpireGates(" + ref + ")[0]; g.structure.underConstruction = false; })()");
+  eq(run("getEmpireRaidReach(" + ref + ")"), run("getRaidLaneRange()") + 1,
+    "an operational gate extends raid reach by one lane");
+  ok(run("getEmpireAttackTargets(" + ref + ").every(function (t) { return t.distance <= getEmpireRaidReach(" + ref + "); })"),
+    "every target respects the gated reach");
+  /* A yard heals the hulls docked on it, not only those at the capital. */
+  const repairKey = run("(function () { var s = getSector(" + ref + ".sectorId); for (var r = 0; r < CONFIG.sector.rows; r += 1) { for (var c = 0; c < CONFIG.sector.cols; c += 1) { if (getStructureAt(r, c, s.id) || getSystemAtHex(r, c, s.id)) continue; return hexKey(r, c); } } return null; })()");
+  ok(!!repairKey && repairKey !== run(ref + ".capitalKey"), "the sector holds a free hex away from the capital");
+  placeRivalShip(id, run(ref + ".sectorId"), repairKey, 1);
+  run("repairMilitaryUnits();");
+  const damagedHull = "(function () { var s = getSector(" + ref + ".sectorId); return getShipHull(s.rivalFleets[" + JSON.stringify(repairKey) + "][0]); })()";
+  eq(run(damagedHull), 1, "a damaged hull away from a yard does not heal");
+  run("(function () { var s = getSector(" + ref + ".sectorId); s.structures[" + JSON.stringify(repairKey) + "] = { type: " + JSON.stringify("spaceport") + ", owner: " + JSON.stringify(id) + ", underConstruction: false, startedTurn: 1 }; })()");
+  run("repairMilitaryUnits();");
+  eq(run(damagedHull), 3, "a yard repairs the hull docked on it");
+  ok(run("getRivalBuildReserve(" + ref + ") >= 0"), "the build reserve is readable");
+}
+
+/* ---------- 15. AI wars in the dispatch log ---------- */
+
+function testWarLog() {
+  reset();
+  const idA = empireId(0);
+  const idB = empireId(1);
+  const refA = "getEmpire(" + JSON.stringify(idA) + ")";
+  const refB = "getEmpire(" + JSON.stringify(idB) + ")";
+  const names = run("({a: " + refA + ".name, b: " + refB + ".name})");
+  const silent = run("(function () { " + refA + ".met = false; " + refB + ".met = false; state.military.log = []; return { ok: logRivalWar(" + refA + ", " + refB + ", 'war'), n: state.military.log.length }; })()");
+  eq(silent.ok, false, "a war between two unknown powers is not printed");
+  eq(silent.n, 0, "and files no dispatch");
+  const one = run("(function () { " + refA + ".met = true; state.military.log = []; var ok = logRivalWar(" + refA + ", " + refB + ", 'war'); return { ok: ok, text: state.military.log[0].text, tone: state.military.log[0].tone }; })()");
+  eq(one.ok, true, "a known aggressor reaches the log");
+  eq(one.text, names.a + " declares war on a neighbouring power",
+    "an uncharted target is not named");
+  eq(one.tone, "war", "and the dispatch reads as a war");
+  const two = run("(function () { " + refB + ".met = true; state.military.log = []; logRivalWar(" + refA + ", " + refB + ", 'war'); return state.military.log[0].text; })()");
+  eq(two, names.a + " declares war on " + names.b, "two known powers are both named");
+  const defender = run("(function () { " + refA + ".met = false; " + refB + ".met = true; state.military.log = []; logRivalWar(" + refA + ", " + refB + ", 'war'); return state.military.log[0].text; })()");
+  eq(defender, names.b + " is attacked by an uncharted power",
+    "a known defender is named even when the aggressor is not");
+  const peace = run("(function () { state.military.log = []; var ok = logRivalWar(" + refA + ", " + refB + ", 'peace'); return { ok: ok, n: state.military.log.length }; })()");
+  eq(peace.ok, false, "a peace with an unknown side is not guessed at");
+  eq(peace.n, 0, "and files no dispatch");
+}
+
 /* ---------- run ---------- */
 
 const suites = [
@@ -979,7 +1146,10 @@ const suites = [
   ["strongholds", testStrongholds],
   ["colonisation", testColonisation],
   ["save", testSave],
-  ["screens", testScreens]
+  ["screens", testScreens],
+  ["tech tiers", testTechTiers],
+  ["works", testWorks],
+  ["war log", testWarLog]
 ];
 
 suites.forEach(function (entry) {

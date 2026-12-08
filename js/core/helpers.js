@@ -89,6 +89,17 @@ function isLiveShip(shipOrType) {
   return !!shipOrType && typeof shipOrType === "object";
 }
 
+/* A hull the spaceport may lay down. The corvette, the science ship and the
+   builder are always available; the destroyer carries requiresTech in
+   js/data/ships.js and joins the yard when that technology completes. The
+   yard UI, the build action and the rival AI all read this one rule. */
+function isShipUnlocked(typeId) {
+  const type = SHIP_TYPES[typeId];
+  if (!type) return false;
+  if (!type.requiresTech) return true;
+  return hasTech(type.requiresTech);
+}
+
 /* The per-level stat deltas a hull declares in js/data/ships.js. The array
    length is how many refit levels exist for that stat. */
 function getShipUpgradeSteps(typeId, stat) {

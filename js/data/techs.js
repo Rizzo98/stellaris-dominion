@@ -41,7 +41,7 @@ const TECH_CATEGORIES = [
     label: "MILITARY",
     emoji: "⚔️",
     kicker: "FLEET DOCTRINE",
-    blurb: "Power, hull and speed lines for every hull, plus the stronghold line. Hulls do not refit themselves: order the refit while the ship sits in a sector with an operational spaceport."
+    blurb: "Power, hull and speed lines for every hull, the Destroyer Hull unlock, and the stronghold line. Hulls do not refit themselves: order the refit while the ship sits in a sector with an operational spaceport."
   },
   {
     id: "trade",
@@ -61,6 +61,7 @@ const TECH_GROUPS = {
   embassy: { id: "embassy", category: "building", name: "Embassy", emoji: "🏛️", hint: "Refit a standing Embassy on its colony slot." },
 
   corvette: { id: "corvette", category: "military", name: "Corvette", emoji: "🚀", hint: "Refits need an operational spaceport in the ship's sector." },
+  destroyer: { id: "destroyer", category: "military", name: "Destroyer", emoji: "🚢", hint: "The hull must be researched before a yard will lay one down; its refits need an operational spaceport in the ship's sector." },
   science: { id: "science", category: "military", name: "Science Ship", emoji: "🛰️", hint: "Refits need an operational spaceport in the ship's sector." },
   builder: { id: "builder", category: "military", name: "Builder", emoji: "🏗️", hint: "Refits need an operational spaceport in the ship's sector." },
   stronghold: { id: "stronghold", category: "military", name: "Stronghold", emoji: "🏰", hint: "Strongholds are static. A completed tech applies to every stronghold at once." },
@@ -73,7 +74,7 @@ const TECH_GROUPS = {
 };
 const TECH_GROUP_ORDER = [
   "mine", "power", "lab", "embassy",
-  "corvette", "science", "builder", "stronghold",
+  "corvette", "destroyer", "science", "builder", "stronghold",
   "radar", "gate", "trading", "doctrine",
   "final"
 ];
@@ -166,6 +167,24 @@ BUILDING_TECH_LINES.forEach(function (line) {
 
 /* ---------- military category: hull refit lines ---------- */
 
+/* The first hull that is not available from the opening turn. The technology
+   opens the destroyer at every spaceport (helpers.js isShipUnlocked reads
+   ships.js requiresTech); its refits sit behind the same tech, so the whole
+   line arrives together. Three earlier projects is the price of a line hull. */
+registerTech({
+  id: "destroyerHull",
+  name: "Destroyer Hull",
+  emoji: "🚢",
+  category: "military",
+  group: "destroyer",
+  tier: 1,
+  cost: 42,
+  requiresTechs: 3,
+  unlocksShip: "destroyer",
+  effect: "Unlocks the Destroyer at your spaceports: 8 ✦ power and 9 🛡 hull for 8 ⛏.",
+  detail: "A keel long enough to carry a real battery, and a crew that has stopped bailing."
+});
+
 const SHIP_TECH_LINES = [
   {
     shipType: "corvette",
@@ -173,6 +192,17 @@ const SHIP_TECH_LINES = [
       { stat: "power", label: "Weapon Lattice", costs: [16, 28], detail: "Hardpoints wired to a shared targeting bus." },
       { stat: "hull", label: "Armour Plating", costs: [16, 28], detail: "Layered plating over the frame the yard already welds." },
       { stat: "speed", label: "Thruster Tuning", costs: [18, 30], detail: "Tighter nozzles, hotter burn, shorter reaction time." }
+    ]
+  },
+  {
+    shipType: "destroyer",
+    /* Every refit in the line waits for the hull itself, so a player cannot
+       buy a destroyer refit before owning a destroyer. */
+    baseRequires: ["destroyerHull"],
+    stats: [
+      { stat: "power", label: "Main Battery", costs: [24, 40], detail: "A spinal mount turns a corvette killer into a line breaker." },
+      { stat: "hull", label: "Belt Armour", costs: [24, 40], detail: "A citadel belt around the reactor, not around the crew." },
+      { stat: "speed", label: "Cruise Drive", costs: [26, 42], detail: "A hull this heavy needs thrust that arrives on time." }
     ]
   },
   {
@@ -212,9 +242,9 @@ SHIP_TECH_LINES.forEach(function (line) {
         group: line.shipType,
         tier: level,
         cost: entry.costs[index] || entry.costs[entry.costs.length - 1],
-        requiresTech: level > 1
+        requiresTech: (level > 1
           ? [line.shipType + entry.stat.charAt(0).toUpperCase() + entry.stat.slice(1) + (level - 1)]
-          : [],
+          : []).concat(level === 1 && line.baseRequires ? line.baseRequires : []),
         shipType: line.shipType,
         stat: entry.stat,
         statLevel: level,

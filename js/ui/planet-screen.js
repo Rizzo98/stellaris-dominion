@@ -419,7 +419,7 @@ function patrolCoverageSheetHTML(sectorId, row, col) {
     '</div>'
   );
   if (!coverage.sources.length) {
-    parts.push('<div class="slot-lock-note"><span>🛡</span><span>No friendly ship or stronghold covers this hex. A ship stationed here still fights in place; set a corvette to patrol or anchor a stronghold nearby.</span></div>');
+    parts.push('<div class="slot-lock-note"><span>🛡</span><span>No friendly ship or stronghold covers this hex. A ship stationed here still fights in place; set a warship to patrol or anchor a stronghold nearby.</span></div>');
     return parts.join("");
   }
   if (coverage.ships.length) {
@@ -955,13 +955,17 @@ function structureCardHTML(structure) {
   );
 }
 
+/* One yard row per hull in SHIP_ORDER. A hull whose technology is still open
+   keeps its row so the player can see what to research, but it is disabled
+   and priced in knowledge rather than minerals. */
 function shipBuildOptionHTML(typeId) {
   const type = SHIP_TYPES[typeId];
   if (!type) return "";
   const sectorId = getEconomySectorId();
   const localMinerals = sectorId ? getSectorStock(sectorId, "minerals") : 0;
   const cost = type.cost ? type.cost.minerals : 0;
-  const canAfford = localMinerals >= cost;
+  const unlocked = isShipUnlocked(typeId);
+  const canAfford = unlocked && localMinerals >= cost;
   const short = Math.max(0, cost - localMinerals);
   const buildTime = Math.max(1, type.buildTime || 1);
   const attack = type.military ? type.attack : 0;
@@ -969,17 +973,20 @@ function shipBuildOptionHTML(typeId) {
   const mobility = "➜ " + getShipSpeed(type.id) + " speed · ✦ " + getShipPower(type.id) + " power";
   const ability = type.ability || "Adds to the local fleet";
   const ready = buildTime === 1 ? "ready next turn" : "ready in " + buildTime + " turns";
+  const requiredTech = type.requiresTech && TECHS[type.requiresTech] ? TECHS[type.requiresTech] : null;
+  const lockLabel = requiredTech ? requiredTech.name.toUpperCase() : "RESEARCH REQUIRED";
   return (
-    '<button class="build-option ship-build-option' + (canAfford ? "" : " short") + '" data-build-ship="' + typeId + '"' + (canAfford ? "" : " disabled") + ">" +
+    '<button class="build-option ship-build-option' + (unlocked ? (canAfford ? "" : " short") : " locked") +
+      '" data-build-ship="' + typeId + '"' + (canAfford ? "" : " disabled") + ">" +
       '<span class="b-emoji" aria-hidden="true">' + type.emoji + "</span>" +
       '<span class="b-main">' +
         '<span class="b-name">' + type.name + "</span>" +
         '<span class="b-yield">' + details + "</span>" +
         '<span class="b-yield">' + mobility + "</span>" +
-        '<span class="b-yield">' + ability + " · " + ready + "</span>" +
+        '<span class="b-yield">' + (unlocked ? ability + " · " + ready : "Needs the " + type.name + " hull technology") + "</span>" +
       "</span>" +
-      '<span class="b-cost">' + cost + " ⛏" +
-        "<small>" + (canAfford ? "BUILD" : "NEED " + short + " MORE") + "</small>" +
+      '<span class="b-cost">' + (unlocked ? cost + " ⛏" : "🔒") +
+        "<small>" + (unlocked ? (canAfford ? "BUILD" : "NEED " + short + " MORE") : lockLabel) + "</small>" +
       "</span>" +
     "</button>"
   );
@@ -1026,7 +1033,7 @@ function spaceportShipBuildHTML(structure) {
       '<div class="planet-section-head"><h3>SHIP CONSTRUCTION</h3><span class="slot-count">' +
         formatAmount(localMinerals) + " ⛏ IN " + (sector ? sector.name.toUpperCase() : "SECTOR") + "</span></div>" +
       '<div class="build-list">' + SHIP_ORDER.map(shipBuildOptionHTML).join("") + "</div>" +
-      '<p class="planet-footnote">Ships are laid down now and launch when the next turn begins. A one-turn hull is available on your next turn and joins the fleet in this hex. Only a spaceport can build ships. A new hull launches with every refit level your Military category techs have unlocked; a hull built before the tech keeps its old stats until the UPGRADE button under that ship in the FLEET tab installs the refit for minerals, which needs an operational spaceport in the sector the ship sits in. Corvettes can be set to patrol from the FLEET tab.</p>' +
+      '<p class="planet-footnote">Ships are laid down now and launch when the next turn begins. A one-turn hull is available on your next turn and joins the fleet in this hex. Only a spaceport can build ships. A new hull launches with every refit level your Military category techs have unlocked; a hull built before the tech keeps its old stats until the UPGRADE button under that ship in the FLEET tab installs the refit for minerals, which needs an operational spaceport in the sector the ship sits in. Corvettes and destroyers can be set to patrol from the FLEET tab; the destroyer row stays locked until its hull technology is complete.</p>' +
     "</div>" + shipQueueHTML(structure)
   );
 }
@@ -1877,11 +1884,11 @@ function fleetActionDockHTML(row, col) {
     ? "Choose a destination on the sector map"
     : "Select at least one ship first.";
   const patrolTitle = canSetPatrol
-    ? "Set the selected corvettes on patrol"
-    : "Select a corvette that is not already patrolling.";
+    ? "Set the selected warships on patrol"
+    : "Select a warship that is not already patrolling.";
   const standDownTitle = canStandDown
     ? "Stand the selected patrol down"
-    : "Select a corvette that is patrolling.";
+    : "Select a warship that is patrolling.";
   return (
     '<div class="fleet-dock-grid">' +
       '<button type="button" class="fleet-action-btn primary move" data-fleet-move' +

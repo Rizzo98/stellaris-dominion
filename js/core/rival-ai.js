@@ -33,6 +33,184 @@ function getRivalTurnNumber() {
   return state && typeof state.turn === "number" ? state.turn : 1;
 }
 
+/* ---------- technology ---------- */
+
+/* A rival does not run the player's research tree. It banks an abstract
+   research income and buys tiers with it, because the interesting part of a
+   rival's technology is what the player can see: better hulls, and at the
+   destroyer tier the destroyer itself. A tier maps onto the same refit
+   levels the player installs at a spaceport, so every ship screen, every
+   combat roll and the dossier all read the buff without a second stat
+   model. */
+const RIVAL_TECH_TIERS = [
+  { label: "Mk I", refits: { power: 0, hull: 0, speed: 0 } },
+  { label: "Mk II", refits: { power: 0, hull: 1, speed: 0 } },
+  { label: "Mk III", refits: { power: 1, hull: 1, speed: 0 } },
+  { label: "Mk IV", refits: { power: 1, hull: 2, speed: 0 } },
+  { label: "Mk V", refits: { power: 2, hull: 2, speed: 0 } },
+  { label: "Mk VI", refits: { power: 2, hull: 2, speed: 1 } }
+];
+const RIVAL_TECH_MAX_LEVEL = RIVAL_TECH_TIERS.length - 1;
+
+function getRivalTechConfig() {
+  return (CONFIG.rivals && CONFIG.rivals.tech) || {};
+}
+
+/* The tier it has reached, as an integer a save or a debug field can hold. */
+function getRivalTechLevel(empire) {
+  if (!empire) return 0;
+  const raw = empire.techLevel;
+  const level = typeof raw === "number" && isFinite(raw) ? Math.floor(raw) : 0;
+  return clamp(level, 0, RIVAL_TECH_MAX_LEVEL);
+}
+
+/* Research banked each turn: a base plus its settled worlds and its distance
+   from the core. A larger power learns faster, which is what makes leaving
+   one alone for thirty turns a mistake. */
+function getRivalTechResearch(empire) {
+  if (!empire) return 0;
+  const cfg = getRivalTechConfig();
+  const base = typeof cfg.researchBase === "number" ? cfg.researchBase : 0.8;
+  const perColony = typeof cfg.researchPerColony === "number" ? cfg.researchPerColony : 0.5;
+  const perRing = typeof cfg.researchPerRing === "number" ? cfg.researchPerRing : 0.2;
+  return Math.max(0, base + perColony * getEmpireColonyCount(empire) + perRing * Math.max(0, empire.ring || 0));
+}
+
+/* Banked research needed to reach a tier, summed from the first tier up. */
+function getRivalTechThreshold(level) {
+  const cfg = getRivalTechConfig();
+  const first = typeof cfg.firstCost === "number" && cfg.firstCost > 0 ? cfg.firstCost : 6;
+  const growth = typeof cfg.costGrowth === "number" && cfg.costGrowth >= 1 ? cfg.costGrowth : 1.7;
+  const target = Math.max(0, Math.floor(level || 0));
+  let total = 0;
+  for (let i = 1; i <= target; i += 1) total += first * Math.pow(growth, i - 1);
+  return total;
+}
+
+/* The refit levels a new hull from this power launches with, and the levels
+   every standing hull is brought up to when the tier lands. */
+function getRivalShipUpgrades(empire) {
+  const tier = RIVAL_TECH_TIERS[getRivalTechLevel(empire)] || RIVAL_TECH_TIERS[0];
+  return Object.assign({ power: 0, hull: 0, speed: 0 }, tier.refits);
+}
+
+/* May this power lay down this hull? The destroyer gate is its own tech tier;
+   the corvette is the hull every power can always build. */
+function isRivalHullUnlocked(empire, typeId) {
+  if (!empire || !SHIP_TYPES[typeId]) return false;
+  if (typeId !== "destroyer") return true;
+  const cfg = getRivalTechConfig();
+  const unlock = Math.max(1, Math.floor(cfg.destroyerLevel == null ? 3 : cfg.destroyerLevel));
+  return getRivalTechLevel(empire) >= unlock;
+}
+
+/* A tier is a fleet-wide refit, not only a rule for new hulls: the power
+   has yards of its own. New plating arrives fitted, exactly as the
+   player's UPGRADE order does. */
+function applyRivalRefits(empire) {
+  if (!empire) return 0;
+  const upgrades = getRivalShipUpgrades(empire);
+  let refitted = 0;
+  getEmpireShips(empire).forEach(function (ship) {
+    const beforeMax = getShipHullMax(ship);
+    const levels = ensureShipUpgrades(ship);
+    let changed = false;
+    SHIP_UPGRADE_STATS.forEach(function (stat) {
+      const cap = getShipUpgradeMaxLevel(ship.type, stat);
+      const next = clamp(upgrades[stat] || 0, 0, cap);
+      if (levels[stat] !== next) {
+        levels[stat] = next;
+        changed = true;
+      }
+    });
+    if (!changed) return;
+    refitted += 1;
+    const afterMax = getShipHullMax(ship);
+    if (afterMax > beforeMax) ship.hull = clamp(getShipHull(ship) + (afterMax - beforeMax), 1, afterMax);
+  });
+  return refitted;
+}
+
+/* The turn a power opens the destroyer tier its flagship is rebuilt on the
+   new keel: one corvette is decommissioned at the yard and a destroyer takes
+   its place, so the new hull class is on the map the turn the tech lands and
+   not only in the next batch of recruits. The hull count is unchanged. */
+function refitRivalFlagship(empire) {
+  if (!empire) return false;
+  const corvette = getEmpireShips(empire).find(function (ship) {
+    return ship && ship.type === "corvette";
+  });
+  if (!corvette) return false;
+  const position = getRivalShipPosition(empire, corvette);
+  if (!position) return false;
+  const sector = getSector(position.sectorId);
+  if (!sector) return false;
+  const fleet = (sector.rivalFleets[position.key] || []).filter(function (ship) {
+    return ship !== corvette;
+  });
+  const destroyer = createRivalShip(empire, false, "destroyer");
+  fleet.push(destroyer);
+  sector.rivalFleets[position.key] = fleet;
+  return true;
+}
+
+/* Advance one power's research by a turn. A power can buy more than one tier
+   at once after a long quiet spell, so the loop runs to the new level. The
+   first destroyer tier is the only one worth a dispatch: the rest show on
+   the dossier. */
+function maybeAdvanceRivalTech(empire) {
+  const cfg = getRivalTechConfig();
+  if (!empire || cfg.enabled === false) return 0;
+  if (typeof empire.techPoints !== "number" || !isFinite(empire.techPoints)) empire.techPoints = 0;
+  empire.techPoints += getRivalTechResearch(empire);
+  const before = getRivalTechLevel(empire);
+  let level = before;
+  while (level < RIVAL_TECH_MAX_LEVEL && empire.techPoints >= getRivalTechThreshold(level + 1)) {
+    level += 1;
+  }
+  if (level === before) return 0;
+  empire.techLevel = level;
+  applyRivalRefits(empire);
+  const unlock = Math.max(1, Math.floor(cfg.destroyerLevel == null ? 3 : cfg.destroyerLevel));
+  if (before < unlock && level >= unlock) {
+    const rebuilt = refitRivalFlagship(empire);
+    if (empire.met) {
+      pushMilitaryLog({
+        tone: "rival",
+        empireId: empire.id,
+        text: empire.name + (rebuilt
+          ? " rebuilds its flagship as a destroyer"
+          : " fields destroyer-class hulls")
+      });
+    }
+  }
+  return level - before;
+}
+
+/* A dossier line: the tier it holds, where the next one is, and whether its
+   yards have opened the destroyer. */
+function getRivalTechSummary(empire) {
+  const level = getRivalTechLevel(empire);
+  const tier = RIVAL_TECH_TIERS[level] || RIVAL_TECH_TIERS[0];
+  const points = empire && typeof empire.techPoints === "number" && isFinite(empire.techPoints)
+    ? Math.max(0, empire.techPoints) : 0;
+  const next = level < RIVAL_TECH_MAX_LEVEL ? getRivalTechThreshold(level + 1) : null;
+  const income = getRivalTechResearch(empire);
+  const turns = next == null ? null : (income > 0 ? Math.max(1, Math.ceil((next - points) / income)) : null);
+  const cfg = getRivalTechConfig();
+  const unlock = Math.max(1, Math.floor(cfg.destroyerLevel == null ? 3 : cfg.destroyerLevel));
+  return {
+    level: level,
+    label: tier.label,
+    points: points,
+    next: next,
+    turns: turns,
+    income: income,
+    destroyers: level >= unlock,
+    destroyerLevel: unlock
+  };
+}
+
 function getEmpireIncome(empire) {
   const archetype = getEmpireArchetype(empire);
   const base = 1 + Math.ceil(empire.ring / 2) + (archetype.incomeBonus || 0);
@@ -216,13 +394,13 @@ function getSectorHostilePower(empire, sectorId) {
   Object.keys(sector.rivalFleets || {}).forEach(function (key) {
     (sector.rivalFleets[key] || []).forEach(function (ship) {
       if (!ship) return;
-      add(ship.owner, getShipPower(ship.type));
+      add(ship.owner, getShipPower(ship));
     });
   });
   Object.keys(sector.fleets || {}).forEach(function (key) {
     (sector.fleets[key] || []).forEach(function (ship) {
       if (!ship) return;
-      add("player", getShipPower(ship.type));
+      add("player", getShipPower(ship));
     });
   });
   Object.keys(sector.structures || {}).forEach(function (key) {
@@ -308,7 +486,9 @@ function getEmpireTargetQuality(empire, target) {
 function getEmpireAttackTargets(empire) {
   const out = [];
   if (!empire || !state || !Array.isArray(state.systems)) return out;
-  const range = getRaidLaneRange();
+  /* A gate is a corridor: a gated power reaches one lane further than the
+     galaxy default, and every reach check below uses the same number. */
+  const range = getEmpireRaidReach(empire);
   const distances = getSectorLaneDistances(empire.sectorId);
   const campaign = getEmpireCampaign(empire);
   state.systems.forEach(function (system) {
@@ -353,7 +533,7 @@ function pickEmpireAttackTarget(empire) {
    fleet. */
 function getEmpireRaidTargets(empire) {
   if (!empire) return [];
-  const range = getRaidLaneRange();
+  const range = getEmpireRaidReach(empire);
   const distances = getSectorLaneDistances(empire.sectorId);
   const bySector = {};
   getEmpireAttackTargets(empire).forEach(function (target) {
@@ -605,25 +785,57 @@ function getStrongholdSpots(empire) {
   return out;
 }
 
+/* A power sets the price of its next work aside before it buys another hull.
+   Without the reserve a yard and a destroyer habit eat the treasury and a rim
+   power can finish a run with an uncovered border, which is exactly what the
+   old one-hull AI never did. The reserve is the dearest work it still owes:
+   a planned yard or gate, or the next stronghold up to its cap. */
+function getRivalBuildReserve(empire) {
+  if (!empire) return 0;
+  let reserve = 0;
+  const plan = getRivalWorkPlan(empire);
+  if (plan && STRUCTURE_TYPES[plan]) reserve = Math.max(reserve, STRUCTURE_TYPES[plan].cost.minerals);
+  if (getEmpireStrongholds(empire).length < getStrongholdCap(empire)) {
+    reserve = Math.max(reserve, STRUCTURE_TYPES.stronghold.cost.minerals);
+  }
+  return reserve;
+}
+
+/* The hull a power is willing to pay for. The heavier hull is only rolled for
+   once its technology has opened and the purse can cover it, so an early
+   power spends the same single draw it always did; the destroyer starts to
+   replace corvettes rather than adding to them. */
+function pickRivalHullType(empire) {
+  const destroyer = SHIP_TYPES.destroyer;
+  if (!isRivalHullUnlocked(empire, "destroyer")) return "corvette";
+  if (!destroyer || empire.minerals < destroyer.cost.minerals) return "corvette";
+  return state.military.rng() < 0.55 ? "destroyer" : "corvette";
+}
+
 function maybeRecruit(empire) {
-  const cfg = CONFIG.rivals || {};
   const rng = state.military.rng;
   const ships = getEmpireShips(empire);
   if (ships.length >= empire.fleetCap) return false;
   /* A power that has lost every colony has nowhere to lay a hull down. */
   if (!empire.capitalKey) return false;
-  const sector = getSector(empire.sectorId);
+  const yard = getRivalShipyard(empire);
+  if (!yard) return false;
+  const sector = getSector(yard.sectorId);
   if (!sector) return false;
-  const cost = SHIP_TYPES.corvette.cost.minerals;
+  const typeId = pickRivalHullType(empire);
+  const type = SHIP_TYPES[typeId];
+  const cost = type.cost.minerals;
   if (empire.minerals < cost) return false;
+  /* Keep the next work funded: a hull is bought out of the surplus. */
+  if (empire.minerals - cost < getRivalBuildReserve(empire)) return false;
   const archetype = getEmpireArchetype(empire);
   const chance = clamp(0.42 + empire.ring * 0.06 + (archetype.growthBias - 1) * 0.12, 0.2, 0.9);
   if (rng() > chance) return false;
   empire.minerals -= cost;
-  const ship = createRivalShip(empire, empire.stateId !== "raid");
-  sector.rivalFleets[empire.capitalKey] = (sector.rivalFleets[empire.capitalKey] || []).concat(ship);
+  const ship = createRivalShip(empire, empire.stateId !== "raid", typeId);
+  sector.rivalFleets[yard.key] = (sector.rivalFleets[yard.key] || []).concat(ship);
   empire.stats.shipsBuilt += 1;
-  empire.lastAction = "Laid down a corvette";
+  empire.lastAction = "Laid down a " + type.name.toLowerCase();
   empire.lastActionTurn = state.turn;
   return true;
 }
@@ -678,6 +890,138 @@ function maybeBuildStronghold(empire) {
     hull: def.hull
   }, getStructureBuildTurns("stronghold"));
   empire.lastAction = "Raised a stronghold in " + sector.name;
+  empire.lastActionTurn = state.turn;
+  return true;
+}
+
+/* ---------- orbital works: yards and gates ---------- */
+
+/* Every orbital work this power owns of one type. The structure table is the
+   single source; a rival never uses the player's builder ships. */
+function getEmpireStructuresByType(empire, type) {
+  const out = [];
+  if (!empire || !state || !state.galaxy) return out;
+  state.galaxy.sectors.forEach(function (sector) {
+    Object.keys(sector.structures || {}).forEach(function (key) {
+      const structure = sector.structures[key];
+      if (!structure || structure.type !== type) return;
+      if (structure.owner !== empire.id) return;
+      out.push({ sectorId: sector.id, key: key, structure: structure });
+    });
+  });
+  return out;
+}
+
+function getEmpireSpaceports(empire) {
+  return getEmpireStructuresByType(empire, "spaceport");
+}
+
+function getEmpireGates(empire) {
+  return getEmpireStructuresByType(empire, "gate");
+}
+
+function hasEmpireGate(empire) {
+  return getEmpireGates(empire).some(function (entry) {
+    return !entry.structure.underConstruction;
+  });
+}
+
+/* A gate is a corridor, not a decoration: a power that holds one reaches one
+   lane further with its raiders, exactly as the player's fleets jump a lane
+   from an operational gate. Every reach check in this file goes through
+   here, so the connection cannot be forgotten in one of them. */
+function getEmpireRaidReach(empire) {
+  return getRaidLaneRange() + (empire && hasEmpireGate(empire) ? 1 : 0);
+}
+
+/* Where a new hull is laid down: the capital until the power has a yard, then
+   the yard itself, so reinforcement happens at the front instead of at the
+   core. Null only for a power with no capital and no yard at all. */
+function getRivalShipyard(empire) {
+  if (!empire) return null;
+  const ports = getEmpireSpaceports(empire).filter(function (entry) {
+    return !entry.structure.underConstruction;
+  });
+  if (ports.length) {
+    ports.sort(function (a, b) {
+      const aHome = a.sectorId === empire.sectorId ? 0 : 1;
+      const bHome = b.sectorId === empire.sectorId ? 0 : 1;
+      if (aHome !== bHome) return aHome - bHome;
+      if (a.key === empire.capitalKey) return -1;
+      if (b.key === empire.capitalKey) return 1;
+      return a.key.localeCompare(b.key);
+    });
+    return { sectorId: ports[0].sectorId, key: ports[0].key };
+  }
+  if (!empire.capitalKey) return null;
+  return { sectorId: empire.sectorId, key: empire.capitalKey };
+}
+
+/* A free hex for the next work. A gate goes on the lane port a hostile fleet
+   would arrive at; a yard goes at the capital, then any colony. A hex already
+   built on is skipped, so works never overwrite each other. */
+function getRivalWorkSpot(empire, type) {
+  const sector = empire ? getSector(empire.sectorId) : null;
+  if (!sector) return null;
+  function free(key) {
+    return !!key && !sector.structures[key];
+  }
+  const entryKey = hexKey(sector.entryRow, sector.entryCol);
+  if (type === "gate" && free(entryKey)) return entryKey;
+  if (free(empire.capitalKey)) return empire.capitalKey;
+  const colonies = (empire.systems || []).map(function (id) {
+    return getSystem(id);
+  }).filter(function (system) {
+    return !!system && system.owner === empire.id;
+  });
+  for (let i = 0; i < colonies.length; i += 1) {
+    const key = hexKey(colonies[i].row, colonies[i].col);
+    if (free(key)) return key;
+  }
+  if (free(entryKey)) return entryKey;
+  return null;
+}
+
+/* The yard and the gate quota. A power wants a yard before anything else (it
+   is how it reinforces), then a gate once it holds enough ground to have a
+   front. Strongholds keep their own builder and their own cap; this function
+   only owns the two new works. */
+function getRivalWorkPlan(empire) {
+  const cfg = (CONFIG.rivals && CONFIG.rivals.works) || {};
+  if (!empire || cfg.enabled === false) return null;
+  const turn = getRivalTurnNumber();
+  const yardTurn = cfg.spaceportTurn == null ? 6 : cfg.spaceportTurn;
+  const gateTurn = cfg.gateTurn == null ? 12 : cfg.gateTurn;
+  const gateColonies = cfg.gateColonies == null ? 2 : cfg.gateColonies;
+  if (!getEmpireSpaceports(empire).length && turn >= yardTurn) return "spaceport";
+  if (!getEmpireGates(empire).length && turn >= gateTurn &&
+      getEmpireColonyCount(empire) >= gateColonies) {
+    return "gate";
+  }
+  return null;
+}
+
+function maybeBuildWorks(empire) {
+  const cfg = (CONFIG.rivals && CONFIG.rivals.works) || {};
+  if (!empire || cfg.enabled === false) return false;
+  const type = getRivalWorkPlan(empire);
+  if (!type) return false;
+  const def = STRUCTURE_TYPES[type];
+  if (!def) return false;
+  if (empire.minerals < def.cost.minerals) return false;
+  const sector = getSector(empire.sectorId);
+  if (!sector) return false;
+  const spot = getRivalWorkSpot(empire, type);
+  if (!spot) return false;
+  const chance = clamp(cfg.chance == null ? 0.5 : cfg.chance, 0, 1);
+  if (state.military.rng() > chance) return false;
+  empire.minerals -= def.cost.minerals;
+  sector.structures[spot] = startConstructionJob({
+    type: type,
+    owner: empire.id,
+    underConstruction: true
+  }, getStructureBuildTurns(type));
+  empire.lastAction = (type === "gate" ? "Opened a gate in " : "Raised a spaceport in ") + sector.name;
   empire.lastActionTurn = state.turn;
   return true;
 }
@@ -983,7 +1327,7 @@ function getRivalWars(empire) {
 function getRivalWarCandidates(empire) {
   const out = [];
   if (!empire) return out;
-  const reach = getRaidLaneRange();
+  const reach = getEmpireRaidReach(empire);
   (state.empires || []).forEach(function (other) {
     if (!other || other.id === empire.id || other.active === false) return;
     if (getEmpireRelation(empire, other.id).stance !== "neutral") return;
@@ -1008,17 +1352,32 @@ function getRivalWarCandidates(empire) {
   return out;
 }
 
-/* A declaration or a peace reaches the dispatch log only when both powers are
-   known. A name the player has never charted would be a contact they did not
-   earn, and the fog is a rule for the AI too. */
+/* A declaration or a peace reaches the dispatch log once a power the player
+   knows is in it. A name the player has never charted is never printed: the
+   unknown side is "a neighbouring power" or "an uncharted power" instead. A
+   war between two powers neither of which the player has met is not news at
+   all. */
 function logRivalWar(empire, other, kind) {
-  if (!empire || !other || !empire.met || !other.met) return false;
+  if (!empire || !other) return false;
+  const attackerKnown = !!empire.met;
+  const defenderKnown = !!other.met;
+  if (!attackerKnown && !defenderKnown) return false;
+  let text = null;
+  if (kind === "peace") {
+    /* A peace needs both names to say who stopped fighting whom. One known
+       name is not enough, and guessing would publish a contact. */
+    if (!attackerKnown || !defenderKnown) return false;
+    text = empire.name + " and " + other.name + " make peace";
+  } else if (attackerKnown) {
+    text = empire.name + " declares war on " +
+      (defenderKnown ? other.name : "a neighbouring power");
+  } else {
+    text = other.name + " is attacked by an uncharted power";
+  }
   pushMilitaryLog({
     tone: kind === "peace" ? "hold" : "war",
-    empireId: empire.id,
-    text: kind === "peace"
-      ? empire.name + " and " + other.name + " make peace"
-      : empire.name + " declares war on " + other.name
+    empireId: attackerKnown ? empire.id : other.id,
+    text: text
   });
   return true;
 }
@@ -1028,7 +1387,7 @@ function logRivalWar(empire, other, kind) {
    player is safe for reasons of geography, not of goodwill. */
 function getPlayerColonyInReach(empire) {
   if (!empire || !state || !Array.isArray(state.systems)) return null;
-  const range = getRaidLaneRange();
+  const range = getEmpireRaidReach(empire);
   const distances = getSectorLaneDistances(empire.sectorId);
   for (let i = 0; i < state.systems.length; i += 1) {
     const system = state.systems[i];
@@ -1312,7 +1671,7 @@ function joinAllianceWars(empire) {
   if (!empire.capitalKey || !getEmpireColonyCount(empire)) return false;
   const minOpinion = cfg.allyJoinWarOpinion == null ? 15 : cfg.allyJoinWarOpinion;
   if (getEmpireOpinion(empire, "player") < minOpinion) return false;
-  const range = getRaidLaneRange();
+  const range = getEmpireRaidReach(empire);
   const candidates = [];
   (state.empires || []).forEach(function (other) {
     if (!other || other.id === empire.id || other.active === false) return;
@@ -1723,6 +2082,9 @@ function getEmpireGrudgeLabel(empire) {
 function rivalTurnForEmpire(empire) {
   if (!empire || !empire.active) return;
   rivalEconomyTick(empire);
+  /* Research is banked before the posture is chosen, so a tier that lands this
+     turn is already on the hulls the state machine is about to use. */
+  maybeAdvanceRivalTech(empire);
   /* A declaration of war, or a peace, re-rolls the posture the same turn: the
      fleet should answer the news, not finish its current mood first. */
   if (rivalDiplomacyTick(empire)) empire.stateTurns = 0;
@@ -1755,10 +2117,12 @@ function rivalTurnForEmpire(empire) {
     case "grow":
       maybeRecruit(empire);
       maybeColonize(empire);
+      maybeBuildWorks(empire);
       setHomePatrols(empire);
       break;
     case "fortify":
       maybeBuildStronghold(empire);
+      maybeBuildWorks(empire);
       maybeRecruit(empire);
       setHomePatrols(empire);
       break;
@@ -1771,6 +2135,7 @@ function rivalTurnForEmpire(empire) {
       break;
     case "patrol":
     default:
+      maybeBuildWorks(empire);
       maybeRecruit(empire);
       setHomePatrols(empire);
       break;

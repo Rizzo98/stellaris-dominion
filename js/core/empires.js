@@ -8,13 +8,22 @@
    system.owner, so the player's economy never counts them.
    ============================================================ */
 
-function createRivalShip(empire, patrol) {
+/* A hull leaves a rival's yard with every refit its technology tier has
+   unlocked, exactly like a player hull built after a research project. The
+   type is chosen by the AI (see maybeRecruit in core/rival-ai.js); the
+   corvette is the fallback so an older save or a hand-built fixture still
+   produces a valid ship. */
+function createRivalShip(empire, patrol, typeId) {
   empire.shipSerial += 1;
-  return createShip("corvette", {
+  const type = typeId && SHIP_TYPES[typeId] ? typeId : "corvette";
+  const name = SHIP_TYPES[type].name;
+  const upgrades = typeof getRivalShipUpgrades === "function" ? getRivalShipUpgrades(empire) : null;
+  return createShip(type, {
     id: "rival-" + empire.id + "-" + empire.shipSerial,
-    name: empire.short + " Corvette " + empire.shipSerial,
+    name: empire.short + " " + name + " " + empire.shipSerial,
     owner: empire.id,
-    patrol: !!patrol
+    patrol: !!patrol,
+    upgrades: upgrades
   });
 }
 
@@ -75,6 +84,10 @@ function createRivalEmpires(seed, sectors, systems) {
     const profile = pool[empires.length % pool.length];
     const archetype = RIVAL_ARCHETYPES[profile.archetype] || RIVAL_ARCHETYPES.opportunist;
     const ring = sector.ring;
+    /* Technology is positional: an outer-ring power has been at this longer and
+       opens one tier ahead, so the ring curve survives the new hulls. */
+    const techCfg = cfg.tech || {};
+    const startTech = ring >= (techCfg.startRing == null ? 3 : techCfg.startRing) ? 1 : 0;
 
     const empire = {
       id: "emp-" + (empires.length + 1),
@@ -97,6 +110,10 @@ function createRivalEmpires(seed, sectors, systems) {
       stateTurns: 2 + rngInt(rng, 0, 1),
       stateSinceTurn: 1,
       shipSerial: 0,
+      /* The abstract research ledger: banked points and the tier they bought.
+         See maybeAdvanceRivalTech in core/rival-ai.js. */
+      techPoints: 0,
+      techLevel: startTech,
       active: true,
       met: false,
       discoveredTurn: null,
@@ -327,9 +344,11 @@ function getEmpireStrongholds(empire) {
   return out;
 }
 
+/* Live hulls, not bare type ids: a refitted or tech-tiered ship is worth more
+   than the base stat, and every threat and war decision reads this. */
 function getEmpireFleetPower(empire) {
   return getEmpireShips(empire).reduce(function (total, ship) {
-    return total + getShipPower(ship.type);
+    return total + getShipPower(ship);
   }, 0);
 }
 
@@ -354,7 +373,7 @@ function getSectorRivalPower(sectorId) {
   let total = 0;
   Object.keys(sector.rivalFleets || {}).forEach(function (key) {
     (sector.rivalFleets[key] || []).forEach(function (ship) {
-      total += getShipPower(ship.type);
+      total += getShipPower(ship);
     });
   });
   Object.keys(sector.structures || {}).forEach(function (key) {

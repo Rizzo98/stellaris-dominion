@@ -703,6 +703,12 @@ function buildShipAtSpaceport(typeId) {
   }
   const type = SHIP_TYPES[typeId];
   if (!type) return;
+  if (!isShipUnlocked(typeId)) {
+    const required = type.requiresTech && TECHS[type.requiresTech] ? TECHS[type.requiresTech] : null;
+    toast("The " + type.name + " hull is not researched yet" +
+      (required ? " · finish " + required.name + " first." : "."));
+    return;
+  }
   const cost = type.cost ? type.cost.minerals : 0;
   if (getSectorStock(sector.id, "minerals") < cost) {
     toast("Not enough minerals in " + sector.name + ".");

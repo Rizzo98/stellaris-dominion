@@ -15,6 +15,13 @@
    spaceport: see core/helpers.js (getShipStatBonus) and game/actions.js
    (upgradeShip). The array length is the number of tech levels that exist
    for that stat.
+
+   A hull with 'requiresTech' is locked until that technology completes:
+   helpers.js (isShipUnlocked) is the single answer, read by the yard, the
+   build action and the rival AI alike. The destroyer is the first such hull
+   and the first warship that is not a corvette: twice the price of a corvette
+   for a little more than twice its throw weight, and one fleet slot instead
+   of two.
    ============================================================ */
 
 const SHIP_TYPES = {
@@ -32,6 +39,23 @@ const SHIP_TYPES = {
     buildTime: 1,
     cost: { minerals: 4 },
     upgrades: { power: [2, 3], hull: [2, 3], speed: [1, 1] }
+  },
+  destroyer: {
+    id: "destroyer",
+    name: "Destroyer",
+    emoji: "🚢",
+    role: "Line warship",
+    attack: 5,
+    hull: 9,
+    power: 8,
+    speed: 1,
+    military: true,
+    patrolRadius: 1,
+    buildTime: 2,
+    cost: { minerals: 8 },
+    /* The first locked hull: a Destroyer Hull technology opens it. */
+    requiresTech: "destroyerHull",
+    upgrades: { power: [3, 4], hull: [3, 4], speed: [1, 1] }
   },
   science: {
     id: "science",
@@ -64,7 +88,7 @@ const SHIP_TYPES = {
     upgrades: { power: [1, 1], hull: [2, 2], speed: [1, 1] }
   }
 };
-const SHIP_ORDER = ["corvette", "science", "builder"];
+const SHIP_ORDER = ["corvette", "destroyer", "science", "builder"];
 
 /* The three stats a hull can refit, in display order. */
 const SHIP_UPGRADE_STATS = ["power", "hull", "speed"];

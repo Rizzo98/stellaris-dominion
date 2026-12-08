@@ -1178,6 +1178,12 @@ function debugMilitaryHTML(live) {
         keys: ["softmax", "threatLaneRange", "weights", "grudgeDecay", "grudgeSpan",
           "grudgeRaid", "grudgeWar", "strongholdCap", "strongholdPerRing", "colonyReach"]
       })),
+    debugSectionHTML("military-industry", "AI industry",
+      "A rival banks research and buys tiers with it: every tier refits its whole fleet, and at the destroyer tier its yards start building destroyers. It raises a yard first (repair and reinforcement at the front), then a gate (one extra lane of raid reach), and keeps its strongholds under their own cap. Changes apply live.",
+      renderDebugObjectHTML(CONFIG.rivals, "rivals", {
+        source: "config",
+        keys: ["tech", "works"]
+      })),
     debugSectionHTML("military-war", "Wars between powers",
       "A rival declares war on a neighbouring power, presses its colonies and makes peace when the campaign stalls. Read every endTurn by the rival AI.",
       renderDebugObjectHTML(CONFIG.war, "war", {

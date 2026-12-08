@@ -273,7 +273,7 @@ function isMapLayerEnabled(layerId) {
 function patrolCoverageSummary(coverage) {
   const parts = [];
   if (coverage.patrols) {
-    parts.push(coverage.patrols + (coverage.patrols === 1 ? " corvette" : " corvettes"));
+    parts.push(coverage.patrols + (coverage.patrols === 1 ? " warship" : " warships"));
   }
   if (coverage.strongholds) {
     parts.push(coverage.strongholds + (coverage.strongholds === 1 ? " stronghold" : " strongholds"));

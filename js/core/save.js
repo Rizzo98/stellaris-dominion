@@ -428,6 +428,15 @@ function normalizeSavedEmpires(game) {
       /* Zero is a real value for the cooldown: it means "may raid now". */
       empire[key] = isFinite(value) && value >= 0 ? Math.floor(value) : null;
     });
+    /* The research ledger added with the tech-tier pass. The cap mirrors the
+       live tier table, so a hand-edited save cannot index past it. */
+    const maxTech = typeof RIVAL_TECH_MAX_LEVEL === "number" ? RIVAL_TECH_MAX_LEVEL : 6;
+    const techLevel = Number(empire.techLevel);
+    empire.techLevel = isFinite(techLevel) && techLevel > 0
+      ? clamp(Math.floor(techLevel), 0, maxTech)
+      : 0;
+    const techPoints = Number(empire.techPoints);
+    empire.techPoints = isFinite(techPoints) && techPoints > 0 ? techPoints : 0;
     if (empire.lastDecision && typeof empire.lastDecision !== "object") empire.lastDecision = null;
     /* War state added with the diplomacy pass. The campaign is only a pointer
        at a war the relations table already holds, so a corrupted one is

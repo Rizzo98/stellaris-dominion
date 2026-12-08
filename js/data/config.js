@@ -395,7 +395,42 @@ const CONFIG = {
     strongholdPerRing: 0.5,
     /* Colonists move outward one hex ring at a time from a world the power
        already holds, so its territory grows as a shape rather than as dots. */
-    colonyReach: 4
+    colonyReach: 4,
+    /* A rival runs no research tree: it banks an abstract research income and
+       buys tiers with it. A tier raises the refits on every hull the power
+       owns, and at destroyerLevel it fields destroyers. Ring-3 powers start
+       one tier ahead, so the outward difficulty curve survives the new ships:
+       a power left alone for thirty turns arrives with a modern fleet instead
+       of the corvettes it opened with. */
+    tech: {
+      enabled: true,
+      /* Research a power banks each turn: base + per colony + per ring. */
+      researchBase: 0.8,
+      researchPerColony: 0.5,
+      researchPerRing: 0.2,
+      /* The first tier costs this much banked research; every later tier costs
+         costGrowth times the one before. */
+      firstCost: 6,
+      costGrowth: 1.7,
+      /* A power at or beyond this ring opens the game one tier ahead. */
+      startRing: 3,
+      /* The tier at which the destroyer joins its fleet. */
+      destroyerLevel: 3
+    },
+    /* Orbital works beyond the stronghold line. A spaceport lets a power lay
+       hulls down and repair at the front instead of only at its capital; a
+       gate is a corridor, extending its raid reach by one lane. A power builds
+       a yard first, then a gate once it holds enough ground. */
+    works: {
+      enabled: true,
+      /* Chance per turn that a power under its quota raises the next work. */
+      chance: 0.5,
+      /* No yard before this turn, and no gate before this one. */
+      spaceportTurn: 6,
+      gateTurn: 12,
+      /* Colonies a power needs before a gate is worth laying. */
+      gateColonies: 2
+    }
   },
 
   /* War between powers, not only between a power and the player. A rival

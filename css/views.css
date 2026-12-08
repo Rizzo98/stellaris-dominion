@@ -231,6 +231,7 @@
   text-anchor:middle;dominant-baseline:central;fill:var(--fleet-color,#bcdfff);
 }
 .fleet-badge.player.fleet-corvette{--fleet-color:var(--blue)}
+.fleet-badge.player.fleet-destroyer{--fleet-color:#c6a8ff}
 .fleet-badge.player.fleet-science{--fleet-color:var(--cyan)}
 .fleet-badge.player.fleet-builder{--fleet-color:var(--gold)}
 .fleet-badge.player.fleet-mixed{--fleet-color:#b8cce4}

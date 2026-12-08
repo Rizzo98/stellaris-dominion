@@ -1215,15 +1215,32 @@ function repairMilitaryUnits() {
       });
     });
 
+    /* Rival yards heal the hulls docked on them, wherever in the empire they
+       stand, and a power with no yard still repairs at its capital. */
+    function healRivalHull(ship) {
+      if (ship.damagedTurn === state.turn) return;
+      const max = getShipHullMax(ship);
+      if (getShipHull(ship) >= max) return;
+      ship.hull = clamp(getShipHull(ship) + repair, 0, max);
+    }
     (state.empires || []).forEach(function (empire) {
       if (sector.id !== empire.sectorId) return;
+      Object.keys(sector.rivalFleets || {}).forEach(function (key) {
+        /* The capital is healed by the loop below whether or not it has a yard,
+           so a yard on the capital hex must not heal the same hull twice. */
+        if (key === empire.capitalKey) return;
+        const dock = sector.structures[key];
+        if (!dock || dock.type !== "spaceport" || dock.underConstruction) return;
+        if (isPlayerStructure(dock) || dock.owner !== empire.id) return;
+        (sector.rivalFleets[key] || []).forEach(function (ship) {
+          if (ship.owner !== empire.id) return;
+          healRivalHull(ship);
+        });
+      });
       if (!empire.capitalKey) return;
       (sector.rivalFleets[empire.capitalKey] || []).forEach(function (ship) {
         if (ship.owner !== empire.id) return;
-        if (ship.damagedTurn === state.turn) return;
-        const max = getShipHullMax(ship);
-        if (getShipHull(ship) >= max) return;
-        ship.hull = clamp(getShipHull(ship) + repair, 0, max);
+        healRivalHull(ship);
       });
     });
 
@@ -1410,6 +1427,7 @@ function resolveColonyAssaults() {
     const needed = Math.max(1, getColonyDefense(system));
     const hullCap = Math.max(1, Math.floor(cfg.maxHullsCounted == null ? 3 : cfg.maxHullsCounted));
     const hulls = Math.min(hullCap, besiegers.length);
+    const siegeStarted = !getSystemSiege(system);
     if (!system.siege || typeof system.siege !== "object") {
       system.siege = { by: besiegerId, sinceTurn: turn, progress: 0, lastTickTurn: null };
     }
@@ -1417,6 +1435,18 @@ function resolveColonyAssaults() {
     /* The progress belongs to the hex, not to the flag: a second power that
        takes over the siege inherits the damage already done. */
     siege.by = besiegerId;
+    /* A war between two other powers reaches the dispatch log when its first
+       siege opens somewhere the player has charted. The defender is named only
+       if the player has met it. */
+    if (siegeStarted && !involvesPlayer && visible) {
+      const defender = ownerId === "player" ? null : getEmpire(ownerId);
+      pushMilitaryLog({
+        tone: "rival",
+        empireId: besiegerId,
+        text: (besieger ? besieger.name : "Raiders") + " lays siege to " + system.name +
+          (ownerId === "player" ? "" : " · a world of " + (defender && defender.met ? defender.name : "an uncharted power"))
+      });
+    }
     if (siege.lastTickTurn === turn) return;
     siege.lastTickTurn = turn;
     siege.progress = Math.min(needed, Math.max(0, Math.floor(siege.progress || 0)) + hulls);
@@ -1731,7 +1761,7 @@ function resolveMilitaryTurn() {
          the attacker's hull is gone from the roster by now. */
       recordEmpireLoss(empire, entity.hitByOwner);
       if (empire.met) {
-        empire.lastAction = "Lost a corvette in " + sector.name;
+        empire.lastAction = "Lost a hull in " + sector.name;
         empire.lastActionTurn = state.turn;
       }
     }

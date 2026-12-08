@@ -376,6 +376,22 @@ function rivalSheetHTML(empire) {
   parts.push(breakdownRow("AI state", (def ? def.name : "Patrol") + " · " + (def ? def.label : "PATROL"), {
     sub: def ? def.desc : ""
   }));
+  /* What its yards can build. A rival does not share the player's tech tree,
+     so the dossier says the tier in its own language and what it unlocks:
+     destroyers are the visible step, better refits are the quiet one. */
+  const tech = getRivalTechSummary(empire);
+  const techSub = [
+    tech.level + " of " + RIVAL_TECH_MAX_LEVEL + " tiers",
+    tech.next == null
+      ? "fully modernised"
+      : (tech.turns == null ? "no research flowing" : "next tier in " + (tech.turns === 1 ? "1 turn" : tech.turns + " turns")),
+    tech.destroyers
+      ? "destroyers fielded"
+      : "destroyers at " + ((RIVAL_TECH_TIERS[tech.destroyerLevel] || {}).label || "the next tier")
+  ];
+  parts.push(breakdownRow("Hull tech", tech.label, {
+    sub: techSub.join(" · ")
+  }));
   /* The row splits the trace in two: what the fleet is doing is the value,
      and why it chose to is the sub, so neither has to carry the whole
      sentence. */
@@ -428,11 +444,19 @@ function rivalSheetHTML(empire) {
     return other.id !== "player" && other.met;
   });
   if (foreignWars.length) {
+    /* The oldest war, not the newest: the row should read like a state of
+       affairs rather than a notification. */
+    const since = foreignWars.reduce(function (oldest, other) {
+      const relation = getEmpireRelation(empire, other.id);
+      const turn = relation && typeof relation.sinceTurn === "number" ? relation.sinceTurn : 1;
+      return oldest == null || turn < oldest ? turn : oldest;
+    }, null);
     parts.push(breakdownRow("Foreign wars", foreignWars.map(function (other) {
       return other.name;
     }).join(", "), {
       amountClass: "text-bad",
-      sub: foreignWars.length === 1 ? "Fighting one other power" : "Fighting " + foreignWars.length + " other powers"
+      sub: "At war since turn " + (since == null ? 1 : since) + " · " +
+        (foreignWars.length === 1 ? "one other power" : foreignWars.length + " other powers")
     }));
   }
   const campaign = getEmpireCampaign(empire);
@@ -531,12 +555,32 @@ function rivalSheetHTML(empire) {
 
   parts.push('<div class="sheet-section"><h3>FORCES</h3>');
   parts.push(breakdownRow("Fleet power", String(power), { amountClass: empire.ring >= 3 ? "text-bad" : "" }));
-  parts.push(breakdownRow("Corvettes", fleet + " / " + empire.fleetCap, {}));
+  parts.push(breakdownRow("Hulls", fleet + " / " + empire.fleetCap, {
+    sub: getFleetCompositionText(getEmpireShips(empire)) || "No hulls in service"
+  }));
   parts.push(breakdownRow("Strongholds",
     strongholds + (strongholds === 1 ? " online" : " online") +
       (strongholdsBuilding ? " · " + strongholdsBuilding + " building" : ""), {
     sub: strongholds === 1 ? "Static R2 platform" : "Static R2 platforms"
   }));
+  /* Yards and gates are the works added with the industry pass: a yard is
+     where its hulls are laid down and repaired, a gate is the corridor that
+     extends its raid reach by one lane. Both are shown only once it has one,
+     so a young power's dossier stays short. */
+  const ports = getEmpireSpaceports(empire);
+  const gates = getEmpireGates(empire);
+  const onlinePorts = ports.filter(function (entry) { return !entry.structure.underConstruction; }).length;
+  const onlineGates = gates.filter(function (entry) { return !entry.structure.underConstruction; }).length;
+  if (ports.length || gates.length) {
+    const worksBits = [];
+    if (ports.length) worksBits.push(onlinePorts + " yard" + (onlinePorts === 1 ? "" : "s") +
+      (ports.length > onlinePorts ? " · " + (ports.length - onlinePorts) + " building" : ""));
+    if (gates.length) worksBits.push(onlineGates + " gate" + (onlineGates === 1 ? "" : "s") +
+      (gates.length > onlineGates ? " · " + (gates.length - onlineGates) + " building" : ""));
+    parts.push(breakdownRow("Orbital works", worksBits.join(" · "), {
+      sub: gates.length ? "Its gate extends raid reach by one lane" : "Its yard repairs and launches hulls"
+    }));
+  }
   parts.push(breakdownRow("Colonies", colonies + " / " + empire.colonyCap, {}));
   parts.push(breakdownRow("Reserve", empire.minerals + " ⛏", { sub: "Abstracted AI stockpile" }));
   parts.push("</div>");
