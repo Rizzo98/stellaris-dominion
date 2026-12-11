@@ -908,7 +908,7 @@ function testUi() {
   includes(run("els.empireRivalList.innerHTML"), "🤝 ALLY", "an allied card shows the pact");
   standing(id, "neutral", 20);
   run("renderRivalList();");
-  includes(run("els.empireRivalList.innerHTML"), "⚖ NEUTRAL", "a neutral card shows the ceasefire");
+  includes(run("els.empireRivalList.innerHTML"), ">NEUTRAL<", "a neutral card shows its neutral relation");
 
   /* The dossier carries the same standing and the actions. */
   standing(id, "war", -20);

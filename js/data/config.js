@@ -522,16 +522,17 @@ const CONFIG = {
     allyDefense: true
   },
 
-  /* Commerce and treaties. A trade is struck in a power's dossier: energy or
-     minerals go out, research or influence comes back. The power prices its
-     own goods from a base price and an archetype appetite, then asks a margin
-     on top that shrinks as its goodwill grows, so a friend trades near cost
-     and a stranger never trades at a profit for the player. A trade is
-     instant — the quote on the sheet is the answer — because a price is a
-     fact, not a question. Treaties are offers, like a ceasefire: a
-     non-aggression pact keeps the war from coming back for napTurns, a
-     research agreement adds researchBonus to the empire's research for
-     researchTurns, and a power's star charts can be bought once. */
+  /* Commerce and treaties. A trade is a standing agreement: energy and
+     minerals are the only goods on the table, in either direction, and the
+     quote on the sheet is the answer at signing. The first shipment waits for
+     the next end turn, then repeats until either side cancels. Both goods are
+     sector-locked, so each leg has a source and destination route on both
+     sides; the player edits theirs and the AI chooses its own. The power
+     prices its goods from a base price and an archetype appetite, then asks a
+     margin that goodwill walks down. Treaties are offers, like a ceasefire: a
+     non-aggression pact keeps the war from coming back for napTurns, a research
+     agreement adds researchBonus to the empire's research for researchTurns,
+     and a power's star charts are sold sector by sector for a high price in ore. */
   exchange: {
     enabled: true,
     /* Value points per unit. War material is cheap; science and diplomatic
@@ -554,10 +555,15 @@ const CONFIG = {
        before it will trade with the player again. */
     maxAmount: 30,
     cooldown: 8,
+    /* Consecutive missed shipments a standing agreement tolerates before the
+       power cancels it. One missed turn is a route problem; three is a dead
+       contract. */
+    graceTurns: 3,
     /* Opinion below which a power will not trade at all. */
     minOpinion: -20,
-    /* A power's charts: bought once, paid in minerals. */
-    chartsCost: 15,
+    /* A power's charts: one sector at a time, paid in minerals. Deliberately
+       high: a charted sector is a whole pocket of the galaxy, not one world. */
+    chartsCostPerSector: 100,
     chartsMinOpinion: 0,
     /* A non-aggression pact binds both sides for this many turns. */
     napTurns: 20,

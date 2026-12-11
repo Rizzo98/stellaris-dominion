@@ -353,8 +353,14 @@ function endTurn() {
   applyResourceIncome("research", economy.income.research);
   applyResourceIncome("influence", economy.income.influence);
 
-  // 8. Trading centers ship after production. Transfers never take more than
-  //    the source holds; the recipient sees them on the next turn's bill.
+  // 8. Standing trade agreements settle first, from the production that just
+  //    landed. Their sector routes are specific, so an obligation draws only
+  //    on the sectors the player chose and pays into the ones the player
+  //    chose. A short route holds the whole shipment instead of half-paying it.
+  resolveTradeAgreements();
+
+  // 8b. Trading centers ship after production. Transfers never take more than
+  //     the source holds; the recipient sees them on the next turn's bill.
   resolveTradeTransfers();
 
   // Research is auto-invested in whichever project is active.

@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="css/galaxy.css">
 <link rel="stylesheet" href="css/nav.css">
 <link rel="stylesheet" href="css/planet.css">
+<link rel="stylesheet" href="css/empire.css">
 <link rel="stylesheet" href="css/sheets.css">
 <link rel="stylesheet" href="css/event.css">
 <link rel="stylesheet" href="css/screens.css">
@@ -250,24 +251,86 @@
     <section class="view hidden" id="view-empire">
       <div class="view-top">
         <div class="view-title">
-          <span class="kicker">IMPERIAL LEDGER</span>
+          <span class="kicker">IMPERIAL CHANCELLERY</span>
           <h2>Empire</h2>
         </div>
         <div class="view-badge" id="empire-colony-badge">1 COLONY</div>
       </div>
-      <div class="empire-totals" id="empire-totals"></div>
-      <div class="empire-meta-row" id="empire-meta"></div>
-      <div class="empire-military" id="empire-military"></div>
-      <div class="empire-section-label">SECTOR ECONOMY · ⚡⛏ LOCAL · 🔬🏛 EMPIRE-WIDE</div>
-      <div class="sector-ledger-list" id="empire-sector-ledger"></div>
-      <div class="empire-section-label" id="empire-envoy-label" hidden>ENVOYS · DIPLOMACY</div>
-      <div class="envoy-inbox" id="empire-envoy-inbox"></div>
-      <div class="empire-section-label">RIVAL POWERS</div>
-      <div class="empire-rival-list" id="empire-rival-list"></div>
-      <div class="empire-section-label">MILITARY LOG</div>
-      <div class="military-log" id="empire-military-log"></div>
-      <div class="empire-section-label">COLONIZED WORLDS</div>
-      <div class="empire-list" id="empire-list"></div>
+
+      <div class="empire-tabs" id="empire-tabs" role="tablist" aria-label="Empire sections">
+        <button type="button" class="empire-tab active" data-empire-tab="empire" role="tab" aria-selected="true">
+          <span class="empire-tab-glyph" aria-hidden="true">✦</span>
+          <span class="empire-tab-label">MY EMPIRE</span>
+          <span class="empire-tab-meta" id="empire-tab-meta-home">1 COLONY</span>
+        </button>
+        <button type="button" class="empire-tab" data-empire-tab="rivals" role="tab" aria-selected="false">
+          <span class="empire-tab-glyph" aria-hidden="true">⚔</span>
+          <span class="empire-tab-label">RIVALS</span>
+          <span class="empire-tab-meta" id="empire-tab-meta-rivals">0 MET</span>
+          <span class="empire-tab-alert hidden" id="empire-tab-alert" aria-label="Pending offers">0</span>
+        </button>
+        <button type="button" class="empire-tab" data-empire-tab="trade" role="tab" aria-selected="false">
+          <span class="empire-tab-glyph" aria-hidden="true">⚖</span>
+          <span class="empire-tab-label">TRADE</span>
+          <span class="empire-tab-meta" id="empire-tab-meta-trade">NO CONTACTS</span>
+        </button>
+      </div>
+
+      <div class="empire-panel" id="empire-panel-home" role="tabpanel" aria-label="My empire">
+        <div class="empire-hero" id="empire-hero"></div>
+        <div class="empire-totals" id="empire-totals"></div>
+        <div class="empire-stat-grid" id="empire-stat-grid"></div>
+        <div class="empire-meta-row" id="empire-meta"></div>
+
+        <div class="empire-section-head">
+          <span class="empire-section-label">COLONIZED WORLDS</span>
+          <span class="empire-section-count" id="empire-colony-count"></span>
+        </div>
+        <div class="empire-list" id="empire-list"></div>
+
+        <div class="empire-section-head">
+          <span class="empire-section-label">SECTOR ECONOMY</span>
+          <span class="empire-section-count">⚡⛏ LOCAL · 🔬🏛 EMPIRE-WIDE</span>
+        </div>
+        <div class="sector-ledger-list" id="empire-sector-ledger"></div>
+
+        <div class="empire-section-head">
+          <span class="empire-section-label">MILITARY COMMAND</span>
+          <span class="empire-section-count" id="empire-military-count"></span>
+        </div>
+        <div class="empire-military" id="empire-military"></div>
+
+        <details class="empire-fold">
+          <summary><span>DISPATCH LOG</span><span class="empire-fold-hint">patrols · battles · raids</span></summary>
+          <div class="military-log" id="empire-military-log"></div>
+        </details>
+      </div>
+
+      <div class="empire-panel hidden" id="empire-panel-rivals" role="tabpanel" aria-label="Rival empires">
+        <div id="empire-rivals-summary"></div>
+        <div id="empire-envoy-section" class="empire-envoy-section hidden">
+          <div class="empire-section-head">
+            <span class="empire-section-label" id="empire-envoy-label">ENVOYS · DIPLOMACY</span>
+            <span class="empire-section-count" id="empire-envoy-count"></span>
+          </div>
+          <div class="envoy-inbox" id="empire-envoy-inbox"></div>
+        </div>
+
+        <div class="empire-section-head">
+          <span class="empire-section-label">POWERS</span>
+          <span class="empire-section-count">TAP ONE FOR ITS DOSSIER</span>
+        </div>
+        <div class="rival-filters" id="empire-rival-filters"></div>
+        <div class="empire-rival-list" id="empire-rival-list"></div>
+      </div>
+
+      <div class="empire-panel hidden" id="empire-panel-trade" role="tabpanel" aria-label="Trade">
+        <div class="trade-hero" id="empire-trade-summary"></div>
+        <div id="empire-trade-body"></div>
+      </div>
+
+      <div class="empire-dossier hidden" id="empire-dossier"></div>
+      <div class="empire-debug hidden" id="empire-debug"></div>
     </section>
   </main>
 

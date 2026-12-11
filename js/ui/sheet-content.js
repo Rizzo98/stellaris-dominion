@@ -197,7 +197,9 @@ function exchangeRowHTML(empire, side, resource, amount) {
     sub = "you hold " + getPlayerStock(resource);
   } else {
     const unit = getExchangePrice(resource) * getEmpireAppetite(empire, resource) * getExchangeMargin(empire);
-    sub = formatExchangeValue(unit) + " per unit";
+    sub = (resource === "energy" || resource === "minerals")
+      ? "they hold " + getRivalTradeStock(empire, resource) + " · " + formatExchangeValue(unit) + " per unit"
+      : formatExchangeValue(unit) + " per unit";
   }
   return (
     '<div class="upkeep-row exchange-row">' +
@@ -230,7 +232,9 @@ function exchangeQuoteLine(quote) {
 }
 
 /* The barter table. The quote is the verdict, so the player sees whether the
-   deal closes — and by how much it misses — before committing to it. */
+   standing agreement closes — and by how much it misses — before signing it.
+   The first shipment waits for the next end turn; the route is set in the
+   EMPIRE tab. */
 function exchangeSectionHTML(empire) {
   const parts = [];
   parts.push('<div class="sheet-section"><h3>EXCHANGE</h3>');
@@ -239,103 +243,53 @@ function exchangeSectionHTML(empire) {
     parts.push("</div>");
     return parts.join("");
   }
+  const active = getActiveTradeAgreements(empire.id);
+  active.forEach(function (trade) {
+    parts.push(breakdownRow("Standing trade", "RUNNING", {
+      amountClass: "text-good",
+      sub: getTradeAgreementTermsLabel(trade) + " / turn · manage the route in EMPIRE → TRADE"
+    }));
+  });
   const blocker = getTradeBlocker(empire);
   if (blocker) {
-    parts.push(breakdownRow("Trade", "CLOSED", { sub: blocker.charAt(0).toUpperCase() + blocker.slice(1) + "." }));
+    parts.push(breakdownRow("New agreement", "CLOSED", { sub: blocker.charAt(0).toUpperCase() + blocker.slice(1) + "." }));
     parts.push("</div>");
     return parts.join("");
   }
   const draft = getTradeDraft();
-  parts.push('<span class="exchange-label">YOU GIVE</span>');
+  parts.push('<span class="exchange-label">YOU GIVE · PER TURN</span>');
   EXCHANGE_GIVE.forEach(function (resource) {
     parts.push(exchangeRowHTML(empire, "give", resource, draft.give[resource] || 0));
   });
-  parts.push('<span class="exchange-label">YOU RECEIVE</span>');
+  parts.push('<span class="exchange-label">YOU RECEIVE · PER TURN</span>');
   EXCHANGE_WANT.forEach(function (resource) {
     parts.push(exchangeRowHTML(empire, "want", resource, draft.want[resource] || 0));
   });
   const quote = getExchangeQuote(empire, draft.give, draft.want);
+  const quoteLabel = quote.ok ? "THEY ACCEPT" : quote.stockShort ? "STOCK SHORT" : "THEY REFUSE";
   parts.push(
-    '<div class="exchange-quote' + (quote.ok ? " ok" : "") + '">' +
-      "<b>" + (quote.ok ? "THEY ACCEPT" : "THEY REFUSE") + "</b>" +
+    '<div class="exchange-quote' + (quote.ok ? " ok" : quote.stockShort ? " stock" : "") + '">' +
+      "<b>" + quoteLabel + "</b>" +
       "<span>" + exchangeQuoteLine(quote) + "</span>" +
     "</div>"
   );
   parts.push(
     '<div class="sheet-action-row">' +
       '<button class="primary-btn" type="button" data-exchange-submit="1"' +
-        (quote.ok ? "" : " disabled") + ">EXCHANGE</button>" +
-    "</div>"
+        (quote.ok ? "" : " disabled") + ">SIGN TRADE</button>" +
+    "</div>" +
+    '<p class="exchange-note">Runs every turn until either side cancels. The first shipment waits for the next end turn; set the sector route in EMPIRE → TRADE.</p>'
   );
   parts.push("</div>");
   return parts.join("");
 }
 
-/* Paper the player can sign. Each treaty names the goodwill it needs, the
-   turns it has left, and the one button that signs or tears it up; the star
-   charts are a purchase rather than a pact, so they sit at the bottom. */
+/* The shared treaty block. The chancellery owns the markup and the chart
+   preview hook, so the rival sheet and the trade desk read the same simple
+   rows instead of growing two vocabularies. */
 function treatiesSectionHTML(empire, relation) {
-  const parts = [];
-  parts.push('<div class="sheet-section"><h3>TREATIES</h3>');
-  if (!isExchangeEnabled()) {
-    parts.push(breakdownRow("Treaties", "SWITCHED OFF", { sub: exchangeOffReason() }));
-    parts.push("</div>");
-    return parts.join("");
-  }
-  if (relation.stance === "war") {
-    parts.push(breakdownRow("Treaties", "NO PAPER", {
-      sub: "Nothing is signed across a war: make peace first."
-    }));
-    parts.push("</div>");
-    return parts.join("");
-  }
-  const pending = getPendingOfferBetween("player", empire.id);
-  const actions = [];
-  ["nap", "research"].forEach(function (kind) {
-    const pact = getEmpirePact(empire, kind);
-    const label = getPactLabel(kind);
-    if (pact) {
-      parts.push(breakdownRow(label, "HOLDS · " + getPactTurnsLeft(empire, kind) + " turns", {
-        amountClass: "text-good",
-        sub: "Signed turn " + pact.sinceTurn + " · lapses after turn " + pact.untilTurn
-      }));
-      actions.push(
-        '<button class="secondary-btn danger" type="button" data-pact="' + kind + ":" + empire.id + '">BREAK ' +
-          (kind === "nap" ? "PACT" : "AGREEMENT") + "</button>"
-      );
-      return;
-    }
-    const need = getPactOpinionThreshold(empire, kind);
-    const blocker = getPactBlocker(empire, kind);
-    parts.push(breakdownRow(label, "needs " + need, {
-      amountClass: relation.opinion >= need ? "text-good" : "",
-      sub: pending ? "An offer is already on the table." : (blocker ? blocker.charAt(0).toUpperCase() + blocker.slice(1) + "." : "This power would sign today.")
-    }));
-    actions.push(
-      '<button class="primary-btn" type="button" data-pact="' + kind + ":" + empire.id + '"' +
-        (blocker || pending ? " disabled" : "") + ">PROPOSE " +
-        (kind === "nap" ? "PACT" : "AGREEMENT") + "</button>"
-    );
-  });
-  if (hasEmpireCharts(empire)) {
-    const record = getEmpirePacts(empire);
-    parts.push(breakdownRow("Star charts", "HELD", {
-      amountClass: "text-good",
-      sub: "Bought on turn " + record.chartsTurn + " · its home sector stays on your map"
-    }));
-  } else {
-    const blocker = getChartsBlocker(empire);
-    parts.push(breakdownRow("Star charts", getChartsCost() + " ⛏", {
-      sub: blocker ? blocker.charAt(0).toUpperCase() + blocker.slice(1) + "." : "Its whole home sector, charted for good."
-    }));
-    actions.push(
-      '<button class="secondary-btn" type="button" data-charts="' + empire.id + '"' +
-        (blocker ? " disabled" : "") + ">BUY CHARTS</button>"
-    );
-  }
-  if (actions.length) parts.push('<div class="sheet-action-row">' + actions.join("") + "</div>");
-  parts.push("</div>");
-  return parts.join("");
+  if (typeof empireTreatiesHTML === "function") return empireTreatiesHTML(empire, relation);
+  return "";
 }
 
 /* Rival dossier. Opened from the empire tab or from a rival system. */

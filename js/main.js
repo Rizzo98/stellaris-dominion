@@ -192,8 +192,107 @@ function bindEvents() {
     openResearchQueueSheet();
   });
 
-  // Empire tab: rival dossiers, the envoy inbox and the planet list.
+  // Empire tab: sections, the rival dossier, the trade desk and diplomacy.
   function handleEmpireClick(event) {
+    const tabButton = event.target.closest("[data-empire-tab]");
+    if (tabButton) {
+      changeEmpireTab(tabButton.getAttribute("data-empire-tab"));
+      return;
+    }
+    const filterButton = event.target.closest("[data-empire-filter]");
+    if (filterButton) {
+      setEmpireRivalFilter(filterButton.getAttribute("data-empire-filter"));
+      return;
+    }
+    const backButton = event.target.closest("[data-empire-back]");
+    if (backButton) {
+      closeEmpireDossier();
+      return;
+    }
+    const debugButton = event.target.closest("[data-empire-debug]");
+    if (debugButton) {
+      openEmpireTelemetry();
+      return;
+    }
+    const debugBackButton = event.target.closest("[data-empire-debug-back]");
+    if (debugBackButton) {
+      closeEmpireTelemetry();
+      return;
+    }
+    const tradeOpenButton = event.target.closest("[data-empire-trade-open]");
+    if (tradeOpenButton) {
+      openEmpireTradeDesk(tradeOpenButton.getAttribute("data-empire-trade-open"));
+      return;
+    }
+    const tradeManageButton = event.target.closest("[data-empire-trade-manage]");
+    if (tradeManageButton) {
+      openEmpireTradeRoute(tradeManageButton.getAttribute("data-empire-trade-manage"));
+      return;
+    }
+    const tradeRouteClose = event.target.closest("[data-empire-trade-route-close]");
+    if (tradeRouteClose) {
+      closeEmpireTradeRoute();
+      return;
+    }
+    const tradeSectorButton = event.target.closest("[data-empire-trade-sector]");
+    if (tradeSectorButton) {
+      toggleEmpireTradeRouteSector(tradeSectorButton.getAttribute("data-empire-trade-sector"));
+      return;
+    }
+    const tradeCancelAbort = event.target.closest("[data-empire-trade-cancel-abort]");
+    if (tradeCancelAbort) {
+      abortEmpireTradeCancel();
+      return;
+    }
+    const tradeCancelConfirm = event.target.closest("[data-empire-trade-cancel-confirm]");
+    if (tradeCancelConfirm) {
+      confirmEmpireTradeCancel(tradeCancelConfirm.getAttribute("data-empire-trade-cancel-confirm"));
+      return;
+    }
+    const tradeCancelButton = event.target.closest("[data-empire-trade-cancel]");
+    if (tradeCancelButton) {
+      requestEmpireTradeCancel(tradeCancelButton.getAttribute("data-empire-trade-cancel"));
+      return;
+    }
+    const tradeSelectButton = event.target.closest("[data-empire-trade-select]");
+    if (tradeSelectButton) {
+      selectEmpireTradePartner(tradeSelectButton.getAttribute("data-empire-trade-select"));
+      return;
+    }
+    const tradeStepButton = event.target.closest("[data-empire-trade-step]");
+    if (tradeStepButton) {
+      const spec = String(tradeStepButton.getAttribute("data-empire-trade-step") || "");
+      const bits = spec.split(":");
+      if (bits.length === 3) {
+        adjustEmpireTabTradeDraft(bits[0], bits[1], Number(bits[2]));
+        repaintEmpireTab();
+        const scope = state.ui.empireDetail ? els.empireDossier : els.empirePanelTrade;
+        const next = scope && scope.querySelector
+          ? scope.querySelector('[data-empire-trade-step="' + spec + '"]')
+          : null;
+        if (next && !next.disabled && typeof next.focus === "function") {
+          try {
+            next.focus({ preventScroll: true });
+          } catch (error) {
+            next.focus();
+          }
+        }
+      }
+      return;
+    }
+    const tradeSubmitButton = event.target.closest("[data-empire-trade-submit]");
+    if (tradeSubmitButton) {
+      submitEmpireTrade(tradeSubmitButton.getAttribute("data-empire-trade-submit"));
+      return;
+    }
+    const dossierButton = event.target.closest("[data-empire-dossier]");
+    if (dossierButton) {
+      const returnTab = state.ui.empireDetail
+        ? state.ui.empireDetail.returnTab
+        : state.ui.empireTab;
+      openEmpireDossier(dossierButton.getAttribute("data-empire-dossier"), { returnTab: returnTab });
+      return;
+    }
     const rivalButton = event.target.closest("[data-rival-sheet]");
     if (rivalButton) {
       openRivalSheet(rivalButton.getAttribute("data-rival-sheet"));
@@ -205,13 +304,66 @@ function bindEvents() {
       playerAnswerOffer(bits[0], bits[1] === "accept");
       return;
     }
+    const diploAction = event.target.closest("[data-diplo-action]");
+    if (diploAction) {
+      const bits = diploAction.getAttribute("data-diplo-action").split(":");
+      const target = bits.slice(1).join(":");
+      if (bits[0] === "peace") playerOfferDiplomacy(target, "peace");
+      else if (bits[0] === "alliance") playerOfferDiplomacy(target, "alliance");
+      else if (bits[0] === "break") playerBreakAlliance(target);
+      else if (bits[0] === "withdraw") playerWithdrawOffer(target);
+      return;
+    }
+    const pactButton = event.target.closest("[data-pact]");
+    if (pactButton) {
+      const bits = String(pactButton.getAttribute("data-pact")).split(":");
+      playerPactAction(bits[1], bits[0]);
+      return;
+    }
+    const chartsButton = event.target.closest("[data-charts]");
+    if (chartsButton) {
+      openEmpireChartPreview(chartsButton.getAttribute("data-charts"));
+      return;
+    }
+    const chartSector = event.target.closest("[data-chart-sector]");
+    if (chartSector) {
+      toggleEmpireChartSector(chartSector.getAttribute("data-chart-sector"));
+      return;
+    }
+    const chartSelectAll = event.target.closest("[data-chart-select-all]");
+    if (chartSelectAll) {
+      selectAllEmpireChartSectors();
+      return;
+    }
+    const chartClear = event.target.closest("[data-chart-clear]");
+    if (chartClear) {
+      clearEmpireChartSectors();
+      return;
+    }
+    const chartsBuy = event.target.closest("[data-empire-charts-buy]");
+    if (chartsBuy) {
+      confirmEmpireChartPurchase();
+      return;
+    }
+    const chartsClose = event.target.closest("[data-empire-charts-close]");
+    if (chartsClose) {
+      closeEmpireChartPreview();
+      return;
+    }
     const button = event.target.closest("[data-open-system]");
     if (!button) return;
     openPlanet(button.getAttribute("data-open-system"));
   }
-  els.empireList.addEventListener("click", handleEmpireClick);
-  if (els.empireEnvoyInbox) els.empireEnvoyInbox.addEventListener("click", handleEmpireClick);
-  if (els.empireRivalList) els.empireRivalList.addEventListener("click", handleEmpireClick);
+  if (els.empireView) {
+    els.empireView.addEventListener("click", handleEmpireClick);
+    els.empireView.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      const node = event.target.closest("[data-chart-sector]");
+      if (!node) return;
+      event.preventDefault();
+      toggleEmpireChartSector(node.getAttribute("data-chart-sector"));
+    });
+  }
 
   // Hex tabs and planet/fleet actions.
   byId("planet-back").addEventListener("click", closePlanet);
@@ -458,7 +610,7 @@ function bindEvents() {
     }
     const chartsButton = event.target.closest("[data-charts]");
     if (chartsButton) {
-      playerBuyCharts(chartsButton.getAttribute("data-charts"));
+      openEmpireChartPreview(chartsButton.getAttribute("data-charts"));
       return;
     }
     /* The barter table: a stepper repaints the quote in place, and EXCHANGE
@@ -743,6 +895,23 @@ function bindEvents() {
     }
     if (state.ui.gateJump) {
       cancelGateJumpMap();
+      return;
+    }
+    if (state.ui.activeTab === "empire" && state.ui.empireDetail) {
+      if (state.ui.empireDetail.page === "debug") closeEmpireTelemetry();
+      else closeEmpireDossier();
+      return;
+    }
+    if (state.ui.activeTab === "empire" && state.ui.empireTrade && state.ui.empireTrade.chartPreviewId) {
+      closeEmpireChartPreview();
+      return;
+    }
+    if (state.ui.activeTab === "empire" && state.ui.empireTrade && state.ui.empireTrade.confirmCancel) {
+      abortEmpireTradeCancel();
+      return;
+    }
+    if (state.ui.activeTab === "empire" && state.ui.empireTrade && state.ui.empireTrade.manageId) {
+      closeEmpireTradeRoute();
       return;
     }
     if (state.ui.sheet) closeSheet();

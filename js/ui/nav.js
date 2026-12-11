@@ -52,6 +52,12 @@ function renderNav() {
 function changeTab(tab) {
   if (state.phase !== "actions") return;
   if (["map", "tech", "empire"].indexOf(tab) === -1) return;
+  /* Tapping EMPIRE while a rival dossier or its telemetry is open is the
+     quickest way home: close the dossier and show the registry. */
+  if (tab === "empire" && state.ui.activeTab === "empire" && state.ui.empireDetail) {
+    if (typeof closeEmpireDossier === "function") closeEmpireDossier();
+    return;
+  }
   if (state.ui.move && tab !== "map") {
     state.ui.move = null;
     renderMap();
@@ -63,8 +69,28 @@ function changeTab(tab) {
     clearGateJumpMode();
     renderGalaxy();
   }
+  /* A dossier belongs to the tab, not to the run: leaving the empire tab
+     drops it so the next visit opens on the registry again. The same holds
+     for an open route editor and its cancel confirmation. */
+  if (state.ui.activeTab === "empire" && tab !== "empire") {
+    let dirty = false;
+    if (state.ui.empireDetail) {
+      state.ui.empireDetail = null;
+      dirty = true;
+    }
+    if (state.ui.empireTrade && (state.ui.empireTrade.manageId || state.ui.empireTrade.confirmCancel ||
+        state.ui.empireTrade.chartPreviewId)) {
+      state.ui.empireTrade.manageId = null;
+      state.ui.empireTrade.confirmCancel = null;
+      state.ui.empireTrade.chartPreviewId = null;
+      state.ui.empireTrade.chartSelection = [];
+      dirty = true;
+    }
+    if (dirty && typeof renderEmpireView === "function") renderEmpireView();
+  }
   state.ui.activeTab = tab;
   els.main.scrollTop = 0;
   renderNav();
+  if (tab === "empire" && typeof renderEmpireView === "function") renderEmpireView();
   if (tab === "map" && state.ui.mapMode === "galaxy") scrollGalaxyToCurrentSector();
 }

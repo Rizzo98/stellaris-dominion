@@ -427,6 +427,7 @@ includes(html, 'data-debug-path="diplomacy.allyMinOpinion"', "the military tab e
 includes(html, 'data-debug-path="diplomacy.offerTurns"', "the military tab exposes the offer lifespan");
 includes(html, "Trade & treaties", "the military tab reports the trade rules");
 includes(html, 'data-debug-path="exchange.margin"', "the military tab exposes the trade margin");
+includes(html, 'data-debug-path="exchange.chartsCostPerSector"', "the military tab exposes the per-sector chart price");
 includes(html, 'data-debug-path="exchange.napTurns"', "the military tab exposes the pact length");
 includes(html, 'data-debug-path="exchange.price.research"', "the military tab exposes the price list");
 includes(html, 'data-debug-path="war.redeclareChance"', "the military tab exposes the truce-breaking chance");

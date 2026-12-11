@@ -221,7 +221,11 @@ function rivalEconomyTick(empire) {
   const upkeep = getEmpireStrongholds(empire).filter(function (entry) {
     return !entry.structure.underConstruction;
   }).length;
-  empire.minerals = Math.max(0, empire.minerals + getEmpireIncome(empire) - upkeep);
+  const income = getEmpireIncome(empire);
+  empire.minerals = Math.max(0, empire.minerals + income - upkeep);
+  /* Energy is a tradeable reserve, not a second construction budget. A power
+     earns a fraction of its mineral income and never spends it on hulls. */
+  empire.energy = Math.max(0, Math.floor(Number(empire.energy) || 0) + Math.max(1, Math.floor(income / 2)));
 }
 
 /* ---------- lane routing ---------- */
@@ -1556,10 +1560,10 @@ function answerPlayerOffers(empire) {
   return answered;
 }
 
-/* A power short of war material asks the player for some and pays in the good
-   it is least attached to. The terms are built to clear its own margin, so a
-   threat the player can only take or leave: it is not a negotiation, it is an
-   offer at the asking price. */
+/* A power short of ore asks the player for some and pays in energy from its
+   own reserve. The terms are built to clear its margin, so it is an offer at
+   the asking price, not a negotiation. Only energy or minerals may move: the
+   power never pays in research or influence. */
 function buildRivalTradeOffer(empire) {
   if (!isExchangeEnabled() || !empire) return null;
   if (getTradeBlocker(empire)) return null;
@@ -1573,23 +1577,16 @@ function buildRivalTradeOffer(empire) {
   const cap = Math.max(1, Math.floor(cfg.maxAmount == null ? 30 : cfg.maxAmount));
   const margin = getExchangeMargin(empire);
   const oreUnit = getExchangePrice("minerals") * getEmpireAppetite(empire, "minerals");
-  if (!(oreUnit > 0)) return null;
-  /* It pays in the cheapest good it can: the one whose price per unit is
-     lowest after its own appetite. A power never offers the dearer one. */
-  const researchUnit = getExchangePrice("research") * getEmpireAppetite(empire, "research") * margin;
-  const influenceUnit = getExchangePrice("influence") * getEmpireAppetite(empire, "influence") * margin;
-  const want = researchUnit <= influenceUnit ? "research" : "influence";
-  const unit = Math.min(researchUnit, influenceUnit);
-  if (!(unit > 0)) return null;
-  /* Two units at the least: a single crate is not worth an envoy. The ask grows
-     to cover them, up to the per-deal cap. */
-  const ask = clamp(Math.max(Math.ceil(income * 2), Math.ceil((2 * unit) / oreUnit)), 1, cap);
+  const energyUnit = getExchangePrice("energy") * getEmpireAppetite(empire, "energy") * margin;
+  if (!(oreUnit > 0) || !(energyUnit > 0)) return null;
+  /* Two energy at the least: a single crate is not worth an envoy. The ask
+     grows to cover them, up to the per-deal cap. */
+  const ask = clamp(Math.max(Math.ceil(income * 2), Math.ceil((2 * energyUnit) / oreUnit)), 1, cap);
   if (getPlayerStock("minerals") < ask) return null;
-  const pay = Math.min(cap, Math.floor((oreUnit * ask) / unit + 1e-9));
+  const pay = Math.min(cap, Math.floor((oreUnit * ask) / energyUnit + 1e-9));
   if (pay < 2) return null;
-  const terms = { give: { minerals: ask }, want: {} };
-  terms.want[want] = pay;
-  return terms;
+  if (getRivalTradeStock(empire, "energy") < pay) return null;
+  return { give: { minerals: ask }, want: { energy: pay } };
 }
 
 /* A power with something to propose sends an envoy. The offer is a question
@@ -1636,8 +1633,8 @@ function maybeOfferPlayer(empire) {
         kind = "research";
       }
     }
-    /* No paper left to offer: a power short of material buys some and pays in
-       the good it is least attached to. */
+    /* No paper left to offer: a power short of ore buys some and pays in
+       energy from its own reserve. */
     if (!kind && trade) {
       kind = "trade";
       terms = trade;

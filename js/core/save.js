@@ -71,6 +71,11 @@ function cloneSaveState(source) {
   ui.selectedHex = null;
   ui.selectedSystem = null;
   ui.selectedTab = "world";
+  /* The rival dossier and its barter draft are open-screen state: a restored
+     run should not reopen on a power's telemetry with a half-built table. The
+     open empire section and its filter are preferences and stay saved. */
+  ui.empireDetail = null;
+  ui.empireTrade = null;
   return game;
 }
 
@@ -459,10 +464,12 @@ function normalizeSavedEmpires(game) {
     }
     if (!Array.isArray(empire.systems)) empire.systems = [];
     if (!empire.stats || typeof empire.stats !== "object") empire.stats = {};
-    ["battles", "kills", "losses", "raids", "shipsBuilt", "coloniesFounded",
+    ["battles", "kills", "losses", "raids", "trades", "shipsBuilt", "coloniesFounded",
       "coloniesCaptured", "coloniesLost"].forEach(function (key) {
       if (typeof empire.stats[key] !== "number" || !isFinite(empire.stats[key])) empire.stats[key] = 0;
     });
+    const rivalEnergy = Number(empire.energy);
+    empire.energy = isFinite(rivalEnergy) && rivalEnergy > 0 ? Math.floor(rivalEnergy) : 0;
     if (typeof empire.active !== "boolean") empire.active = true;
     if (typeof empire.shipSerial !== "number" || !isFinite(empire.shipSerial)) empire.shipSerial = 0;
     /* The colony list is reconciled with actual ownership, so a captured or
@@ -558,11 +565,16 @@ function normalizeSavedDiplomacy(game) {
 
 /* Treaties added with the trade pass. A pact is a pair of dates, so a record
    that does not hold two turns is dropped rather than trusted; a chart
-   purchase or a trade cooldown that is not a turn is forgotten. Nothing here
-   looks a power up: while a save is being restored the live state is still the
-   previous run's. */
+   purchase or a trade cooldown that is not a turn is forgotten. The per-sector
+   chart list is filtered against the map in this save, so a renamed or removed
+   sector never becomes a phantom purchase. Nothing here looks a power up: while
+   a save is being restored the live state is still the previous run's. */
 function normalizeSavedPacts(game) {
   const pacts = {};
+  const sectorIds = {};
+  (game.galaxy && game.galaxy.sectors ? game.galaxy.sectors : []).forEach(function (sector) {
+    if (sector && typeof sector.id === "string") sectorIds[sector.id] = true;
+  });
   const raw = game.pacts && typeof game.pacts === "object" && !Array.isArray(game.pacts) ? game.pacts : {};
   Object.keys(raw).forEach(function (id) {
     if (typeof id !== "string" || !id) return;
@@ -582,11 +594,106 @@ function normalizeSavedPacts(game) {
     });
     const charts = Number(record.chartsTurn);
     if (isFinite(charts) && charts > 0) clean.chartsTurn = Math.floor(charts);
+    if (Array.isArray(record.chartsSectors)) {
+      const sectors = [];
+      record.chartsSectors.forEach(function (sectorId) {
+        if (typeof sectorId !== "string" || !sectorIds[sectorId]) return;
+        if (sectors.indexOf(sectorId) === -1) sectors.push(sectorId);
+      });
+      if (sectors.length) clean.chartsSectors = sectors;
+    }
     const lastTrade = Number(record.lastTradeTurn);
     if (isFinite(lastTrade) && lastTrade > 0) clean.lastTradeTurn = Math.floor(lastTrade);
     if (Object.keys(clean).length) pacts[id] = clean;
   });
   game.pacts = pacts;
+}
+
+/* Standing trade agreements added with the sector-routing pass. Terms are
+   re-sanitised because a save can hold a fraction, an unknown good or a
+   route into a sector that no longer exists. An active agreement with no
+   readable terms is dropped rather than shipped into nowhere; ended records
+   stay only as a short history. */
+function normalizeSavedTradeRoutes(raw, sectorIds) {
+  const routes = { player: { from: {}, to: {} }, rival: { from: {}, to: {} } };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return routes;
+  ["player", "rival"].forEach(function (side) {
+    const sourceSide = raw[side];
+    if (!sourceSide || typeof sourceSide !== "object" || Array.isArray(sourceSide)) return;
+    ["from", "to"].forEach(function (direction) {
+      const sourceMap = sourceSide[direction];
+      if (!sourceMap || typeof sourceMap !== "object" || Array.isArray(sourceMap)) return;
+      EXCHANGE_SECTOR_RESOURCES.forEach(function (resource) {
+        const list = sourceMap[resource];
+        if (!Array.isArray(list)) return;
+        const clean = [];
+        list.forEach(function (id) {
+          if (typeof id !== "string" || !sectorIds[id]) return;
+          if (clean.indexOf(id) === -1) clean.push(id);
+        });
+        routes[side][direction][resource] = clean;
+      });
+    });
+  });
+  return routes;
+}
+
+function normalizeSavedTrades(game) {
+  const empireIds = {};
+  (game.empires || []).forEach(function (empire) {
+    if (empire && typeof empire.id === "string") empireIds[empire.id] = true;
+  });
+  const sectorIds = {};
+  (game.galaxy.sectors || []).forEach(function (sector) {
+    if (sector && typeof sector.id === "string") sectorIds[sector.id] = true;
+  });
+  const source = Array.isArray(game.trades) ? game.trades : [];
+  const trades = [];
+  const ids = {};
+  source.forEach(function (raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+    if (typeof raw.id !== "string" || !raw.id || ids[raw.id]) return;
+    if (typeof raw.empireId !== "string" || !empireIds[raw.empireId]) return;
+    const terms = sanitizeTradeTerms(raw.give, raw.want);
+    if (!terms) return;
+    ids[raw.id] = true;
+    const status = raw.status === "ended" ? "ended" : "active";
+    const since = Number(raw.sinceTurn);
+    const ended = Number(raw.endedTurn);
+    const last = Number(raw.lastSettledTurn);
+    const short = Number(raw.shortTurns);
+    const settlements = Number(raw.settlements);
+    const trade = {
+      id: raw.id,
+      empireId: raw.empireId,
+      give: terms.give,
+      want: terms.want,
+      status: status,
+      sinceTurn: isFinite(since) && since > 0 ? Math.floor(since) : 1,
+      lastSettledTurn: isFinite(last) && last > 0 ? Math.floor(last) : null,
+      lastResult: ["pending", "paid", "short", "ended"].indexOf(raw.lastResult) === -1
+        ? (status === "ended" ? "ended" : "pending")
+        : raw.lastResult,
+      lastSummary: typeof raw.lastSummary === "string" ? raw.lastSummary.slice(0, 160) : "",
+      shortTurns: isFinite(short) && short > 0 ? Math.floor(short) : 0,
+      settlements: isFinite(settlements) && settlements > 0 ? Math.floor(settlements) : 0,
+      endedTurn: status === "ended" && isFinite(ended) && ended > 0 ? Math.floor(ended) : null,
+      endReason: typeof raw.endReason === "string" ? raw.endReason.slice(0, 160) : "",
+      routes: normalizeSavedTradeRoutes(raw.routes, sectorIds)
+    };
+    trades.push(trade);
+  });
+  /* Keep the live agreements and only the newest slice of ended history. */
+  const active = trades.filter(function (trade) { return trade.status === "active"; });
+  const ended = trades.filter(function (trade) { return trade.status === "ended"; });
+  const keptEnded = ended.slice(Math.max(0, ended.length - TRADE_HISTORY_LIMIT));
+  game.trades = active.concat(keptEnded);
+  let serial = 0;
+  game.trades.forEach(function (trade) {
+    const match = /^trade-(\d+)$/.exec(trade.id);
+    if (match) serial = Math.max(serial, Number(match[1]));
+  });
+  game.tradeSerial = serial;
 }
 
 /* Defaults cover a save made before a field existed. The values are chosen
@@ -616,6 +723,7 @@ function normalizeRestoredState(game) {
   game.runId = typeof game.runId === "number" ? game.runId : 1;
   normalizeSavedDiplomacy(game);
   normalizeSavedPacts(game);
+  normalizeSavedTrades(game);
   game.ethic = ETHICS[game.ethic] ? game.ethic : null;
   game.stability = typeof game.stability === "number" ? game.stability : CONFIG.stability.start;
   game.stats = Object.assign({ anomaliesFound: 0, anomaliesSurveyed: 0, surveysStarted: 0 }, game.stats || {});
@@ -656,6 +764,10 @@ function normalizeRestoredState(game) {
     activeTab: "map",
     mapMode: "galaxy",
     techCategory: "building",
+    empireTab: "empire",
+    empireFilter: "all",
+    empireDetail: null,
+    empireTrade: null,
     activeSector: home ? home.id : null,
     selectedHex: null,
     selectedSystem: null,
@@ -676,6 +788,10 @@ function normalizeRestoredState(game) {
   if (!TECH_CATEGORIES.some(function (category) { return category.id === ui.techCategory; })) {
     ui.techCategory = TECH_CATEGORIES[0].id;
   }
+  if (["empire", "rivals", "trade"].indexOf(ui.empireTab) === -1) ui.empireTab = "empire";
+  if (["all", "hostile", "neutral", "friendly"].indexOf(ui.empireFilter) === -1) ui.empireFilter = "all";
+  ui.empireDetail = null;
+  ui.empireTrade = null;
   ui.mapLayers = Object.assign({ charted: false, patrol: true, landing: true }, ui.mapLayers || {});
   ui.galaxyLayers = Object.assign({ trade: false }, ui.galaxyLayers || {});
   const regionView = ui.populationRegionView && typeof ui.populationRegionView === "object"
@@ -695,6 +811,8 @@ function normalizeRestoredState(game) {
   ui.selectedHex = null;
   ui.selectedSystem = null;
   ui.selectedTab = "world";
+  ui.empireDetail = null;
+  ui.empireTrade = null;
   game.ui = ui;
 
   return game;

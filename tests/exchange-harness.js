@@ -131,6 +131,7 @@ function run(code) {
 
 function reset() {
   run("state = createInitialState(null); state.phase = 'actions'; state.ethic = 'militarist';");
+  run("state.empires.forEach(function (e) { e.energy = 80; });");
   resetConfig();
 }
 
@@ -152,7 +153,7 @@ function resetConfig() {
     "  x.maxAmount = 30;" +
     "  x.cooldown = 8;" +
     "  x.minOpinion = -20;" +
-    "  x.chartsCost = 15;" +
+    "  x.chartsCostPerSector = 100;" +
     "  x.chartsMinOpinion = 0;" +
     "  x.napTurns = 20;" +
     "  x.napMinOpinion = 10;" +
@@ -297,13 +298,18 @@ function testQuote() {
   eq(run("sanitizeOfferTerms({ give: { minerals: 5 } })"), null, "a one-sided bundle is not terms");
   eq(run("sanitizeOfferTerms({ give: { minerals: 5 }, want: { gold: 2 } })"), null,
     "a bundle of an unknown good is not terms");
-  const clean = run("sanitizeOfferTerms({ give: { minerals: 5, energy: 3 }, want: { research: 2 } })");
+  eq(run("EXCHANGE_WANT.join(',')"), "energy,minerals", "only physical goods can be received");
+  const clean = run("sanitizeOfferTerms({ give: { minerals: 5, energy: 3 }, want: { energy: 2 } })");
   eq(clean.give.minerals, 5, "a readable bundle keeps what it was given");
   eq(clean.give.energy, 3, "both goods of a side survive");
-  eq(clean.want.research, 2, "the wanted good survives");
-  const capped = run("sanitizeOfferTerms({ give: { minerals: 900 }, want: { research: 900 } })");
+  eq(clean.want.energy, 2, "the wanted good survives");
+  eq(run("sanitizeOfferTerms({ give: { minerals: 5 }, want: { research: 1 } })"), null,
+    "research cannot be received in a trade");
+  eq(run("sanitizeOfferTerms({ give: { minerals: 5 }, want: { influence: 1 } })"), null,
+    "influence cannot be received in a trade");
+  const capped = run("sanitizeOfferTerms({ give: { minerals: 900 }, want: { energy: 900 } })");
   eq(capped.give.minerals, 30, "terms are capped at the per-deal maximum");
-  eq(capped.want.research, 30, "both sides are capped");
+  eq(capped.want.energy, 30, "both sides are capped");
 
   /* An empty table is not a refusal, it is a question not yet asked. */
   const empty = run("getExchangeQuote(getEmpire('" + id + "'), {}, {})");
@@ -312,25 +318,41 @@ function testQuote() {
   const oneSided = run("getExchangeQuote(getEmpire('" + id + "'), { minerals: 10 }, {})");
   eq(oneSided.reason, "set what you would receive", "and then for the receiving side");
 
-  /* 10 ore is worth 14 to a builder; 3 research costs it 5.25 each. */
-  const good = run("getExchangeQuote(getEmpire('" + id + "'), { minerals: 10 }, { research: 2 })");
+  /* 10 ore is worth 14 to a builder; energy costs it 0.9 per unit. */
+  const good = run("getExchangeQuote(getEmpire('" + id + "'), { minerals: 10 }, { energy: 2 })");
   eq(good.credit, 14, "ten ore is worth fourteen value points to a builder");
-  eq(good.ok, true, "two units of research close the deal");
+  eq(good.ok, true, "two units of energy close the deal");
   eq(run("formatExchangeValue(13.78125)"), "13.8", "a quote rounds to one decimal for the sheet");
 
-  const bad = run("getExchangeQuote(getEmpire('" + id + "'), { minerals: 10 }, { research: 4 })");
-  eq(bad.ok, false, "four units of research do not");
-  /* 4 research costs the builder 21 and the ore is worth 14, so seven value
-     points are missing: five more ore at 1.4 each. */
-  eq(bad.shortfallLabel, "5 more ⛏", "the quote names what would close it");
-  eq(bad.shortfall.minerals, 5, "and the amount per resource");
-  eq(bad.reason, "it wants 5 more ⛏", "the reason is the shortfall");
+  const bad = run("getExchangeQuote(getEmpire('" + id + "'), { minerals: 10 }, { energy: 12 })");
+  eq(bad.ok, false, "twelve energy do not");
+  /* 12 energy costs the builder 15.12 and the ore is worth 14, so 1.12 value
+     points are missing: one more ore at 1.4. */
+  eq(bad.shortfallLabel, "1 more ⛏", "the quote names what would close it");
+  eq(bad.shortfall.minerals, 1, "and the amount per resource");
+  eq(bad.reason, "it wants 1 more ⛏", "the reason is the shortfall");
 
   /* Energy is the other way to pay, and a marauder wants it more. */
   forceArchetype(0, "marauder");
-  const fuel = run("getExchangeQuote(getEmpire('" + id + "'), { energy: 10 }, { research: 2 })");
+  const fuel = run("getExchangeQuote(getEmpire('" + id + "'), { energy: 10 }, { minerals: 2 })");
   eq(fuel.credit, 14, "ten energy is worth fourteen to a marauder");
-  ok(fuel.ok, "and buys the same research");
+  ok(fuel.ok, "and buys two units of ore");
+
+  /* A green verdict also carries the cargo. A power that cannot spare the
+     energy must refuse at the quote, not after the player presses SIGN. */
+  run("getEmpire('" + id + "').energy = 1");
+  const reserveShort = run("getExchangeQuote(getEmpire('" + id + "'), { minerals: 10 }, { energy: 5 })");
+  eq(reserveShort.ok, false, "a deal it cannot physically pay is not accepted");
+  eq(reserveShort.stockShort, "rival", "the quote names the power's reserve");
+  eq(reserveShort.stockResource, "energy", "and the good it is short of");
+  eq(reserveShort.reason, "it cannot spare that much energy", "with the same words the old toast used");
+  run("getEmpire('" + id + "').energy = 5");
+  eq(run("getExchangeQuote(getEmpire('" + id + "'), { minerals: 10 }, { energy: 5 })").ok, true,
+    "exactly enough energy is enough");
+  const playerShort = run("getExchangeQuote(getEmpire('" + id + "'), { minerals: 20 }, { energy: 1 })");
+  eq(playerShort.ok, false, "a deal the player cannot pay is not accepted either");
+  eq(playerShort.stockShort, "player", "the quote names the player's purse");
+  eq(playerShort.reason, "you cannot cover that much minerals", "and says what is missing");
 
   /* A refuse is not a sale: the quote is the answer, so no offer is created. */
   eq(run("getDiplomacyOffers().length"), 0, "reading a quote never puts anything in the inbox");
@@ -360,15 +382,15 @@ function testBlockers() {
 
   /* The cooldown is per power and dated, so the sheet can say when it lifts. */
   giveMinerals(60);
-  eq(run("executeTrade(getEmpire('" + id + "'), { minerals: 10 }, { research: 2 }).ok"), true,
+  eq(run("executeTrade(getEmpire('" + id + "'), { minerals: 10 }, { energy: 2 }).ok"), true,
     "a first deal goes through");
-  eq(run("getTradeBlocker(getEmpire('" + id + "'))"), "it traded on turn 1 · ready again on turn 9",
+  eq(run("getTradeBlocker(getEmpire('" + id + "'))"), "it signed a trade on turn 1 · ready again on turn 9",
     "the cooldown names the turn the table reopens");
-  eq(run("executeTrade(getEmpire('" + id + "'), { minerals: 10 }, { research: 2 }).ok"), false,
+  eq(run("executeTrade(getEmpire('" + id + "'), { minerals: 10 }, { energy: 2 }).ok"), false,
     "a second deal in the same window is refused");
   run("state.turn = 9");
   eq(run("getTradeBlocker(getEmpire('" + id + "'))"), null, "the table reopens on the named turn");
-  eq(run("executeTrade(getEmpire('" + id + "'), { minerals: 10 }, { research: 2 }).ok"), true,
+  eq(run("executeTrade(getEmpire('" + id + "'), { minerals: 10 }, { energy: 2 }).ok"), true,
     "and the deal goes through again");
 }
 
@@ -420,40 +442,65 @@ function testTrade() {
   giveMinerals(50);
   const reserve = run("getEmpire('" + id + "').minerals");
 
-  const result = run("executeTrade(getEmpire('" + id + "'), { minerals: 10 }, { research: 3 })");
-  eq(result.ok, true, "a quoted deal executes");
-  eq(run("getPlayerStock('minerals')"), 55, "the ore leaves the purse");
-  eq(run("state.resources.research"), 3, "the research arrives");
+  const result = run("executeTrade(getEmpire('" + id + "'), { minerals: 10 }, { energy: 3 })");
+  eq(result.ok, true, "a quoted agreement signs");
+  eq(run("getPlayerStock('minerals')"), 65, "signing does not pay the first shipment");
+  eq(run("getPlayerStock('energy')"), 15, "and no energy arrives yet");
+  eq(run("getEmpire('" + id + "').minerals"), reserve,
+    "the power's reserve is untouched at signing");
+  eq(run("getEmpire('" + id + "').stats.trades"), 1, "the power counts the agreement");
+  const benefit = run("getTradeBenefit(getEmpire('" + id + "'), { minerals: 10 }, { energy: 3 })");
+  eq(benefit.leader, "rival", "the power gains the larger share of this deal");
+  eq(run("getTradeOpinionReward(getEmpire('" + id + "'), { minerals: 10 }, { energy: 3 })"), 6,
+    "a trade the power gains most from is worth extra goodwill");
+  eq(opinionOf(id), 26, "a good agreement is worth goodwill");
+  eq(run("getEmpirePacts(getEmpire('" + id + "'))").lastTradeTurn, 1, "and the cooldown is stamped");
+  includes(logText(), "signed · 10 ⛏ for 3 ⚡ per turn",
+    "the dispatch log records both sides of the agreement");
+  includes(logText(), "goodwill +6", "and reports the goodwill the deal earned");
+  includes(logTones(), "diplo", "a trade is a diplomacy line");
+  eq(run("getActiveTradeAgreements().length"), 1, "the agreement is live");
+
+  run("state.turn = 2;");
+  run("resolveTradeAgreements();");
+  eq(run("getPlayerStock('minerals')"), 55, "the first end turn pays the ore");
+  eq(run("getPlayerStock('energy')"), 18, "and the energy arrives");
   eq(run("getEmpire('" + id + "').minerals"), reserve + 10,
     "the ore lands in the power's reserve, so the deal arms it");
-  eq(run("getEmpire('" + id + "').stats.trades"), 1, "the power counts the deal");
-  eq(opinionOf(id), 23, "a fair deal is worth goodwill");
-  eq(run("getEmpirePacts(getEmpire('" + id + "'))").lastTradeTurn, 1, "and the cooldown is stamped");
-  includes(logText(), "Trade with " + run("getEmpire('" + id + "').name") + " · sent 10 ⛏, received 3 🔬",
-    "the dispatch log records both sides of the deal");
-  includes(logTones(), "diplo", "a trade is a diplomacy line");
 
-  /* A short purse refuses the deal whole, not half of it. */
+  /* A short purse refuses the next agreement whole, not half of it. */
   run("state.turn = 20");
+  run("playerCancelTradeAgreement('" + result.trade.id + "');");
   setMineralStock(0);
-  const short = run("executeTrade(getEmpire('" + id + "'), { minerals: 10 }, { research: 2 })");
+  const short = run("executeTrade(getEmpire('" + id + "'), { minerals: 10 }, { energy: 2 })");
   eq(short.ok, false, "a purse that cannot pay refuses");
-  eq(short.reason, "Not enough minerals.", "and says what is short");
-  eq(run("state.resources.research"), 3, "nothing arrives from a refused deal");
-  eq(run("getEmpire('" + id + "').minerals"), reserve + 10, "and the power receives nothing either");
+  eq(short.reason, "It refuses: you cannot cover that much minerals.", "and says what is short");
+  eq(run("getPlayerStock('energy')"), 18, "nothing arrives from a refused agreement");
 
   /* Two resources on the giving side, one on the receiving side. */
   run("state.turn = 40");
   giveMinerals(20);
   giveEnergy(20);
-  const mixed = run("executeTrade(getEmpire('" + id + "'), { minerals: 5, energy: 5 }, { influence: 1 })");
-  eq(mixed.ok, true, "a mixed payment is one deal");
-  eq(run("getPlayerStock('energy')"), 30, "the energy left the purse");
-  eq(run("state.resources.influence"), 6, "the influence arrived");
+  const mixed = run("executeTrade(getEmpire('" + id + "'), { minerals: 5, energy: 5 }, { minerals: 2 })");
+  eq(mixed.ok, true, "a mixed payment signs as one agreement");
+  eq(run("getPlayerStock('energy')"), 38, "the energy has not moved at signing");
+  run("state.turn = 41;");
+  run("resolveTradeAgreements();");
+  eq(run("getPlayerStock('energy')"), 33, "the energy leaves on the first shipment");
+  eq(run("getPlayerStock('minerals')"), 17, "the ore receipt lands after the ore payment");
+
+  /* The side that gains the larger share earns the edge. A deal that favours
+     the player still warms the table, but only by the base courtesy. */
+  forceArchetype(0, "marauder");
+  standing(id, "neutral", 20);
+  const playerLead = run("getTradeBenefit(getEmpire('" + id + "'), { energy: 10 }, { minerals: 11 })");
+  eq(playerLead.leader, "player", "the player can be the side that gains most");
+  eq(run("getTradeOpinionReward(getEmpire('" + id + "'), { energy: 10 }, { minerals: 11 })"), 3,
+    "the power still warms by the base amount when the player leads");
 
   /* The player-facing action needs a playable turn, like every other action. */
   run("state.phase = 'ended'");
-  eq(run("playerTradeWith('" + id + "', { minerals: 10 }, { research: 2 })"), false,
+  eq(run("playerTradeWith('" + id + "', { minerals: 10 }, { energy: 2 })"), false,
     "a trade is refused outside a playable turn");
   run("state.phase = 'actions'");
 }
@@ -473,17 +520,19 @@ function testDraft() {
   run("state.ui.sheet = { kind: 'rival', empireId: '" + id + "', systemId: null, slotIndex: null };");
 
   eq(run("adjustTradeDraft('give', 'minerals', 5)"), 5, "a stepper moves the giving side");
-  eq(run("adjustTradeDraft('want', 'research', 2)"), 2, "and the receiving side");
+  eq(run("adjustTradeDraft('want', 'energy', 2)"), 2, "and the receiving side");
   eq(run("getTradeDraft().give.minerals"), 5, "the draft holds the amount");
   eq(run("adjustTradeDraft('give', 'minerals', -9)"), 0, "a stepper cannot go below zero");
   eq(run("adjustTradeDraft('give', 'research', 4)"), 0, "research cannot be given");
-  eq(run("adjustTradeDraft('want', 'minerals', 4)"), 0, "minerals cannot be wanted");
+  eq(run("adjustTradeDraft('want', 'research', 4)"), 0, "research cannot be received either");
+  eq(run("adjustTradeDraft('want', 'influence', 4)"), 0, "influence cannot be received");
+  eq(run("adjustTradeDraft('want', 'minerals', 4)"), 4, "physical goods can be wanted");
   eq(run("adjustTradeDraft('give', 'minerals', 500)"), 30, "a stepper stops at the per-deal cap");
   eq(run("getTradeDraft().give.minerals"), 30, "and the draft holds the cap");
 
   run("clearTradeDraft()");
   eq(run("getTradeDraft().give.minerals"), 0, "the draft can be cleared");
-  eq(run("getTradeDraft().want.research"), 0, "on both sides");
+  eq(run("getTradeDraft().want.energy"), 0, "on both sides");
 
   /* A draft is a form on a sheet: with no dossier open there is nothing to
      hold it. */
@@ -669,32 +718,94 @@ function testCharts() {
   standing(id, "neutral", 10);
   run("getEmpire('" + id + "').sectorId = " + JSON.stringify(homeSector));
 
-  const sector = run("getSector('" + homeSector + "')");
+  eq(run("getChartsCostPerSector()"), 100, "a charted sector has a deliberately high price");
+  eq(run("getChartsCost(3)"), 300, "the price is per sector, not for the whole bundle");
+  const chartSectors = run("getEmpireChartSectors(getEmpire('" + id + "')).map(function (s) { return s.id; })");
+  ok(chartSectors.length > 1, "the office has more than one charted sector to sell");
+  includes(JSON.stringify(chartSectors), homeSector, "the player's home sector is in the rival's bundle");
+  const availability = run("getEmpireChartAvailability(getEmpire('" + id + "'))");
+  ok(availability.available.length > 0, "sectors the player has not fully charted are for sale");
+  eq(availability.available.length + availability.owned.length, chartSectors.length,
+    "every charted sector is either for sale or already on the map");
   eq(run("getChartsMissingCount(getEmpire('" + id + "'))") > 0, true,
-    "a sector starts with hexes to chart");
+    "the sale starts with hexes to chart");
+
   setMineralStock(0);
-  eq(run("getChartsBlocker(getEmpire('" + id + "'))"), "not enough minerals",
-    "charts cost minerals and the player may be short");
-  giveMinerals(40);
+  run("state.turn = 4");
+  eq(run("getChartsBlocker(getEmpire('" + id + "'))"), null,
+    "being short of ore does not close the map office");
+  eq(run("getChartPurchaseBlocker(getEmpire('" + id + "'), [" + JSON.stringify(availability.available[0].id) + "])"),
+    "not enough minerals (need 100 ⛏)", "the purchase quote names the shortfall");
+  giveMinerals(140);
   eq(run("getChartsBlocker(getEmpire('" + id + "'))"), null, "with ore in hand the charts are for sale");
 
-  run("state.turn = 4");
-  eq(run("playerBuyCharts('" + id + "')"), true, "the charts can be bought");
-  eq(run("getPlayerStock('minerals')"), 40 - 15, "the price is paid");
+  eq(run("openEmpireChartPreview('" + id + "')"), true, "the chart preview opens");
+  eq(run("state.ui.empireTrade.chartPreviewId"), id, "the preview remembers the power");
+  eq(run("state.ui.empireTrade.chartSelection").length, 0,
+    "the player chooses what to chart from an empty selection");
+  const preview = run("empireTradeBodyHTML()");
+  includes(preview, "chart-map-svg", "the preview shows a galaxy map");
+  includes(preview, "GALAXY CHART OFFICE", "the map is a chart office");
+  includes(preview, "data-chart-sector=", "available sectors are selectable on the map");
+  includes(preview, "data-chart-select-all", "the map can select every sector");
+  includes(preview, "data-chart-clear", "the map can clear the selection");
+  includes(preview, "data-empire-charts-buy", "the preview carries the purchase button");
+  includes(preview, "100 ⛏", "the preview prints the per-sector price");
+  includes(preview, "PER SECTOR", "the price is labelled per sector");
+  includes(preview, "NO CHARTS", "sectors outside the power's charts have their own legend");
+  includes(preview, "chart-node unavailable", "sectors outside its charts are drawn in the unavailable colour");
+  includes(preview, "SELECT SECTORS", "an empty selection asks for sectors before it sells");
+  const nodeCount = preview.split('<g class="chart-node').length - 1;
+  eq(nodeCount, run("state.galaxy.sectors.length"), "the map shows every galaxy sector");
+  const selectableCount = preview.split("data-chart-sector=").length - 1;
+  eq(selectableCount, availability.available.length, "only available sectors are selectable");
+
+  const first = availability.available[0].id;
+  eq(run("toggleEmpireChartSector('" + first + "')"), true, "a tap changes the selection");
+  eq(run("getChartPreviewSelection(getEmpire('" + id + "'))").indexOf(first), 0,
+    "the tapped sector is added");
+  run("clearEmpireChartSectors()");
+  eq(run("getChartPreviewSelection(getEmpire('" + id + "'))").length, 0, "clear empties the selection");
+  run("toggleEmpireChartSector('" + first + "')");
+  eq(run("confirmEmpireChartPurchase()"), true, "the preview button buys the selected sector");
+  eq(run("state.ui.empireTrade.chartPreviewId"), id, "the map stays open for another sector");
+  eq(run("getPlayerStock('minerals')"), 40, "one sector costs one per-sector price");
   eq(run("hasEmpireCharts(getEmpire('" + id + "'))"), true, "and the purchase is recorded");
   eq(run("getEmpirePacts(getEmpire('" + id + "'))").chartsTurn, 4, "dated to the turn it was made");
-  eq(run("getChartsMissingCount(getEmpire('" + id + "'))"), 0, "the sector is fully charted");
+  eq(run("getEmpirePacts(getEmpire('" + id + "'))").chartsSectors.join(','), first,
+    "the record names the sector that was bought");
+  eq(run("isSectorFullyCharted('" + first + "')"), true, "the bought sector is fully charted");
+  eq(run("getEmpireChartAvailability(getEmpire('" + id + "'))").available.some(function (s) { return s.id === '" + first + "'; }), false,
+    "a fully charted sector is no longer for sale");
+  includes(run("empireTradeBodyHTML()"), "chart-node mapped", "the bought sector turns green on the map");
+  includes(logText(), "1 sector for 100 ⛏", "the log counts the sector and the ore");
+  eq(run("getChartsMissingCount(getEmpire('" + id + "'))") > 0, true,
+    "the rest of the bundle is still missing");
+  const partialTreaty = run("empireTreatiesHTML(getEmpire('" + id + "'))");
+  includes(partialTreaty, "100 ⛏ / SECTOR", "the treaty row still quotes a per-sector price");
+  includes(partialTreaty, "VIEW MAP", "and the player can come back for another sector");
+
+  /* The second purchase is a separate treaty, not a re-buy of the first. */
+  giveMinerals(1200);
+  run("selectAllEmpireChartSectors()");
+  eq(run("confirmEmpireChartPurchase()"), true, "the remaining sectors can be bought later");
+  const remaining = run("getEmpireChartAvailability(getEmpire('" + id + "'))").available;
+  eq(remaining.length, 0, "after the second purchase nothing is left for sale");
+  eq(run("getChartsBlocker(getEmpire('" + id + "'))"), "its charted sectors are already on your map",
+    "a fully charted bundle has no chart to sell");
+  eq(run("playerBuyCharts('" + id + "')"), false, "and cannot be bought again");
+  const doneTreaty = run("empireTreatiesHTML(getEmpire('" + id + "'))");
+  includes(doneTreaty, "ON YOUR MAP", "the treaty row reports the finished map");
+  excludes(doneTreaty, "VIEW MAP", "and offers no empty chart office");
+  eq(run("getChartsMissingCount(getEmpire('" + id + "'))"), 0, "the whole bundle is charted");
   ok(run("isHexExplored(" + run("state.systems.find(function (s) { return s.home; }).row") + ", " +
     run("state.systems.find(function (s) { return s.home; }).col") + ", '" + homeSector + "')"),
-    "the atlas really holds the hexes");
-  includes(logText(), "hexes charted", "the log counts what was revealed");
-  eq(run("getChartsBlocker(getEmpire('" + id + "'))"), "you already hold its charts",
-    "the same charts are not sold twice");
-  eq(run("playerBuyCharts('" + id + "')"), false, "and cannot be bought again");
+    "the atlas really holds the home hexes");
+  const chartedCounts = run("getEmpireChartSectors(getEmpire('" + id + "')).map(function (s) { return Object.keys(s.explored).length; })");
+  ok(chartedCounts.every(function (count) { return count === 24; }),
+    "every hex in every charted sector is written into the atlas");
 
   /* Charts are data: they stay after the purchase, unlike an ally's vision. */
-  const explored = run("Object.keys(getSector('" + homeSector + "').explored).length");
-  eq(explored, 24, "every hex of the sector is written into the atlas");
   run("state.empires.forEach(function (e) { setEmpireRelation(e, 'player', 'neutral'); })");
   eq(run("Object.keys(getSector('" + homeSector + "').explored).length"), 24,
     "the charts survive the standing that bought them");
@@ -702,7 +813,7 @@ function testCharts() {
   reset();
   meet(id);
   standing(id, "war", 10);
-  giveMinerals(40);
+  giveMinerals(140);
   eq(run("getChartsBlocker(getEmpire('" + id + "'))"), "it will not sell charts to an enemy",
     "a war closes the map office");
   eq(run("playerBuyCharts('" + id + "')"), false, "and nothing is sold");
@@ -722,8 +833,9 @@ function testRivalTradeOffer() {
   const terms = run("buildRivalTradeOffer(getEmpire('" + id + "'))");
   ok(!!terms, "a power with an empty reserve asks for ore");
   eq(terms.give.minerals > 0, true, "it asks for a bundle of minerals");
-  eq(!!terms.want.research || !!terms.want.influence, true, "and pays in a good it can spare");
-  const pay = terms.want.research || terms.want.influence;
+  eq(terms.want.energy > 0, true, "and pays in energy from its reserve");
+  eq(!!terms.want.research || !!terms.want.influence, false, "it never pays in research or influence");
+  const pay = terms.want.energy;
   ok(pay >= 2, "a single crate is not worth an envoy");
   eq(run("getExchangeQuote(getEmpire('" + id + "'), " + JSON.stringify(terms.give) + ", " +
     JSON.stringify(terms.want) + ").ok"), true,
@@ -750,15 +862,17 @@ function testRivalTradeOffer() {
   run("maybeOfferPlayer(getEmpire('" + id + "'))");
   const incoming = run("getPlayerOffers()[0]");
   const ore = incoming.terms.give.minerals;
-  const goods = incoming.terms.want.research || incoming.terms.want.influence;
-  const research = run("state.resources.research");
-  const influence = run("state.resources.influence");
+  const goods = incoming.terms.want.energy;
+  const energy = run("getPlayerStock('energy')");
   giveMinerals(40);
   eq(run("playerAnswerOffer('" + incoming.id + "', true)"), true, "the player can accept the trade");
-  eq(run("getPlayerStock('minerals')"), 55 - ore, "the ore is paid");
-  eq(run("state.resources.research") + run("state.resources.influence"),
-    research + influence + goods, "and the goods arrive");
+  eq(run("getPlayerStock('minerals')"), 55, "accepting signs the agreement without paying it");
   eq(run("getDiplomacyOffers().length"), 0, "the offer leaves the inbox");
+  eq(run("getActiveTradeAgreements('" + id + "').length"), 1, "the accepted offer becomes a standing trade");
+  run("state.turn = 2;");
+  run("resolveTradeAgreements();");
+  eq(run("getPlayerStock('minerals')"), 55 - ore, "the first shipment pays the ore");
+  eq(run("getPlayerStock('energy')"), energy + goods, "and the energy arrives");
 }
 
 function testOfferAnswering() {
@@ -776,7 +890,7 @@ function testOfferAnswering() {
   /* A trade offer without terms is not a question the player can be asked. */
   eq(run("createOffer('" + id + "', 'player', 'trade')"), null,
     "a trade with no terms is refused at creation");
-  eq(run("createOffer('" + id + "', 'player', 'trade', { give: { minerals: 5 }, want: { research: 1 } })") !== null, true,
+  eq(run("createOffer('" + id + "', 'player', 'trade', { give: { minerals: 5 }, want: { energy: 1 } })") !== null, true,
     "a trade with terms is accepted");
   eq(run("getPlayerOffers().length"), 1, "and lands in the inbox");
 
@@ -843,10 +957,12 @@ function testSaveRoundTrip() {
   standing(id, "neutral", 30);
   run("signEmpirePact(getEmpire('" + id + "'), 'nap')");
   run("signEmpirePact(getEmpire('" + id + "'), 'research')");
-  giveMinerals(40);
+  giveMinerals(600);
   run("playerBuyCharts('" + id + "')");
-  run("executeTrade(getEmpire('" + id + "'), { minerals: 10 }, { research: 2 })");
-  run("createOffer('" + empireId(1) + "', 'player', 'trade', { give: { minerals: 12 }, want: { research: 3 } })");
+  const chartBuy = run("getChartsPurchasedSectorIds(getEmpire('" + id + "'))");
+  ok(chartBuy.length > 1, "the fixture buys more than one sector");
+  run("executeTrade(getEmpire('" + id + "'), { minerals: 10 }, { energy: 2 })");
+  run("createOffer('" + empireId(1) + "', 'player', 'trade', { give: { minerals: 12 }, want: { energy: 3 } })");
 
   context.__exSave = run("JSON.stringify(createSaveSnapshot(state))");
   const restored = run("restoreSaveSnapshot(parseSaveText(__exSave))");
@@ -854,17 +970,20 @@ function testSaveRoundTrip() {
   eq(restored.pacts[id].nap.untilTurn, 28, "a pact keeps its last turn");
   eq(restored.pacts[id].research.sinceTurn, 9, "an agreement keeps its birthday");
   eq(restored.pacts[id].chartsTurn, 9, "a chart purchase keeps its turn");
+  eq(restored.pacts[id].chartsSectors.length, chartBuy.length, "and every bought sector survives");
   eq(restored.pacts[id].lastTradeTurn, 9, "and a deal keeps its cooldown");
   const tradeOffer = restored.diplomacy.offers.find(function (offer) { return offer.kind === "trade"; });
   ok(!!tradeOffer, "a trade offer survives");
   eq(tradeOffer.terms.give.minerals, 12, "with its terms");
-  eq(tradeOffer.terms.want.research, 3, "on both sides");
+  eq(tradeOffer.terms.want.energy, 3, "on both sides");
 
   /* Corrupted treaties are filtered, not trusted. */
   const broken = run("(function () {" +
     "  const copy = JSON.parse(JSON.stringify(state));" +
     "  copy.pacts = {" +
-    "    '" + id + "': { nap: { sinceTurn: 3, untilTurn: 22 }, chartsTurn: 4, lastTradeTurn: 5 }," +
+    "    '" + id + "': { nap: { sinceTurn: 3, untilTurn: 22 }, chartsTurn: 4," +
+    "      chartsSectors: [state.galaxy.sectors[0].id, state.galaxy.sectors[0].id, 'sec-nonesuch', 42]," +
+    "      lastTradeTurn: 5 }," +
     "    'emp-nonesuch': { nap: { sinceTurn: 'x', untilTurn: 0 } }," +
     "    '" + empireId(1) + "': { research: { sinceTurn: 2, untilTurn: 21 } }," +
     "    'bad-record': 'not a pact'" +
@@ -872,13 +991,17 @@ function testSaveRoundTrip() {
     "  copy.diplomacy.offers = [" +
     "    { id: 'offer-20', fromId: 'player', toId: '" + id + "', kind: 'trade' }," +
     "    { id: 'offer-21', fromId: 'player', toId: '" + id + "', kind: 'trade'," +
-    "      terms: { give: { minerals: 4 }, want: { research: 1 } } }" +
+    "      terms: { give: { minerals: 4 }, want: { energy: 1 } } }" +
     "  ];" +
     "  return JSON.stringify(copy);" +
     "})()");
   context.__exBroken = broken;
   const brokenRestored = run("restoreSaveSnapshot({ format: 'stellar-dominion-save', version: SAVE_VERSION, state: JSON.parse(__exBroken), rngStreams: {} })");
   eq(Object.keys(brokenRestored.pacts).length, 2, "only the readable pact records survive");
+  eq(brokenRestored.pacts[id].chartsSectors.length, 1,
+    "a corrupt chart list keeps only the sector the map still has");
+  eq(brokenRestored.pacts[id].chartsSectors[0], run("state.galaxy.sectors[0].id"),
+    "and keeps the valid sector id");
   eq(!!brokenRestored.pacts[empireId(1)], true, "a record with one good pact is kept");
   eq(brokenRestored.diplomacy.offers.length, 1, "a trade offer with no terms is dropped");
   eq(brokenRestored.diplomacy.offers[0].id, "offer-21", "the readable trade offer survives");
@@ -907,21 +1030,39 @@ function testUi() {
   let html = run("rivalSheetHTML(getEmpire('" + id + "'))");
   includes(html, "TREATIES", "the dossier shows the treaties section");
   includes(html, "EXCHANGE", "the dossier shows the barter table");
-  includes(html, "PROPOSE PACT", "a neutral power offers a pact");
-  includes(html, "PROPOSE AGREEMENT", "and a research agreement");
-  includes(html, "BUY CHARTS", "and sells its charts");
+  includes(html, "NON-AGGRESSION PACT", "a neutral power offers a pact");
+  includes(html, "RESEARCH AGREEMENT", "and a research agreement");
+  includes(html, "VIEW MAP", "and previews its charts");
   includes(html, "YOU GIVE", "the table names the giving side");
   includes(html, "YOU RECEIVE", "and the receiving side");
   includes(html, "THEY REFUSE", "an empty table is refused");
   ok(html.indexOf('data-exchange="give:minerals:1"') !== -1, "the steppers carry the side and the good");
-  ok(html.indexOf('data-exchange="want:research:-1"') !== -1, "both directions are steppable");
+  ok(html.indexOf('data-exchange="want:energy:-1"') !== -1, "both directions are steppable");
+  ok(html.indexOf('data-exchange="want:research:-1"') === -1, "research has no stepper");
 
-  run("adjustTradeDraft('give', 'minerals', 10); adjustTradeDraft('want', 'research', 2);");
+  run("adjustTradeDraft('give', 'minerals', 10); adjustTradeDraft('want', 'energy', 2);");
   html = run("rivalSheetHTML(getEmpire('" + id + "'))");
   includes(html, "THEY ACCEPT", "a clearing table is accepted");
-  includes(html, "EXCHANGE</button>", "and the button is there to take it");
+  includes(html, "SIGN TRADE</button>", "and the button is there to take it");
   ok(!/data-exchange-submit="1" disabled/.test(html), "the button is enabled");
-  run("adjustTradeDraft('want', 'research', 4);");
+
+  /* A power that cannot pay must not get a green THEY ACCEPT. */
+  run("getEmpire('" + id + "').energy = 1; adjustTradeDraft('want', 'energy', 3);");
+  html = run("rivalSheetHTML(getEmpire('" + id + "'))");
+  includes(html, "STOCK SHORT", "a short reserve is shown as a stock problem");
+  excludes(html, "THEY ACCEPT", "and never as a green acceptance");
+  ok(/data-exchange-submit="1" disabled/.test(html), "the sign button is disabled");
+  includes(html, "cannot spare that much energy", "the quote names the missing cargo");
+
+  /* The chancellery table reads the same quote. */
+  run("getEmpireTabTradeDraft('" + id + "'); adjustEmpireTabTradeDraft('give', 'minerals', 10); adjustEmpireTabTradeDraft('want', 'energy', 5);");
+  html = run("empireBarterTableHTML(getEmpire('" + id + "'))");
+  includes(html, "STOCK SHORT", "the trade desk also names a short reserve");
+  excludes(html, "THEY ACCEPT", "and does not green-light the deal");
+  ok(html.indexOf('data-empire-trade-submit="' + id + '" disabled') !== -1, "the desk sign button is disabled");
+  includes(html, "cannot spare that much energy", "the desk quote names the missing cargo");
+
+  run("getEmpire('" + id + "').energy = 80; adjustTradeDraft('want', 'energy', 30);");
   html = run("rivalSheetHTML(getEmpire('" + id + "'))");
   includes(html, "THEY REFUSE", "a table that does not clear is refused");
   ok(/data-exchange-submit="1" disabled/.test(html), "and the button is disabled");
@@ -930,8 +1071,8 @@ function testUi() {
   /* Signed paper reads back as a standing, not as an offer. */
   run("signEmpirePact(getEmpire('" + id + "'), 'nap')");
   html = run("rivalSheetHTML(getEmpire('" + id + "'))");
-  includes(html, "HOLDS · 20 turns", "the pact shows its remaining turns");
-  includes(html, "BREAK PACT", "and the button that ends it");
+  includes(html, "SIGNED · 20 TURNS", "the pact shows its remaining turns");
+  includes(html, "BREAK", "and the button that ends it");
   includes(run("getPlayerTreatyLabel(getEmpire('" + id + "'))"), "PACTED",
     "the rival card gets a pact word instead of neutral");
   /* The rival card carries the pact chip, not the neutral one. */
@@ -943,11 +1084,11 @@ function testUi() {
 
   /* The envelope in the empire tab prints the terms of a trade. */
   run("els.empireEnvoyInbox = { innerHTML: '' }; els.empireEnvoyLabel = { hidden: true };");
-  run("createOffer('" + empireId(1) + "', 'player', 'trade', { give: { minerals: 12 }, want: { research: 3 } })");
+  run("createOffer('" + empireId(1) + "', 'player', 'trade', { give: { minerals: 12 }, want: { energy: 3 } })");
   run("renderEnvoyInbox()");
   const inbox = run("els.empireEnvoyInbox.innerHTML");
   includes(inbox, "12 ⛏", "the inbox shows what the trade asks for");
-  includes(inbox, "3 🔬", "and what it pays");
+  includes(inbox, "3 ⚡", "and what it pays");
   includes(inbox, "proposes a trade", "the card names the offer");
   eq(run("els.empireEnvoyLabel.hidden"), false, "an offer un-hides the envoys section");
 }
@@ -981,9 +1122,10 @@ function testLongRun() {
       "  });" +
       "  state.empires.forEach(function (e) {" +
       "    if (!e.met || getTradeBlocker(e)) return;" +
-      "    const quote = getExchangeQuote(e, { minerals: 8 }, { research: 1 });" +
-      "    if (quote.ok) playerTradeWith(e.id, { minerals: 8 }, { research: 1 });" +
+      "    const quote = getExchangeQuote(e, { minerals: 8 }, { energy: 1 });" +
+      "    if (quote.ok) playerTradeWith(e.id, { minerals: 8 }, { energy: 1 });" +
       "  });" +
+      "  resolveTradeAgreements();" +
       "})()");
   }
 

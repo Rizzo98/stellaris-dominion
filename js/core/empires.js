@@ -103,6 +103,10 @@ function createRivalEmpires(seed, sectors, systems) {
       capitalKey: hexKey(capital.row, capital.col),
       systems: [capital.id],
       minerals: 4 + ring * 2,
+      /* Energy is the second sector-locked good a power can put on the
+         exchange table. It has no military sink of its own, so it accrues
+         slowly and is spent only on trade. */
+      energy: 2 + ring,
       fleetCap: 2 + ring + (archetype.fleetCapBonus || 0),
       colonyCap: 1 + Math.ceil(ring / 2) + (archetype.colonyCapBonus || 0),
       aggression: clamp((0.18 + ring * 0.09) * (archetype.aggressionMult || 1), 0.08, 0.95),
@@ -143,6 +147,7 @@ function createRivalEmpires(seed, sectors, systems) {
         kills: 0,
         losses: 0,
         raids: 0,
+        trades: 0,
         shipsBuilt: 0,
         coloniesFounded: 1,
         coloniesCaptured: 0,
@@ -359,6 +364,97 @@ function getEmpirePower(empire) {
     const def = STRUCTURE_TYPES[entry.structure.type];
     return total + (def && def.power ? def.power : 0);
   }, fleet);
+}
+
+/* The player's own power is the sum of every sector's player power: live
+   hulls plus online player strongholds. It is the denominator of the relative
+   threat the rival cards print, so it reads the same number the topbar does. */
+function getPlayerEmpirePower() {
+  if (!state || !state.galaxy || !Array.isArray(state.galaxy.sectors)) return 0;
+  return state.galaxy.sectors.reduce(function (total, sector) {
+    return total + (sector ? getSectorPower(sector.id) : 0);
+  }, 0);
+}
+
+/* Rival power over the player's, as one number. If the player has no hulls
+   left the ratio is capped instead of dividing by zero: a rival with a fleet
+   is overwhelming. */
+function getEmpireThreatRatio(empire) {
+  const theirs = getEmpirePower(empire);
+  const mine = getPlayerEmpirePower();
+  if (mine <= 0) return theirs > 0 ? 99 : 0;
+  return theirs / mine;
+}
+
+/* The relative threat tier on a rival card. The positional ring tier stays
+   available through getRivalThreatLabel; this one answers "how does its power
+   compare with mine today?", which is what the card should lead with. */
+function getEmpireRelativeThreat(empire) {
+  const power = getEmpirePower(empire);
+  const playerPower = getPlayerEmpirePower();
+  const ratio = playerPower > 0 ? power / playerPower : (power > 0 ? 99 : 0);
+  let id = "minor";
+  let label = "MINOR";
+  let tone = "quiet";
+  if (ratio >= 2.5) {
+    id = "severe";
+    label = "SEVERE";
+    tone = "bad";
+  } else if (ratio >= 1.6) {
+    id = "major";
+    label = "MAJOR";
+    tone = "bad";
+  } else if (ratio >= 1.05) {
+    id = "matched";
+    label = "MATCHED";
+    tone = "alert";
+  } else if (ratio >= 0.55) {
+    id = "lesser";
+    label = "LESSER";
+    tone = "warn";
+  }
+  return {
+    id: id,
+    label: label,
+    tone: tone,
+    ratio: ratio,
+    fill: clamp(ratio / 3 * 100, 3, 100),
+    power: power,
+    playerPower: playerPower
+  };
+}
+
+/* The three standing moods the new empire tab prints. They are deliberately
+   coarse: a war is hostile whatever the goodwill says, an alliance is
+   friendly, and everything else sits on neutral. The bar underneath uses the
+   opinion for a finer read. */
+function getEmpireRelationMood(empire) {
+  const relation = empire ? getEmpireRelation(empire, "player") : null;
+  if (!relation) return { id: "neutral", label: "NEUTRAL", tone: "neutral" };
+  if (relation.stance === "war") return { id: "hostile", label: "HOSTILE", tone: "hostile" };
+  if (relation.stance === "ally") return { id: "friendly", label: "FRIENDLY", tone: "friendly" };
+  return { id: "neutral", label: "NEUTRAL", tone: "neutral" };
+}
+
+/* One 0..100 number for the relation bar. Each standing owns a band so a
+   neutral power never reads friendlier than an ally and a war never reads
+   warmer than a ceasefire: war 4-30, neutral 30-70, ally 70-98. */
+function getEmpireRelationMeter(empire) {
+  const relation = empire ? getEmpireRelation(empire, "player") : null;
+  const stance = relation && relation.stance ? relation.stance : "neutral";
+  const opinion = relation && typeof relation.opinion === "number" ? relation.opinion : 0;
+  let value = clamp(50 + opinion * 0.5, 0, 100);
+  if (stance === "war") value = clamp(value, 4, 30);
+  else if (stance === "ally") value = clamp(value, 70, 98);
+  else value = clamp(value, 30, 70);
+  const mood = getEmpireRelationMood(empire);
+  return {
+    value: Math.round(value),
+    opinion: opinion,
+    stance: stance,
+    mood: mood,
+    sinceTurn: relation && typeof relation.sinceTurn === "number" ? relation.sinceTurn : 1
+  };
 }
 
 function getRivalFleetAt(row, col, sectorId) {
@@ -683,6 +779,11 @@ function declareWar(idA, idB, options) {
   if (!setEmpirePairRelation(idA, idB, "war", { opinion: opinion })) return false;
   const attacker = idA === "player" ? null : getEmpire(idA);
   if (attacker) startCampaign(attacker, idB);
+  /* Commerce does not survive a declaration: an agreement with the player is
+     closed on the same tick, before the next shipment can be planned. */
+  if (idA === "player" || idB === "player") {
+    cancelTradeAgreementsForEmpire(idA === "player" ? idB : idA, "the war ended it");
+  }
   return true;
 }
 
@@ -1040,25 +1141,10 @@ function getPendingOfferBetween(idA, idB) {
 function sanitizeOfferTerms(terms) {
   if (!terms || typeof terms !== "object" || Array.isArray(terms)) return null;
   const cap = Math.max(1, Math.floor(getExchangeConfig().maxAmount == null ? 30 : getExchangeConfig().maxAmount));
-  const clean = { give: {}, want: {} };
-  let given = 0;
-  let wanted = 0;
-  ["minerals", "energy"].forEach(function (resource) {
-    const amount = Math.floor(Number(terms.give ? terms.give[resource] : 0));
-    if (!isFinite(amount) || amount <= 0) return;
-    const capped = Math.min(cap, amount);
-    clean.give[resource] = capped;
-    given += capped;
-  });
-  ["influence", "research"].forEach(function (resource) {
-    const amount = Math.floor(Number(terms.want ? terms.want[resource] : 0));
-    if (!isFinite(amount) || amount <= 0) return;
-    const capped = Math.min(cap, amount);
-    clean.want[resource] = capped;
-    wanted += capped;
-  });
-  if (!given || !wanted) return null;
-  return clean;
+  const given = sanitizeBundle(terms.give, EXCHANGE_GIVE, cap);
+  const wanted = sanitizeBundle(terms.want, EXCHANGE_WANT, cap);
+  if (!given.total || !wanted.total) return null;
+  return { give: given.bundle, want: wanted.bundle };
 }
 
 function createOffer(fromId, toId, kind, terms) {
@@ -1394,12 +1480,19 @@ function canPlayDiplomacy() {
 }
 
 /* The empire tab and an open dossier both have to show the new standing: a
-   treaty changes the card, the inbox and the log at once. */
+   treaty changes the card, the inbox and the log at once. The dedicated
+   dossier repaints through renderAll, so it must not fall through to the old
+   bottom sheet; the sheet stays the right surface on the map and the colony
+   screen. */
 function refreshDiplomacyView(empireId) {
   if (typeof renderAll === "function") renderAll();
   if (typeof refreshOpenSheet === "function" && state && state.ui && state.ui.sheet) {
     refreshOpenSheet();
-  } else if (typeof openRivalSheet === "function" && empireId) {
+    return;
+  }
+  const inEmpireTab = state && state.ui && state.ui.activeTab === "empire";
+  const inDossier = state && state.ui && state.ui.empireDetail;
+  if (!inEmpireTab && !inDossier && typeof openRivalSheet === "function" && empireId) {
     openRivalSheet(empireId);
   }
 }
@@ -1502,13 +1595,25 @@ function playerBreakAlliance(empireId) {
 
 /* ---------- commerce: the exchange table ---------- */
 
-/* The two sides of the table. The player pays in war material and is paid in
-   the two things a power produces that the player cannot: science and
-   diplomatic backing. That asymmetry is the whole design — feeding a rival
-   ore arms it, and what comes back is the currency the player is short of. */
+/* The barter table is physical on both sides. The player and the power can
+   send or receive only energy and minerals; research and influence are paper,
+   not cargo. Both goods are sector-locked, so every leg of a deal needs a
+   source and a destination route. */
 const EXCHANGE_GIVE = ["minerals", "energy"];
-const EXCHANGE_WANT = ["influence", "research"];
+const EXCHANGE_WANT = ["energy", "minerals"];
 const EXCHANGE_ICONS = { energy: "⚡", minerals: "⛏", research: "🔬", influence: "🏛" };
+const EXCHANGE_SECTOR_RESOURCES = ["energy", "minerals"];
+/* Consecutive missed shipments a power tolerates before it tears up the
+   agreement. A one-turn shortage is a route problem; a permanent one is a
+   dead contract. */
+const TRADE_GRACE_TURNS = 3;
+const TRADE_HISTORY_LIMIT = 24;
+
+function getTradeGraceTurns() {
+  const value = Number(getExchangeConfig().graceTurns);
+  const numeric = isFinite(value) ? value : TRADE_GRACE_TURNS;
+  return Math.max(1, Math.floor(numeric));
+}
 
 function getExchangeConfig() {
   return CONFIG.exchange || {};
@@ -1594,9 +1699,10 @@ function formatExchangeValue(value) {
 /* ---------- the player's stockpile ---------- */
 
 /* Energy and minerals are per-sector ledgers; research and influence are the
-   empire stockpile. A deal is a one-off payment, not a trade route, so it
-   draws on the whole empire: the sector borders that constrain shipping do not
-   apply to a single purse. */
+   empire stockpile. A standing agreement pays from the specific sectors its
+   route names, so these helpers are for pricing, offers and the legacy purse,
+   not for settlement. getPlayerStock() still totals the empire for a
+   readiness check at signing. */
 function getPlayerStock(resource) {
   if (!state) return 0;
   if (resource === "research" || resource === "influence") {
@@ -1687,15 +1793,15 @@ function getTradeBlocker(empire) {
   const last = record && typeof record.lastTradeTurn === "number" ? record.lastTradeTurn : null;
   const cooldown = Math.max(0, Math.floor(cfg.cooldown == null ? 8 : cfg.cooldown));
   if (last != null && isFinite(last) && state.turn - last < cooldown) {
-    return "it traded on turn " + last + " · ready again on turn " + (last + cooldown);
+    return "it signed a trade on turn " + last + " · ready again on turn " + (last + cooldown);
   }
   return null;
 }
 
 /* What a power would say to a bundle: what it thinks it receives, what it asks
    for what it hands over, and the gap between them. A quote is a fact about
-   the standing, so the dossier prints the answer before the player commits and
-   the trade itself is instant. */
+   the standing, so the dossier prints the answer before the player signs; the
+   shipment itself is a standing agreement, not a single purchase. */
 function getExchangeQuote(empire, give, want) {
   const cap = getExchangeMaxAmount();
   const quote = {
@@ -1709,7 +1815,11 @@ function getExchangeQuote(empire, give, want) {
     give: {},
     want: {},
     shortfall: {},
-    shortfallLabel: ""
+    shortfallLabel: "",
+    /* Set when the price clears but one purse cannot cover its side. A green
+       THEY ACCEPT must mean both the price and the goods are there. */
+    stockShort: null,
+    stockResource: null
   };
   if (!empire || !state) {
     quote.reason = "that power is gone";
@@ -1741,7 +1851,34 @@ function getExchangeQuote(empire, give, want) {
     return quote;
   }
   quote.ok = quote.gap >= -1e-9;
-  if (quote.ok) return quote;
+  if (quote.ok) {
+    /* The price is only half the answer. executeTrade() will not sign a deal
+       whose cargo is not in the purse, so the quote has to say the same thing:
+       a stray reserve check after the green verdict is the bug where a trade
+       is accepted and then bounced with "it cannot spare that much". */
+    const playerShort = EXCHANGE_GIVE.find(function (resource) {
+      return given.bundle[resource] && getPlayerStock(resource) < given.bundle[resource];
+    });
+    if (playerShort) {
+      quote.ok = false;
+      quote.stockShort = "player";
+      quote.stockResource = playerShort;
+      quote.reason = "you cannot cover that much " + playerShort;
+      return quote;
+    }
+    const rivalShort = EXCHANGE_SECTOR_RESOURCES.find(function (resource) {
+      return wanted.bundle[resource] &&
+        getRivalTradeStock(empire, resource) < wanted.bundle[resource];
+    });
+    if (rivalShort) {
+      quote.ok = false;
+      quote.stockShort = "rival";
+      quote.stockResource = rivalShort;
+      quote.reason = "it cannot spare that much " + rivalShort;
+      return quote;
+    }
+    return quote;
+  }
   /* What the player would have to add, per resource, to close the gap: the
      sheet puts the cheapest one on the quote line. */
   let label = "";
@@ -1758,11 +1895,662 @@ function getExchangeQuote(empire, give, want) {
   return quote;
 }
 
+/* ---------- who gains from the deal ---------- */
+
+/* The player's side of the table is priced at the base exchange values: the
+   player has no archetype appetite, so a crate of ore is worth one crate of
+   ore. The power's side uses its own appetite and current margin, exactly as
+   the quote does. */
+function getExchangeBaseValue(bundle) {
+  let total = 0;
+  Object.keys(bundle || {}).forEach(function (resource) {
+    const amount = Math.max(0, Math.floor(Number(bundle[resource]) || 0));
+    if (!amount) return;
+    total += amount * getExchangePrice(resource);
+  });
+  return total;
+}
+
+/* What each side gets from a trade, in value points. The share is measured
+   against the value that side puts into the deal, so a small lopsided trade
+   reads the same way as a large one. The leader is the side that gains the
+   larger share; ties stay even. */
+function getTradeBenefit(empire, give, want) {
+  const rivalCredit = getExchangeValue(empire, give);
+  const rivalDebt = getExchangeValue(empire, want) * getExchangeMargin(empire);
+  const rivalGain = rivalCredit - rivalDebt;
+  const playerCredit = getExchangeBaseValue(want);
+  const playerDebt = getExchangeBaseValue(give);
+  const playerGain = playerCredit - playerDebt;
+  const rivalGross = Math.max(1, rivalCredit + rivalDebt);
+  const playerGross = Math.max(1, playerCredit + playerDebt);
+  const rivalShare = rivalGain / rivalGross;
+  const playerShare = playerGain / playerGross;
+  let leader = "even";
+  if (rivalShare > playerShare + 0.01) leader = "rival";
+  else if (playerShare > rivalShare + 0.01) leader = "player";
+  return {
+    rivalGain: rivalGain,
+    playerGain: playerGain,
+    rivalShare: rivalShare,
+    playerShare: playerShare,
+    leader: leader
+  };
+}
+
+/* A signed trade is a courtesy, so the power's opinion of the player always
+   moves by the base amount. The power that gains the larger share of the deal
+   warms further: the extra is the base amount scaled by the advantage, never
+   more than one extra base step. */
+function getTradeOpinionReward(empire, give, want) {
+  const cfg = getExchangeConfig();
+  const base = Math.max(0, Math.round(cfg.opinionTrade == null ? 3 : cfg.opinionTrade));
+  if (!base) return 0;
+  const benefit = getTradeBenefit(empire, give, want);
+  if (benefit.rivalGain < 0) return 0;
+  let delta = base;
+  if (benefit.leader === "rival") {
+    const edge = clamp((benefit.rivalShare - benefit.playerShare) * 3, 0, 1);
+    delta += Math.round(base * edge);
+  }
+  return delta;
+}
+
+/* ---------- recurring trade agreements ---------- */
+
+/* A trade is an agreement, not a purchase: it ships its terms every turn
+   until one side cancels it. The agreement holds the per-turn bundles, the
+   sector route each side chose, and the last settlement, so the trade desk can
+   show a running contract instead of a receipt. */
+function getTradesState() {
+  if (!state) return [];
+  if (!Array.isArray(state.trades)) state.trades = [];
+  if (typeof state.tradeSerial !== "number" || !isFinite(state.tradeSerial) || state.tradeSerial < 0) {
+    state.tradeSerial = 0;
+  }
+  state.trades.forEach(function (trade) {
+    if (!trade || typeof trade !== "object") return;
+    const match = /^trade-(\d+)$/.exec(String(trade.id || ""));
+    if (match) state.tradeSerial = Math.max(state.tradeSerial, Number(match[1]));
+  });
+  return state.trades;
+}
+
+function getTradeAgreement(tradeId) {
+  if (!tradeId) return null;
+  return getTradesState().find(function (trade) {
+    return trade && trade.id === tradeId;
+  }) || null;
+}
+
+function getTradeAgreements(empireId) {
+  return getTradesState().filter(function (trade) {
+    return !!trade && (!empireId || trade.empireId === empireId);
+  });
+}
+
+/* The desk's live contracts. An ended agreement stays in the record for the
+   history cap, but it never settles and never appears as ongoing. */
+function getActiveTradeAgreements(empireId) {
+  return getTradesState().filter(function (trade) {
+    return !!trade && trade.status === "active" && (!empireId || trade.empireId === empireId);
+  });
+}
+
+function formatTradeBundle(bundle) {
+  const parts = [];
+  ["energy", "minerals", "research", "influence"].forEach(function (resource) {
+    const amount = bundle && Math.max(0, Math.floor(Number(bundle[resource]) || 0));
+    if (!amount) return;
+    parts.push(amount + " " + EXCHANGE_ICONS[resource]);
+  });
+  return parts.join(" ") || "nothing";
+}
+
+function getTradeAgreementTermsLabel(trade) {
+  if (!trade) return "";
+  return formatTradeBundle(trade.give) + " ⇄ " + formatTradeBundle(trade.want);
+}
+
+function getRivalTradeStock(empire, resource) {
+  if (!empire) return 0;
+  if (resource === "minerals") return Math.max(0, Math.floor(Number(empire.minerals) || 0));
+  if (resource === "energy") return Math.max(0, Math.floor(Number(empire.energy) || 0));
+  return 0;
+}
+
+/* Every sector the player can route through. Presence is the same rule the
+   map uses: a colony, a surface building or an orbital works. A sector that
+   merely holds a passing fleet is not an economy. */
+function getPlayerTradeSectorIds() {
+  const ids = [];
+  function push(id) {
+    if (id && ids.indexOf(id) === -1) ids.push(id);
+  }
+  if (!state || !state.galaxy) return ids;
+  (state.galaxy.sectors || []).forEach(function (sector) {
+    if (!sector) return;
+    if (typeof sectorHasPlayerPresence === "function" && sectorHasPlayerPresence(sector)) {
+      push(sector.id);
+      return;
+    }
+    /* Stock can outlive the world that produced it. A sector with a player
+       ledger is still routable even when its last colony has been taken. */
+    if (getSectorStock(sector.id, "energy") > 0 || getSectorStock(sector.id, "minerals") > 0) {
+      push(sector.id);
+    }
+  });
+  const home = (state.systems || []).find(function (system) { return system && system.home; });
+  if (home && getColonyOwnerId(home) === "player") push(home.sectorId);
+  if (!ids.length) {
+    const active = state.ui ? state.ui.activeSector : null;
+    if (active) push(active);
+  }
+  return ids;
+}
+
+/* A power's own sectors, read from the worlds it actually owns. The AI has no
+   per-sector ledger, so its route is a choice of where the goods come from and
+   go to rather than a stock transfer; the player's side is real. */
+function getRivalTradeSectorIds(empire) {
+  const ids = [];
+  if (!empire || !state) return ids;
+  function push(id) {
+    if (id && ids.indexOf(id) === -1) ids.push(id);
+  }
+  (empire.systems || []).forEach(function (systemId) {
+    const system = typeof getSystem === "function" ? getSystem(systemId) : null;
+    if (system && system.owner === empire.id) push(system.sectorId);
+  });
+  if (!ids.length && empire.sectorId) push(empire.sectorId);
+  return ids;
+}
+
+/* How rich a sector is for the default route. The player's answer is its
+   ledger; a power's answer is how many of its worlds sit there. */
+function getTradeSectorWeight(sectorId, resource, empire) {
+  if (empire) {
+    return (empire.systems || []).filter(function (systemId) {
+      const system = typeof getSystem === "function" ? getSystem(systemId) : null;
+      return !!system && system.sectorId === sectorId && system.owner === empire.id;
+    }).length;
+  }
+  return Math.max(0, Math.floor(getSectorStock(sectorId, resource)));
+}
+
+function compareTradeSectors(a, b, resource, mode, empire) {
+  const wa = getTradeSectorWeight(a, resource, empire);
+  const wb = getTradeSectorWeight(b, resource, empire);
+  if (wa !== wb) return mode === "from" ? wb - wa : wa - wb;
+  const la = getSectorLabel(a);
+  const lb = getSectorLabel(b);
+  return la.localeCompare(lb);
+}
+
+/* The logical default: the richest sector supplies, the poorest receives.
+   When the richest cannot cover the shipment alone, the next richest joins
+   it, which is how a default route can already be a multi-sector route. */
+function chooseDefaultTradeSectors(resource, amount, sectorIds, mode, empire) {
+  const ids = (sectorIds || []).filter(function (id, index, list) {
+    return !!id && list.indexOf(id) === index;
+  });
+  if (!ids.length || !(amount > 0)) return [];
+  const ordered = ids.slice().sort(function (a, b) {
+    return compareTradeSectors(a, b, resource, mode, empire);
+  });
+  if (mode === "to") return [ordered[0]];
+  const out = [];
+  let left = Math.max(0, Math.floor(amount));
+  ordered.forEach(function (id) {
+    if (left <= 0) return;
+    out.push(id);
+    left -= empire ? 1 : Math.max(0, Math.floor(getSectorStock(id, resource)));
+  });
+  return out.length ? out : [ordered[0]];
+}
+
+function createTradeRoutes(empire, terms) {
+  const routes = {
+    player: { from: {}, to: {} },
+    rival: { from: {}, to: {} }
+  };
+  const playerIds = getPlayerTradeSectorIds();
+  const rivalIds = getRivalTradeSectorIds(empire);
+  EXCHANGE_SECTOR_RESOURCES.forEach(function (resource) {
+    if (terms.give[resource]) {
+      routes.player.from[resource] = chooseDefaultTradeSectors(resource, terms.give[resource], playerIds, "from", null);
+      routes.rival.to[resource] = chooseDefaultTradeSectors(resource, terms.give[resource], rivalIds, "to", empire);
+    }
+    if (terms.want[resource]) {
+      routes.rival.from[resource] = chooseDefaultTradeSectors(resource, terms.want[resource], rivalIds, "from", empire);
+      routes.player.to[resource] = chooseDefaultTradeSectors(resource, terms.want[resource], playerIds, "to", null);
+    }
+  });
+  return routes;
+}
+
+function ensureTradeRouteMap(routes, side, direction) {
+  if (!routes[side] || typeof routes[side] !== "object" || Array.isArray(routes[side])) routes[side] = {};
+  if (!routes[side][direction] || typeof routes[side][direction] !== "object" ||
+      Array.isArray(routes[side][direction])) {
+    routes[side][direction] = {};
+  }
+  return routes[side][direction];
+}
+
+/* Route lists are always valid for the current map. A captured sector is
+   dropped; if that leaves a shipment without a route, the logical default is
+   chosen again so a contract never silently ships into nowhere. */
+function normalizeTradeRoutes(trade, empire) {
+  if (!trade) return null;
+  if (!trade.routes || typeof trade.routes !== "object" || Array.isArray(trade.routes)) {
+    trade.routes = { player: { from: {}, to: {} }, rival: { from: {}, to: {} } };
+  }
+  const playerIds = getPlayerTradeSectorIds();
+  const rivalIds = getRivalTradeSectorIds(empire);
+  const playerFrom = ensureTradeRouteMap(trade.routes, "player", "from");
+  const playerTo = ensureTradeRouteMap(trade.routes, "player", "to");
+  const rivalFrom = ensureTradeRouteMap(trade.routes, "rival", "from");
+  const rivalTo = ensureTradeRouteMap(trade.routes, "rival", "to");
+  function clean(map, resource, amount, validIds, mode, owner) {
+    const stored = Array.isArray(map[resource]) ? map[resource] : [];
+    const list = stored.filter(function (id, index) {
+      return validIds.indexOf(id) !== -1 && stored.indexOf(id) === index;
+    });
+    const next = !list.length && amount > 0
+      ? chooseDefaultTradeSectors(resource, amount, validIds, mode, owner)
+      : list;
+    map[resource] = next;
+    return next;
+  }
+  EXCHANGE_SECTOR_RESOURCES.forEach(function (resource) {
+    const give = Math.max(0, Math.floor(Number(trade.give && trade.give[resource]) || 0));
+    const want = Math.max(0, Math.floor(Number(trade.want && trade.want[resource]) || 0));
+    if (give > 0) clean(playerFrom, resource, give, playerIds, "from", null);
+    else delete playerFrom[resource];
+    if (want > 0) clean(playerTo, resource, want, playerIds, "to", null);
+    else delete playerTo[resource];
+    if (want > 0) clean(rivalFrom, resource, want, rivalIds, "from", empire);
+    else delete rivalFrom[resource];
+    if (give > 0) clean(rivalTo, resource, give, rivalIds, "to", empire);
+    else delete rivalTo[resource];
+  });
+  return trade.routes;
+}
+
+/* The route editor's write path. Only the player's side is writable here;
+   the power's route is chosen by the AI and refreshed by normalizeTradeRoutes.
+   An empty list is refused: a shipment with no source or no destination is not
+   a route, it is a cancellation waiting to happen. */
+function setTradeAgreementRoute(tradeId, side, resource, sectorIds) {
+  const trade = getTradeAgreement(tradeId);
+  if (!trade || trade.status !== "active") return false;
+  if (side !== "give" && side !== "want") return false;
+  if (EXCHANGE_SECTOR_RESOURCES.indexOf(resource) === -1) return false;
+  if (!trade[side] || !trade[side][resource]) return false;
+  const valid = getPlayerTradeSectorIds();
+  const list = (Array.isArray(sectorIds) ? sectorIds : []).filter(function (id, index, all) {
+    return typeof id === "string" && valid.indexOf(id) !== -1 && all.indexOf(id) === index;
+  });
+  if (!list.length) return false;
+  const direction = side === "give" ? "from" : "to";
+  if (!trade.routes) trade.routes = { player: { from: {}, to: {} }, rival: { from: {}, to: {} } };
+  if (!trade.routes.player) trade.routes.player = { from: {}, to: {} };
+  if (!trade.routes.player[direction]) trade.routes.player[direction] = {};
+  trade.routes.player[direction][resource] = list;
+  normalizeTradeRoutes(trade, getEmpire(trade.empireId));
+  return true;
+}
+
+function getTradeSourceAllocation(sectorIds, resource, amount) {
+  const wanted = Math.max(0, Math.floor(Number(amount) || 0));
+  const ordered = (sectorIds || []).slice().sort(function (a, b) {
+    return getSectorStock(b, resource) - getSectorStock(a, resource) || getSectorLabel(a).localeCompare(getSectorLabel(b));
+  });
+  const rows = ordered.map(function (id) {
+    return { sectorId: id, stock: Math.max(0, Math.floor(getSectorStock(id, resource))), amount: 0, remainder: 0 };
+  });
+  const totalStock = rows.reduce(function (sum, row) { return sum + row.stock; }, 0);
+  if (!wanted || !totalStock) {
+    return { entries: [], covered: 0, short: wanted, wanted: wanted };
+  }
+  if (wanted >= totalStock) {
+    rows.forEach(function (row) { row.amount = row.stock; });
+    return {
+      entries: rows.filter(function (row) { return row.amount > 0; }).map(function (row) {
+        return { sectorId: row.sectorId, amount: row.amount, stock: row.stock };
+      }),
+      covered: totalStock,
+      short: wanted - totalStock,
+      wanted: wanted
+    };
+  }
+  /* Several selected sectors split the shipment in proportion to what each
+     holds, so choosing a second sector is a route decision, not a no-op that
+     the richest ledger quietly swallows. */
+  let allocated = 0;
+  rows.forEach(function (row) {
+    const raw = (wanted * row.stock) / totalStock;
+    row.amount = Math.min(row.stock, Math.floor(raw));
+    row.remainder = raw - row.amount;
+    allocated += row.amount;
+  });
+  let left = wanted - allocated;
+  while (left > 0) {
+    let best = null;
+    rows.forEach(function (row) {
+      if (row.amount >= row.stock) return;
+      if (!best || row.remainder > best.remainder) best = row;
+    });
+    if (!best) break;
+    best.amount += 1;
+    best.remainder = 0;
+    left -= 1;
+    allocated += 1;
+  }
+  return {
+    entries: rows.filter(function (row) { return row.amount > 0; }).map(function (row) {
+      return { sectorId: row.sectorId, amount: row.amount, stock: row.stock };
+    }),
+    covered: allocated,
+    short: wanted - allocated,
+    wanted: wanted
+  };
+}
+
+function getTradeDestinationAllocation(sectorIds, resource, amount) {
+  const ids = (sectorIds || []).filter(function (id, index, list) {
+    return !!id && list.indexOf(id) === index;
+  });
+  const wanted = Math.max(0, Math.floor(Number(amount) || 0));
+  if (!ids.length || !wanted) return [];
+  const ordered = ids.slice().sort(function (a, b) {
+    return getSectorStock(a, resource) - getSectorStock(b, resource) ||
+      getSectorLabel(a).localeCompare(getSectorLabel(b));
+  });
+  const base = Math.floor(wanted / ordered.length);
+  const remainder = wanted % ordered.length;
+  return ordered.map(function (id, index) {
+    return { sectorId: id, amount: base + (index < remainder ? 1 : 0) };
+  }).filter(function (entry) { return entry.amount > 0; });
+}
+
+/* Everything one turn of the agreement would move, computed before anything
+   moves so a short route or an empty rival reserve refuses the whole
+   shipment instead of half-paying it. */
+function getTradeRoutePlan(trade, empire) {
+  const owner = empire || (trade ? getEmpire(trade.empireId) : null);
+  if (!trade) {
+    return {
+      ok: false, playerFrom: {}, playerTo: {}, rivalFrom: {}, rivalTo: {},
+      playerShort: {}, rivalShort: {}, playerRequired: 0, playerCovered: 0,
+      rivalRequired: 0, rivalCovered: 0
+    };
+  }
+  normalizeTradeRoutes(trade, owner);
+  const plan = {
+    ok: true,
+    playerFrom: {},
+    playerTo: {},
+    rivalFrom: {},
+    rivalTo: {},
+    playerShort: {},
+    rivalShort: {},
+    playerRequired: 0,
+    playerCovered: 0,
+    rivalRequired: 0,
+    rivalCovered: 0
+  };
+  EXCHANGE_SECTOR_RESOURCES.forEach(function (resource) {
+    const give = Math.max(0, Math.floor(Number(trade.give && trade.give[resource]) || 0));
+    const want = Math.max(0, Math.floor(Number(trade.want && trade.want[resource]) || 0));
+    if (give > 0) {
+      const source = getTradeSourceAllocation(trade.routes.player.from[resource], resource, give);
+      plan.playerFrom[resource] = source.entries;
+      plan.playerRequired += give;
+      plan.playerCovered += source.covered;
+      if (source.short > 0) {
+        plan.playerShort[resource] = source.short;
+        plan.ok = false;
+      }
+      plan.rivalTo[resource] = getTradeDestinationAllocation(trade.routes.rival.to[resource], resource, give);
+    }
+    if (want > 0) {
+      const have = getRivalTradeStock(owner, resource);
+      plan.rivalFrom[resource] = getTradeDestinationAllocation(trade.routes.rival.from[resource], resource, want);
+      if (have < want) {
+        plan.rivalShort[resource] = want - have;
+        plan.ok = false;
+      }
+      plan.rivalRequired += want;
+      plan.rivalCovered += Math.min(have, want);
+      plan.playerTo[resource] = getTradeDestinationAllocation(trade.routes.player.to[resource], resource, want);
+    }
+  });
+  return plan;
+}
+
+function getTradeShortfallLabel(plan) {
+  if (!plan) return "no route";
+  const parts = [];
+  EXCHANGE_SECTOR_RESOURCES.forEach(function (resource) {
+    const player = plan.playerShort[resource] || 0;
+    const rival = plan.rivalShort[resource] || 0;
+    if (player > 0) parts.push("short " + player + " " + EXCHANGE_ICONS[resource] + " on your route");
+    if (rival > 0) parts.push("they cannot spare " + rival + " " + EXCHANGE_ICONS[resource]);
+  });
+  return parts.join(" · ") || "no sector route";
+}
+
+function sanitizeTradeTerms(give, want) {
+  const cap = getExchangeMaxAmount();
+  const given = sanitizeBundle(give, EXCHANGE_GIVE, cap);
+  const wanted = sanitizeBundle(want, EXCHANGE_WANT, cap);
+  if (!given.total || !wanted.total) return null;
+  return { give: given.bundle, want: wanted.bundle };
+}
+
+function createTradeAgreement(empire, give, want) {
+  if (!empire || !empire.id) return null;
+  const terms = sanitizeTradeTerms(give, want);
+  if (!terms) return null;
+  const serial = Math.max(0, Math.floor(Number(state.tradeSerial) || 0)) + 1;
+  state.tradeSerial = serial;
+  const trade = {
+    id: "trade-" + serial,
+    empireId: empire.id,
+    give: terms.give,
+    want: terms.want,
+    status: "active",
+    sinceTurn: state.turn,
+    lastSettledTurn: null,
+    lastResult: "pending",
+    lastSummary: "Awaiting first shipment",
+    shortTurns: 0,
+    settlements: 0,
+    endedTurn: null,
+    endReason: "",
+    routes: createTradeRoutes(empire, terms)
+  };
+  getTradesState().push(trade);
+  return trade;
+}
+
+function pruneTradeHistory() {
+  const trades = getTradesState();
+  const ended = trades.filter(function (trade) { return trade && trade.status === "ended"; });
+  while (ended.length > TRADE_HISTORY_LIMIT) {
+    const victim = ended.shift();
+    const index = trades.indexOf(victim);
+    if (index !== -1) trades.splice(index, 1);
+  }
+}
+
+function cancelTradeAgreement(trade, reason, options) {
+  if (!trade || trade.status !== "active") return false;
+  const opts = options || {};
+  const why = reason || "cancelled";
+  trade.status = "ended";
+  trade.endedTurn = state ? state.turn : null;
+  trade.endReason = why;
+  trade.lastResult = "ended";
+  trade.lastSummary = why;
+  const empire = getEmpire(trade.empireId);
+  if (typeof pushMilitaryLog === "function") {
+    pushMilitaryLog({
+      tone: "diplo",
+      empireId: empire ? empire.id : null,
+      text: empire
+        ? "Trade with " + empire.name + " ended · " + why
+        : "A trade agreement ended · " + why
+    });
+  }
+  if (opts.toast && typeof toast === "function") {
+    toast("⚖ Trade ended · " + (empire ? empire.short : "a power") + " · " + why);
+  }
+  if (state && state.ui && state.ui.empireTrade) {
+    if (state.ui.empireTrade.manageId === trade.id) state.ui.empireTrade.manageId = null;
+    if (state.ui.empireTrade.confirmCancel === trade.id) state.ui.empireTrade.confirmCancel = null;
+  }
+  pruneTradeHistory();
+  return true;
+}
+
+function playerCancelTradeAgreement(tradeId) {
+  const trade = getTradeAgreement(tradeId);
+  if (!trade || trade.status !== "active") return false;
+  return cancelTradeAgreement(trade, "cancelled by you", { toast: true });
+}
+
+function cancelTradeAgreementsForEmpire(empireId, reason, options) {
+  if (!empireId) return 0;
+  let count = 0;
+  getActiveTradeAgreements(empireId).forEach(function (trade) {
+    if (cancelTradeAgreement(trade, reason, options)) count += 1;
+  });
+  return count;
+}
+
+function applyTradeRoutePlan(trade, empire, plan) {
+  if (!trade || !empire || !plan) return;
+  EXCHANGE_SECTOR_RESOURCES.forEach(function (resource) {
+    const give = Math.max(0, Math.floor(Number(trade.give && trade.give[resource]) || 0));
+    if (give > 0) {
+      (plan.playerFrom[resource] || []).forEach(function (entry) {
+        addSectorStock(entry.sectorId, resource, -entry.amount);
+      });
+      empire[resource] = Math.max(0, Math.floor(Number(empire[resource]) || 0) + give);
+    }
+    const want = Math.max(0, Math.floor(Number(trade.want && trade.want[resource]) || 0));
+    if (want > 0) {
+      empire[resource] = Math.max(0, Math.floor(Number(empire[resource]) || 0) - want);
+      (plan.playerTo[resource] || []).forEach(function (entry) {
+        addSectorStock(entry.sectorId, resource, entry.amount);
+      });
+    }
+  });
+  ["research", "influence"].forEach(function (resource) {
+    const want = Math.max(0, Math.floor(Number(trade.want && trade.want[resource]) || 0));
+    if (want > 0) grantPlayerStock(resource, want);
+  });
+}
+
+function settleTradeAgreement(trade, empire) {
+  if (!trade || trade.status !== "active") return { ok: false, reason: "not active" };
+  if (trade.lastSettledTurn === state.turn) {
+    return { ok: false, reason: "already settled this turn" };
+  }
+  const plan = getTradeRoutePlan(trade, empire);
+  if (!plan.ok) {
+    const label = getTradeShortfallLabel(plan);
+    trade.shortTurns = Math.max(0, Math.floor(Number(trade.shortTurns) || 0)) + 1;
+    trade.lastResult = "short";
+    trade.lastSummary = label;
+    if (trade.shortTurns === 1 && empire) {
+      pushMilitaryLog({
+        tone: "diplo",
+        empireId: empire.id,
+        text: "Trade with " + empire.name + " held back · " + label
+      });
+    }
+    if (trade.shortTurns >= getTradeGraceTurns()) {
+      cancelTradeAgreement(trade, "shipments kept falling short", { toast: true });
+      return { ok: false, reason: label, canceled: true, plan: plan };
+    }
+    return { ok: false, reason: label, plan: plan };
+  }
+  applyTradeRoutePlan(trade, empire, plan);
+  trade.lastSettledTurn = state.turn;
+  trade.shortTurns = 0;
+  trade.settlements = Math.max(0, Math.floor(Number(trade.settlements) || 0)) + 1;
+  trade.lastResult = "paid";
+  trade.lastSummary = getTradeAgreementTermsLabel(trade);
+  if (empire) {
+    empire.lastAction = "Traded with you";
+    empire.lastActionTurn = state.turn;
+    if (trade.settlements === 1 || trade.settlements % 10 === 0) {
+      pushMilitaryLog({
+        tone: "diplo",
+        empireId: empire.id,
+        text: "Trade with " + empire.name + " ships · sent " + formatTradeBundle(trade.give) +
+          ", received " + formatTradeBundle(trade.want)
+      });
+    }
+  }
+  return { ok: true, plan: plan };
+}
+
+/* The turn hook. It runs after production, before the player's own trading
+   centres, so an obligation is paid from the new turn's output. */
+function resolveTradeAgreements() {
+  if (!state || !isExchangeEnabled()) return { settled: 0, canceled: 0 };
+  let settled = 0;
+  let canceled = 0;
+  getActiveTradeAgreements().slice().forEach(function (trade) {
+    const empire = getEmpire(trade.empireId);
+    if (!empire || empire.active === false) {
+      if (cancelTradeAgreement(trade, "that power is gone")) canceled += 1;
+      return;
+    }
+    if (getEmpireColonyCount(empire) <= 0) {
+      if (cancelTradeAgreement(trade, "it has no worlds left")) canceled += 1;
+      return;
+    }
+    if (!empire.met) {
+      if (cancelTradeAgreement(trade, "contact was lost")) canceled += 1;
+      return;
+    }
+    const relation = getEmpireRelation(empire, "player");
+    if (!relation) {
+      if (cancelTradeAgreement(trade, "it keeps no dealings with you")) canceled += 1;
+      return;
+    }
+    if (relation.stance === "war") {
+      if (cancelTradeAgreement(trade, "the war ended it")) canceled += 1;
+      return;
+    }
+    const min = getExchangeConfig().minOpinion == null ? -20 : getExchangeConfig().minOpinion;
+    if (relation.opinion < min) {
+      if (cancelTradeAgreement(trade, "goodwill fell below the table")) canceled += 1;
+      return;
+    }
+    /* A trade signed during this turn's action phase waits for the next end
+       turn. This guard also keeps a direct caller from paying twice in the
+       turn the agreement was written. */
+    if (trade.lastSettledTurn == null && state.turn <= trade.sinceTurn) return;
+    const result = settleTradeAgreement(trade, empire);
+    if (result.canceled) canceled += 1;
+    else if (result.ok) settled += 1;
+  });
+  return { settled: settled, canceled: canceled };
+}
+
 /* ---------- the trade ---------- */
 
-/* The one place a deal moves resources. The barter table and an answered trade
-   offer both come through here, so the ledgers, the power's reserve and the
-   goodwill are written exactly once. */
+/* The one place a trade is signed. The barter table and an answered trade
+   offer both come through here. Signing writes the agreement, its default
+   sector routes and the cooldown; the first shipment is paid by the next
+   end-turn, so the player can adjust the route before anything moves. */
 function executeTrade(empire, give, want) {
   if (!empire || !state) return { ok: false, reason: "That power is gone." };
   const blocker = getTradeBlocker(empire);
@@ -1777,46 +2565,42 @@ function executeTrade(empire, give, want) {
   if (!quote.ok) {
     return { ok: false, reason: "It refuses: " + quote.reason + ".", quote: quote };
   }
-  /* Every leg is checked before any of it moves, so a short stockpile refuses
-     the deal whole instead of half-paying it. */
+  /* A recurring deal may not start with an empty purse, but it does not pay
+     at signing. The per-turn bundle only has to be coverable today; future
+     shortages are the route editor's problem. */
   const short = EXCHANGE_GIVE.find(function (resource) {
     return given.bundle[resource] && getPlayerStock(resource) < given.bundle[resource];
   });
   if (short) {
     return { ok: false, reason: "Not enough " + short + ".", quote: quote };
   }
-  const sent = [];
-  EXCHANGE_GIVE.forEach(function (resource) {
-    const amount = given.bundle[resource];
-    if (!amount) return;
-    spendPlayerStock(resource, amount);
-    /* Ore sent to a rival is ore it spends on hulls. That is the price of the
-       deal, and the dossier says so. */
-    if (resource === "minerals") empire.minerals = Math.max(0, Math.floor(empire.minerals || 0) + amount);
-    sent.push(amount + " " + EXCHANGE_ICONS[resource]);
+  const emptyReserve = EXCHANGE_SECTOR_RESOURCES.find(function (resource) {
+    return wanted.bundle[resource] && getRivalTradeStock(empire, resource) < wanted.bundle[resource];
   });
-  const received = [];
-  EXCHANGE_WANT.forEach(function (resource) {
-    const amount = wanted.bundle[resource];
-    if (!amount) return;
-    grantPlayerStock(resource, amount);
-    received.push(amount + " " + EXCHANGE_ICONS[resource]);
-  });
+  if (emptyReserve) {
+    return { ok: false, reason: "It cannot spare that much " + emptyReserve + ".", quote: quote };
+  }
+  const trade = createTradeAgreement(empire, given.bundle, wanted.bundle);
+  if (!trade) return { ok: false, reason: "The terms could not be written.", quote: quote };
   const record = ensureEmpirePacts(empire);
   if (record) record.lastTradeTurn = state.turn;
-  const cfg = getExchangeConfig();
-  rewardEmpireOpinion(empire, cfg.opinionTrade == null ? 3 : cfg.opinionTrade);
+  const opinionDelta = getTradeOpinionReward(empire, given.bundle, wanted.bundle);
+  if (opinionDelta > 0) rewardEmpireOpinion(empire, opinionDelta);
   if (!empire.stats) empire.stats = {};
   empire.stats.trades = (empire.stats.trades || 0) + 1;
-  empire.lastAction = "Traded with you";
+  empire.lastAction = "Signed a trade with you";
   empire.lastActionTurn = state.turn;
   pushMilitaryLog({
     tone: "diplo",
     empireId: empire.id,
-    text: "Trade with " + empire.name + " · sent " + sent.join(" ") + ", received " + received.join(" ")
+    text: "Trade with " + empire.name + " signed · " + formatTradeBundle(trade.give) +
+      " for " + formatTradeBundle(trade.want) + " per turn · first shipment next turn" +
+      (opinionDelta > 0 ? " · goodwill +" + opinionDelta : "")
   });
-  if (typeof toast === "function") toast("⚖ Trade with " + empire.short + " · " + received.join(" "));
-  return { ok: true, reason: "", give: given.bundle, want: wanted.bundle, quote: quote };
+  if (typeof toast === "function") {
+    toast("⚖ Trade signed · " + empire.short + " · route it in EMPIRE → TRADE");
+  }
+  return { ok: true, reason: "", give: given.bundle, want: wanted.bundle, quote: quote, trade: trade };
 }
 
 /* The barter table's button. The quote is the answer, so a refused deal says
@@ -1837,7 +2621,10 @@ function playerTradeWith(empireId, give, want) {
 /* The draft is a form, not a decision: it lives on the open dossier and is
    dropped with the sheet, so it never reaches a save file. */
 function createTradeDraft() {
-  return { give: { minerals: 0, energy: 0 }, want: { influence: 0, research: 0 } };
+  return {
+    give: { minerals: 0, energy: 0 },
+    want: { energy: 0, minerals: 0 }
+  };
 }
 
 function getTradeDraft() {
@@ -1849,7 +2636,7 @@ function getTradeDraft() {
   const draft = sheet.trade;
   const cap = getExchangeMaxAmount();
   if (!draft.give || typeof draft.give !== "object") draft.give = { minerals: 0, energy: 0 };
-  if (!draft.want || typeof draft.want !== "object") draft.want = { influence: 0, research: 0 };
+  if (!draft.want || typeof draft.want !== "object") draft.want = { energy: 0, minerals: 0 };
   EXCHANGE_GIVE.forEach(function (resource) {
     draft.give[resource] = clamp(Math.floor(Number(draft.give[resource]) || 0), 0, cap);
   });
@@ -2072,67 +2859,194 @@ function expireDiplomacyPacts() {
 
 /* ---------- charts ---------- */
 
-function getChartsCost() {
-  const value = getExchangeConfig().chartsCost;
-  return Math.max(0, Math.floor(value == null ? 15 : value));
+/* Charts are sold by the sector, not as one bundle. The price is deliberately
+   high: one sector is a whole neighbourhood of the galaxy. */
+function getChartsCostPerSector() {
+  const value = getExchangeConfig().chartsCostPerSector;
+  return Math.max(0, Math.floor(value == null ? 100 : value));
 }
 
+/* The price of a purchase. A chart row quotes one sector; the preview passes
+   the number the player has selected. */
+function getChartsCost(sectorCount) {
+  const count = sectorCount == null ? 1 : Math.max(0, Math.floor(Number(sectorCount) || 0));
+  return getChartsCostPerSector() * count;
+}
+
+function getChartsPurchasedSectorIds(empire) {
+  const record = getEmpirePacts(empire);
+  if (!record || !Array.isArray(record.chartsSectors)) return [];
+  const ids = [];
+  record.chartsSectors.forEach(function (id) {
+    if (typeof id === "string" && getSector(id) && ids.indexOf(id) === -1) ids.push(id);
+  });
+  return ids;
+}
+
+/* A legacy save bought the whole bundle in one go and carries only
+   chartsTurn. It still counts as a purchase for the telemetry, even though
+   the per-sector list is empty. */
 function hasEmpireCharts(empire) {
   const record = getEmpirePacts(empire);
-  return !!(record && typeof record.chartsTurn === "number" && isFinite(record.chartsTurn));
+  if (!record) return false;
+  if (Array.isArray(record.chartsSectors) && record.chartsSectors.length) return true;
+  return typeof record.chartsTurn === "number" && isFinite(record.chartsTurn);
 }
 
-/* How many hexes of the power's home sector its charts would actually add.
-   Buying a map already in hand is not a trade. */
-function getChartsMissingCount(empire) {
-  if (!empire || !empire.sectorId) return 0;
-  const sector = getSector(empire.sectorId);
-  if (!sector) return 0;
-  let missing = 0;
+/* The sectors a power has charted: its home, every sector holding one of its
+   worlds, hulls or works, and the sectors one lane out from those. This is the
+   pool the map office may sell from; availability below narrows it to the
+   sectors the player does not already hold in full. */
+function getEmpireChartSectors(empire) {
+  if (!empire || !state || !state.galaxy) return [];
+  const ids = [];
+  function add(id) {
+    if (id && getSector(id) && ids.indexOf(id) === -1) ids.push(id);
+  }
+  add(empire.sectorId);
+  (empire.systems || []).forEach(function (systemId) {
+    const system = typeof getSystem === "function" ? getSystem(systemId) : null;
+    if (system && getColonyOwnerId(system) === empire.id) add(system.sectorId);
+  });
+  (state.galaxy.sectors || []).forEach(function (sector) {
+    if (!sector) return;
+    const holdsFleet = Object.keys(sector.rivalFleets || {}).some(function (key) {
+      return (sector.rivalFleets[key] || []).some(function (ship) {
+        return !!ship && ship.owner === empire.id;
+      });
+    });
+    const holdsWorks = Object.keys(sector.structures || {}).some(function (key) {
+      const structure = sector.structures[key];
+      return !!structure && structure.owner === empire.id;
+    });
+    if (holdsFleet || holdsWorks) add(sector.id);
+  });
+  ids.slice().forEach(function (id) {
+    const sector = getSector(id);
+    (sector && sector.neighbors ? sector.neighbors : []).forEach(add);
+  });
+  return ids.map(getSector).filter(Boolean).sort(function (a, b) {
+    if (a.ring !== b.ring) return a.ring - b.ring;
+    return String(a.name).localeCompare(String(b.name));
+  });
+}
+
+/* A sector is off the table once every hex is already in the player's atlas.
+   The old code counted missing hexes; a per-sector purchase needs the sector
+   verdict, because a half-charted sector is still a valid product. */
+function isSectorFullyCharted(sectorOrId) {
+  const sector = typeof sectorOrId === "string" ? getSector(sectorOrId) : sectorOrId;
+  if (!sector || !sector.id) return false;
   for (let row = 0; row < CONFIG.sector.rows; row += 1) {
     for (let col = 0; col < CONFIG.sector.cols; col += 1) {
       if (!isInsideSector(row, col)) continue;
-      if (!isHexExplored(row, col, sector.id)) missing += 1;
+      if (!isHexExplored(row, col, sector.id)) return false;
     }
   }
-  return missing;
+  return true;
 }
 
+/* One read of the map office's stock: the whole charted bundle, the sectors
+   still for sale and the sectors already on the player's map. A sector bought
+   earlier stays owned even if a hand-edited save loses its explored hexes. */
+function getEmpireChartAvailability(empire) {
+  const bundle = getEmpireChartSectors(empire);
+  const purchased = getChartsPurchasedSectorIds(empire);
+  const available = [];
+  const owned = [];
+  bundle.forEach(function (sector) {
+    if (purchased.indexOf(sector.id) !== -1 || isSectorFullyCharted(sector.id)) {
+      owned.push(sector);
+    } else {
+      available.push(sector);
+    }
+  });
+  return { bundle: bundle, available: available, owned: owned, purchased: purchased };
+}
+
+function sanitizeChartSelection(empire, sectorIds) {
+  const availability = getEmpireChartAvailability(empire);
+  const pending = Array.isArray(sectorIds)
+    ? sectorIds
+    : availability.available.map(function (sector) { return sector.id; });
+  const allowed = availability.available.map(function (sector) { return sector.id; });
+  const out = [];
+  pending.forEach(function (id) {
+    if (typeof id !== "string") return;
+    if (allowed.indexOf(id) === -1 || out.indexOf(id) !== -1) return;
+    out.push(id);
+  });
+  return out;
+}
+
+/* The purchase blocker adds the two things a map screen knows and a treaty
+   row does not: what is selected and whether the purse covers it. */
+function getChartPurchaseBlocker(empire, sectorIds) {
+  const blocker = getChartsBlocker(empire);
+  if (blocker) return blocker;
+  const selected = sanitizeChartSelection(empire, sectorIds);
+  if (!selected.length) return "select at least one sector";
+  const cost = getChartsCost(selected.length);
+  if (getPlayerStock("minerals") < cost) {
+    return "not enough minerals (need " + cost + " ⛏)";
+  }
+  return null;
+}
+
+/* Why a sector cannot be bought today, in the map office's own words. The
+   per-sector availability check is the important part: a fully charted
+   sector is not for sale, whatever the player has selected. */
 function getChartsBlocker(empire) {
   if (!empire || !empire.id) return "that power is gone";
   if (!isExchangeEnabled()) return "trade is switched off for this run";
   if (empire.active === false) return "that power is gone";
   if (!empire.met) return "you have not met it";
-  if (hasEmpireCharts(empire)) return "you already hold its charts";
   const relation = getEmpireRelation(empire, "player");
   if (!relation) return "it keeps no dealings with you";
   if (relation.stance === "war") return "it will not sell charts to an enemy";
   const cfg = getExchangeConfig();
   const min = cfg.chartsMinOpinion == null ? 0 : cfg.chartsMinOpinion;
   if (relation.opinion < min) return "it will not share charts at " + relation.opinion + " goodwill";
-  if (!getChartsMissingCount(empire)) return "its home sector is already charted";
-  if (getPlayerStock("minerals") < getChartsCost()) return "not enough minerals";
+  if (!getEmpireChartAvailability(empire).available.length) {
+    return "its charted sectors are already on your map";
+  }
   return null;
+}
+
+/* How many hexes the sectors still for sale would actually add. */
+function getChartsMissingCount(empire) {
+  let missing = 0;
+  getEmpireChartAvailability(empire).available.forEach(function (sector) {
+    for (let row = 0; row < CONFIG.sector.rows; row += 1) {
+      for (let col = 0; col < CONFIG.sector.cols; col += 1) {
+        if (!isInsideSector(row, col)) continue;
+        if (!isHexExplored(row, col, sector.id)) missing += 1;
+      }
+    }
+  });
+  return missing;
 }
 
 /* Charts are data, not vision: they are written into the atlas, so the fog
    stays open after the purchase. That is the difference between buying a map
-   and standing next to an ally. */
-function revealEmpireCharts(empire) {
-  if (!empire || !empire.sectorId || !state) return 0;
-  const sector = getSector(empire.sectorId);
-  if (!sector) return 0;
+   and standing next to an ally. Only the selected sectors are revealed. */
+function revealEmpireCharts(empire, sectorIds) {
+  if (!empire || !state) return 0;
+  const selected = sanitizeChartSelection(empire, sectorIds);
   let charted = 0;
-  for (let row = 0; row < CONFIG.sector.rows; row += 1) {
-    for (let col = 0; col < CONFIG.sector.cols; col += 1) {
-      if (!isInsideSector(row, col)) continue;
-      if (isHexExplored(row, col, sector.id)) continue;
-      markHexExplored(row, col, sector.id);
-      charted += 1;
+  selected.map(getSector).filter(Boolean).forEach(function (sector) {
+    for (let row = 0; row < CONFIG.sector.rows; row += 1) {
+      for (let col = 0; col < CONFIG.sector.cols; col += 1) {
+        if (!isInsideSector(row, col)) continue;
+        if (isHexExplored(row, col, sector.id)) continue;
+        markHexExplored(row, col, sector.id);
+        charted += 1;
+      }
     }
-  }
+  });
   return charted;
 }
+
 
 /* ---------- player actions ---------- */
 
@@ -2202,29 +3116,47 @@ function playerPactAction(empireId, kind) {
   return getEmpirePact(empire, kind) ? playerBreakPact(empire.id, kind) : playerProposePact(empire.id, kind);
 }
 
-function playerBuyCharts(empireId) {
+function playerBuyCharts(empireId, sectorIds) {
   const empire = getEmpire(empireId);
   if (!empire || !canPlayDiplomacy()) return false;
-  const blocker = getChartsBlocker(empire);
+  const selected = sanitizeChartSelection(empire, sectorIds);
+  const blocker = getChartPurchaseBlocker(empire, selected);
   if (blocker) {
     if (typeof toast === "function") toast("No charts: " + blocker + ".");
     return false;
   }
-  const cost = getChartsCost();
-  spendPlayerStock("minerals", cost);
+  const cost = getChartsCost(selected.length);
+  const paid = spendPlayerStock("minerals", cost);
+  if (paid < cost) {
+    /* The blocker checked the purse first; this guard keeps a direct caller
+       from half-paying for a map. put the ore back and refuse cleanly. */
+    if (paid > 0) grantPlayerStock("minerals", paid);
+    if (typeof toast === "function") toast("No charts: not enough minerals.");
+    return false;
+  }
+  const charted = revealEmpireCharts(empire, selected);
   const record = ensureEmpirePacts(empire);
-  if (record) record.chartsTurn = state.turn;
+  if (record) {
+    if (!Array.isArray(record.chartsSectors)) record.chartsSectors = [];
+    selected.forEach(function (id) {
+      if (record.chartsSectors.indexOf(id) === -1) record.chartsSectors.push(id);
+    });
+    record.chartsTurn = state.turn;
+  }
   const cfg = getExchangeConfig();
   rewardEmpireOpinion(empire, cfg.opinionCharts == null ? 5 : cfg.opinionCharts);
-  const charted = revealEmpireCharts(empire);
-  empire.lastAction = "Sold you its charts";
+  const count = selected.length;
+  empire.lastAction = "Sold you " + count + (count === 1 ? " sector of charts" : " sectors of charts");
   empire.lastActionTurn = state.turn;
   pushMilitaryLog({
     tone: "diplo",
     empireId: empire.id,
-    text: "Charts of " + empire.name + " bought for " + cost + " ⛏ · " + charted + " hexes charted"
+    text: "Charts of " + empire.name + " bought · " + count +
+      (count === 1 ? " sector" : " sectors") + " for " + cost + " ⛏ · " + charted + " hexes charted"
   });
-  if (typeof toast === "function") toast("🗺 " + charted + " hexes charted · " + empire.short);
+  if (typeof toast === "function") {
+    toast("🗺 " + count + (count === 1 ? " sector" : " sectors") + " charted · " + empire.short);
+  }
   refreshDiplomacyView(empire.id);
   return true;
 }
@@ -2244,7 +3176,7 @@ function getOfferTermsLabel(offer) {
     if (amount) got.push(amount + " " + EXCHANGE_ICONS[resource]);
   });
   if (!sent.length || !got.length) return "";
-  return sent.join(" ") + " for " + got.join(" ");
+  return sent.join(" ") + " for " + got.join(" ") + " / turn";
 }
 
 /* ---------- shared vision ---------- */

@@ -1204,11 +1204,11 @@ function debugMilitaryHTML(live) {
           "opinionRefused", "opinionIgnored", "sharedVision", "allyDefense"]
       })),
     debugSectionHTML("military-exchange", "Trade & treaties",
-      "A power prices its own goods from a base price and an archetype appetite, and asks a margin on top that goodwill walks down. Trades are instant, so the quote on the dossier is the answer. Pacts, research agreements and star charts are offers like a ceasefire.",
+      "A power prices its own goods from a base price and an archetype appetite, and asks a margin on top that goodwill walks down. Trades are instant, so the quote on the dossier is the answer. Pacts, research agreements and star charts are offers like a ceasefire; charts are sold sector by sector.",
       renderDebugObjectHTML(CONFIG.exchange, "exchange", {
         source: "config",
         keys: ["enabled", "price", "appetite", "margin", "marginFloor", "marginOpinion",
-          "maxAmount", "cooldown", "minOpinion", "chartsCost", "chartsMinOpinion",
+          "maxAmount", "cooldown", "minOpinion", "chartsCostPerSector", "chartsMinOpinion",
           "napTurns", "napMinOpinion", "researchTurns", "researchMinOpinion", "researchBonus",
           "opinionTrade", "opinionCharts", "opinionNap", "opinionNapBroken",
           "opinionResearch", "opinionResearchBroken"]

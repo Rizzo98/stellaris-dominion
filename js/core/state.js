@@ -199,6 +199,11 @@ function createInitialState(ethicId) {
        standing, so it lives beside the relation instead of inside it — the
        opinion record is rebuilt on every goodwill change. */
     pacts: {},
+    /* Standing trade agreements. Each entry is a per-turn barter with its own
+       source/destination sector routes, last settlement and status. The
+       serial keeps ids stable across a cancel and a new signature. */
+    trades: [],
+    tradeSerial: 0,
     shipSerial: startingFleet.length,
     tech: {
       active: null,
@@ -221,6 +226,14 @@ function createInitialState(ethicId) {
       /* Tech tab: the selected category (building / military / trade). The
          final project is pinned below whichever category is open. */
       techCategory: "building",
+      /* Empire tab: the open section (my empire / rival powers / trade), the
+         rival filter chip and the dedicated dossier that replaced the old
+         bottom sheet. The dossier is transient UI and never saved; the open
+         section and the filter are preferences and travel with the run. */
+      empireTab: "empire",
+      empireFilter: "all",
+      empireDetail: null,
+      empireTrade: null,
       activeSector: homeSector.id,
       selectedHex: null,
       selectedSystem: null,
