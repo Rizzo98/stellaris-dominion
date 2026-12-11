@@ -321,7 +321,18 @@ function renderEmpireStats(summary) {
 
 function getColonyAttentionPill(system, planet) {
   if (typeof getSystemSiege === "function" && getSystemSiege(system)) {
-    return '<span class="pill alert">🏴 SIEGE</span>';
+    const info = typeof getColonySiegeInfo === "function" ? getColonySiegeInfo(system) : null;
+    const fading = !!(info && info.decaying);
+    const turns = info ? info.turnsLeft : 0;
+    const label = fading
+      ? "SIEGE"
+      : (turns > 0 ? "SIEGE " + turns + "T" : "SIEGE NOW");
+    const title = fading
+      ? "Siege fading: the besiegers have left"
+      : (turns > 0
+          ? "Siege: falls in " + turns + " turns unless answered"
+          : "Siege: falls this turn unless answered");
+    return '<span class="pill alert" title="' + title + '">🏴 ' + label + '</span>';
   }
   const hasConstruction = (system.slots || []).some(function (slot) {
     return slot && slot.underConstruction;
@@ -419,7 +430,19 @@ function renderEmpireMilitary(econ, military) {
       '<span>⚔ ' + military.battles + (military.battles === 1 ? " ENGAGEMENT" : " ENGAGEMENTS") +
         ' · 🏴 ' + military.raids + (military.raids === 1 ? " RAID" : " RAIDS") + ' SUFFERED</span>' +
       (sieges.length
-        ? '<span class="text-bad">🏴 ' + sieges.length + ' SIEGE' + (sieges.length === 1 ? "" : "S") + ' IN PROGRESS</span>'
+        ? (function () {
+            const first = sieges[0];
+            const info = first.info || {};
+            const turns = info.turnsLeft || 0;
+            const when = info.decaying ? "FADE" : (turns > 0 ? turns + "T" : "NOW");
+            const title = info.decaying
+              ? "Siege fading: the besiegers have left"
+              : (turns > 0
+                  ? "Siege: falls in " + turns + " turns unless answered"
+                  : "Siege: falls this turn unless answered");
+            return '<span class="text-bad" title="' + title + '">🏴 ' + first.system.name + ' ' + when +
+              (sieges.length > 1 ? " +" + (sieges.length - 1) : "") + '</span>';
+          })()
         : activeRaids
           ? '<span class="text-gold">⚔ ' + activeRaids + ' RAID' + (activeRaids === 1 ? "" : "S") + ' ACTIVE</span>'
           : '<span class="text-muted">LANES QUIET</span>') +

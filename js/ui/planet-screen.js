@@ -1415,8 +1415,9 @@ function anomalySectionHTML(anomaly) {
 }
 
 /* A colony under siege, from either side. The map marks the hex; this card
-   is where the pressure numbers live: who presses, how far it has come, how
-   many turns the world has left and what breaks the siege. */
+   is the receipt: the world, who presses it, the next tick's ledger and what
+   happens if the bar fills. The labels stay short because the card sits on a
+   phone above the colony itself. */
 function siegeSectionHTML(system) {
   if (!system) return "";
   const info = getColonySiegeInfo(system);
@@ -1426,20 +1427,82 @@ function siegeSectionHTML(system) {
   if (isMine && !info.active) return "";
   if (!isMine && (!info.active || info.besiegerId !== "player")) return "";
 
-  const besiegerLabel = info.besieger && info.besieger.id === "player"
-    ? "Your fleet"
-    : (info.besieger ? info.besieger.name : "A hostile fleet");
-  const ownerLabel = getColonyOwnerLabel(system);
-  const turnsLabel = info.turnsLeft === 1 ? "1 turn" : info.turnsLeft + " turns";
-  const title = isMine
-    ? besiegerLabel + " is pressing this world"
-    : "Your fleet is pressing this world";
-  const meta = "Defence " + info.progress + "/" + info.needed + " · " +
-    (isMine ? "falls in " + turnsLabel + " unless answered" : turnsLabel + " to take it");
-  const note = isMine
-    ? "A patrol or stronghold covering this hex lifts the siege outright, and progress decays once the besiegers leave. At half progress a production building and some people burn."
-    : "The world changes hands when the bar fills. Move the fleet off the hex and the progress decays; a " +
-      ownerLabel + " patrol or stronghold covering the hex lifts the siege entirely.";
+  const built = (system.slots || []).filter(function (slot) {
+    return !!slot && !slot.underConstruction;
+  }).length;
+  const population = typeof getColonyPopulation === "function" ? getColonyPopulation(system) : 0;
+  const ownerKind = isMine
+    ? (info.capture.capital ? "YOUR CAPITAL" : "YOUR COLONY")
+    : (info.capture.capital ? "RIVAL CAPITAL" : "RIVAL COLONY");
+  const targetEmpire = !isMine ? getEmpire(info.ownerId) : null;
+  const ring = targetEmpire ? targetEmpire.ring : null;
+  const meta = isMine
+    ? ownerKind + " · " + population + " POP · " + built + " BLD"
+    : ownerKind + (ring == null ? "" : " · RING " + ring);
+
+  const attacker = isMine
+    ? (info.besieger ? info.besieger.name : "HOSTILES")
+    : "YOUR FLEET";
+  const hullLabel = info.hulls === 1 ? "1 HULL" : info.hulls + " HULLS";
+  const turnsShort = info.decaying
+    ? "DECAY"
+    : (info.turnsLeft <= 0 ? "NOW" : info.turnsLeft + "T LEFT");
+  const leftTitle = info.decaying
+    ? "Fading."
+    : (info.turnsLeft <= 0 ? "Falls this turn." : info.turnsLeft + " turns left.");
+  const readoutTitle = "Siege of " + system.name + ": " + info.percent + "%. " + leftTitle;
+  const barLabel = "Siege of " + system.name + " " + info.percent + " percent" +
+    (info.decaying ? ", fading" : (info.turnsLeft <= 0 ? ", falls this turn" : ", " + info.turnsLeft + " turns left"));
+
+  let lootLabel;
+  let lootText;
+  if (info.decaying) {
+    lootLabel = "DECAYING";
+    lootText = "−" + info.decayPerTurn + " / TURN";
+  } else {
+    lootLabel = isMine ? "THEY TAKE / TURN" : "YOU TAKE / TURN";
+    const minerals = info.loot ? info.loot.minerals : 0;
+    const stability = info.loot ? info.loot.stability : 0;
+    const bits = [minerals > 0
+      ? (isMine ? "−" : "+") + minerals + " ⛏"
+      : "0 ⛏"];
+    if (stability > 0) bits.push("−" + stability + " STAB");
+    lootText = bits.join(" · ");
+  }
+
+  let secondLabel;
+  let secondText;
+  if (info.decaying) {
+    secondLabel = "LIFTS IN";
+    secondText = info.turnsLeft + "T";
+  } else if (isMine) {
+    secondLabel = info.attrition.done ? "BURNED" : "AT " + info.attrition.percent + "%";
+    if (info.attrition.done) {
+      secondText = "DONE";
+    } else {
+      const bits = [];
+      if (info.attrition.buildings) bits.push("−" + info.attrition.buildings + " BLD");
+      if (info.attrition.people) bits.push("−" + info.attrition.people + " POP");
+      secondText = bits.length ? bits.join(" · ") : "—";
+    }
+  } else {
+    secondLabel = info.capture.enabled ? "ON CAPTURE" : "IF FALLS";
+    if (!info.capture.enabled) {
+      secondText = "RAZED";
+    } else {
+      const bits = [];
+      if (info.capture.population) bits.push("+" + info.capture.population + " POP");
+      bits.push("NO PROD");
+      secondText = bits.join(" · ");
+    }
+  }
+
+  const stake = !isMine
+    ? ""
+    : (info.capture.capital ? "IF FALLS · RUN ENDS" : "IF FALLS · WORLD LOST");
+  const rule = isMine
+    ? "🛡 PATROL / STRONGHOLD LIFTS"
+    : "🛡 RIVAL COVERAGE LIFTS";
 
   return (
     '<div class="planet-section siege-section ' + (isMine ? "defending" : "pressing") + '">' +
@@ -1449,17 +1512,55 @@ function siegeSectionHTML(system) {
         '<div class="siege-head">' +
           '<span class="siege-glyph" aria-hidden="true">🏴</span>' +
           '<span class="siege-main">' +
-            '<span class="siege-title">' + title + '</span>' +
+            '<span class="siege-title">' + system.name + '</span>' +
             '<span class="siege-meta">' + meta + '</span>' +
           '</span>' +
-          '<span class="siege-percent">' + info.percent + "%</span>" +
-        "</div>" +
-        '<div class="siege-bar" role="img" aria-label="Siege progress ' + info.percent + ' percent">' +
+          '<span class="siege-readout" title="' + readoutTitle + '">' +
+            '<b>' + info.percent + '%</b>' +
+            '<small>' + turnsShort + '</small>' +
+          '</span>' +
+        '</div>' +
+        '<div class="siege-bar" role="img" aria-label="' + barLabel + '">' +
           '<span style="width:' + info.percent + '%"></span>' +
-        "</div>" +
-        '<p class="planet-footnote">' + note + "</p>" +
-      "</div>" +
-    "</div>"
+        '</div>' +
+        '<div class="siege-ledger">' +
+          '<div class="siege-row ' + (isMine ? "loss" : "gain") + '">' +
+            '<span class="siege-label">' + lootLabel + '</span>' +
+            '<span class="siege-value">' + lootText + '</span>' +
+          '</div>' +
+          '<div class="siege-row ' + (isMine && !info.decaying ? "loss" : "gain") + '">' +
+            '<span class="siege-label">' + secondLabel + '</span>' +
+            '<span class="siege-value">' + secondText + '</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="siege-foot">' +
+          '<span class="siege-attacker">⚑ ' + attacker + ' · ' + hullLabel + '</span>' +
+          (stake ? '<span class="siege-stake">' + stake + '</span>' : "") +
+        '</div>' +
+        '<div class="siege-rule">' + rule + '</div>' +
+      '</div>' +
+    '</div>'
+  );
+}
+
+/* A captured world keeps a short receipt for two turns: the people kept and
+   the production buildings that did not survive. The head count is stamped at
+   capture, so later growth does not rewrite the receipt. */
+function capturedNoteHTML(system) {
+  if (!system || !system.capturedTurn || system.owner || !system.colonized) return "";
+  if (!state || typeof state.turn !== "number") return "";
+  const age = state.turn - system.capturedTurn;
+  if (age < 0 || age > 2) return "";
+  const population = typeof system.capturedPopulation === "number" && isFinite(system.capturedPopulation)
+    ? Math.max(0, Math.floor(system.capturedPopulation))
+    : (typeof getColonyPopulation === "function" ? getColonyPopulation(system) : 0);
+  return (
+    '<div class="planet-capture-note" title="Captured on turn ' + system.capturedTurn +
+      '. The world kept ' + population + ' people and no production buildings.">' +
+      '<span class="capture-mark" aria-hidden="true">⚑</span>' +
+      '<span class="capture-title">TAKEN T' + system.capturedTurn + '</span>' +
+      '<span class="capture-spoils">KEPT ' + population + ' POP · NO PROD</span>' +
+    '</div>'
   );
 }
 
@@ -1510,6 +1611,7 @@ function worldTabHTML(system, charted, row, col) {
         '</div>' +
       '</div>'
     );
+    parts.push(siegeSectionHTML(system));
     parts.push(
       '<div class="planet-section rival-hold-section">' +
         '<div class="planet-section-head"><h3>RIVAL CONTROL</h3><span class="slot-count text-bad">' +
@@ -1531,10 +1633,9 @@ function worldTabHTML(system, charted, row, col) {
         (empire
           ? '<div class="planet-actions"><button class="secondary-btn" data-rival-sheet="' + empire.id + '">OPEN RIVAL DOSSIER</button></div>'
           : "") +
-        '<p class="planet-footnote">This system is claimed by a rival power and cannot be colonised. Hold the hex with your fleet, with no rival patrol or stronghold covering it, and the world can be taken by siege. A planet hex cannot be used to build by your builder.</p>' +
+        '<p class="planet-footnote">A rival world cannot be colonised. Hold this hex to press it; planet hexes cannot be built on.</p>' +
       '</div>'
     );
-    parts.push(siegeSectionHTML(system));
     if (structure) parts.push(structureSectionHTML(structure, sector ? sector.id : null, structureKey));
     parts.push(builderPlanetNoteHTML(row, col));
     return parts.join("");
@@ -1632,6 +1733,7 @@ function worldTabHTML(system, charted, row, col) {
       "</div>" +
     "</div>"
   );
+  parts.push(capturedNoteHTML(system));
 
   if (structure) parts.push(structureSectionHTML(structure, sector ? sector.id : null, structureKey));
 

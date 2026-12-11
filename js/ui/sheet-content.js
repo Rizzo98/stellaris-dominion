@@ -425,11 +425,20 @@ function rivalSheetHTML(empire) {
     }));
   }
   if (sieges.length) {
+    const firstSiege = sieges[0].info || {};
+    const firstLoot = firstSiege.loot || {};
+    const sub = sieges.length === 1
+      ? (firstSiege.decaying
+          ? "Fading · the besiegers have left"
+          : "Falls in " + (firstSiege.turnsLeft || 0) + "T" +
+            (firstLoot.minerals ? " · −" + firstLoot.minerals + " ⛏/T" : "") +
+            (firstLoot.stability ? " · −" + firstLoot.stability + " STAB/T" : ""))
+      : "Several of your colonies are under siege";
     parts.push(breakdownRow("Pressing", sieges.map(function (entry) {
       return entry.system.name;
     }).join(", "), {
       amountClass: "text-bad",
-      sub: sieges.length === 1 ? "One of your colonies is under siege" : "Several of your colonies are under siege"
+      sub: sub
     }));
   }
   /* Meeting an empire does not chart its home sector. The dossier keeps the

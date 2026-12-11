@@ -205,6 +205,11 @@ const els = {
   continueSave: byId("continue-save"),
   loadSaveStart: byId("load-save-file-start"),
   saveFileInput: byId("save-file-input"),
+  scenarioToggle: byId("scenario-toggle"),
+  scenarioPanel: byId("scenario-panel"),
+  scenarioList: byId("scenario-list"),
+  scenarioCount: byId("scenario-count"),
+  scenarioPanelMeta: byId("scenario-panel-meta"),
   toast: byId("toast")
 };
 

@@ -273,6 +273,68 @@ function testSiegeTick() {
   ok(info.turnsLeft >= 1, "the info forecasts the turns left");
 }
 
+/* ---------- the next tick's receipt ---------- */
+
+function testSiegePreview() {
+  reset();
+  clearFleets();
+  const home = homeId();
+  const empire = run("state.empires[0].id");
+  run("setSectorStock('" + homeSector() + "', 'minerals', 10); state.stability = 70;");
+  placeRaider(empire, homeRow(), homeCol(), homeSector());
+  tick(2);
+
+  const info = run("getColonySiegeInfo(getSystem('" + home + "'))");
+  eq(info.loot.minerals, 3, "the card previews the minerals the next tick takes");
+  eq(info.loot.max, run("CONFIG.siege.lootPerTurn"), "the preview knows the configured loot cap");
+  eq(info.loot.stability, 1, "the card previews the stability the next tick takes");
+  eq(info.attrition.percent, 50, "the attrition threshold is a share of the defence");
+  eq(info.attrition.buildings, 1, "one building is exposed at attrition");
+  eq(info.attrition.people, 1, "the attrition people loss is previewed");
+  eq(info.attrition.done, false, "the attrition is still ahead");
+  eq(info.capture.capital, true, "the capital flags the run-ending stake");
+  eq(info.capture.enabled, true, "capture is the default outcome");
+  eq(info.hulls, 1, "the card counts the besieging hulls");
+  eq(info.decaying, false, "a held siege is not decaying");
+  eq(info.turnsLeft, 4, "four progress points remain at one hull a turn");
+
+  /* Loot at zero means the resolver never reaches stability either. */
+  run("CONFIG.siege.lootPerTurn = 0;");
+  const noLoot = run("getColonySiegeInfo(getSystem('" + home + "'))");
+  eq(noLoot.loot.minerals, 0, "a zero loot cap takes no minerals");
+  eq(noLoot.loot.stability, 0, "a zero loot cap takes no stability");
+  run("CONFIG.siege.lootPerTurn = 3;");
+
+  /* With no hull left in the hex, the same record turns into a decay ledger. */
+  run("getSector('" + homeSector() + "').rivalFleets = {};");
+  const fading = run("getColonySiegeInfo(getSystem('" + home + "'))");
+  eq(fading.decaying, true, "an empty hex leaves the siege fading");
+  eq(fading.hulls, 0, "the card counts no besiegers");
+  eq(fading.loot.minerals, 0, "a fading siege takes no minerals");
+  eq(fading.loot.stability, 0, "a fading siege takes no stability");
+  eq(fading.turnsLeft, 2, "two points of progress decay one a turn");
+
+  /* A rival world shows what the player would gain, not the rival's loss. */
+  reset();
+  clearFleets();
+  const target = run("(function () {" +
+    "  const e = state.empires[0];" +
+    "  e.minerals = 20;" +
+    "  const s = getSystem(e.capitalSystemId);" +
+    "  return { id: s.id, sectorId: s.sectorId, row: s.row, col: s.col, name: s.name };" +
+    "})()");
+  placePlayerShip(target.row, target.col, target.sectorId, "preview-assault");
+  tick(1);
+  const assault = run("getColonySiegeInfo(getSystem('" + target.id + "'))");
+  eq(assault.loot.minerals, 3, "a player assault previews the minerals it takes");
+  eq(assault.loot.stability, 0, "a rival colony loses no player stability");
+  eq(assault.capture.population, 2, "a captured rival world keeps the configured people");
+  eq(assault.capture.buildings, 0, "a captured rival world keeps no buildings");
+  eq(assault.capture.capital, true, "the rival capital is flagged as the seat of power");
+  eq(assault.hulls, 1, "the assault counts the player's hull");
+  eq(assault.decaying, false, "the assault is still being pressed");
+}
+
 function testCoverageLiftsSiege() {
   reset();
   clearFleets();
@@ -412,6 +474,7 @@ function testPlayerTakesRivalWorld() {
     "ownership answers the player");
   eq(system.population, run("Math.max(CONFIG.siege.minCapturedPopulation, Math.floor(getEconomyConfig().startingPopulation.colony * CONFIG.siege.capturedPopulationShare))"),
     "a captured world keeps a share of its people");
+  eq(system.capturedPopulation, system.population, "the capture stamps the people kept");
   eq(system.slots.filter(Boolean).length, 0, "a captured world keeps no production buildings");
   ok(system.populationBlocks.length > 0, "a captured world still has its starting housing block");
   eq(run("getEmpire('" + empireInfo.id + "').systems.indexOf('" + empireInfo.systemId + "')"), -1,
@@ -421,6 +484,20 @@ function testPlayerTakesRivalWorld() {
     "the spoils are paid into the local ledger");
   eq(run("isHexExplored(" + empireInfo.row + ", " + empireInfo.col + ", '" + empireInfo.sectorId + "')"), true,
     "the taken hex is charted");
+
+  const note = run("capturedNoteHTML(getSystem('" + empireInfo.systemId + "'))");
+  ok(note.indexOf("TAKEN T") !== -1, "a captured world gets a receipt");
+  ok(note.indexOf("KEPT 2 POP") !== -1, "the receipt says how many people were kept");
+  ok(note.indexOf("NO PROD") !== -1, "the receipt says no production buildings survived");
+  const captureLog = run("state.military.log.filter(function (entry) { return entry.text.indexOf('taken from') !== -1; }).pop()");
+  ok(!!captureLog && captureLog.text.indexOf("+2 pop") !== -1,
+    "the capture dispatch reports the people gained");
+  run("getSystem('" + empireInfo.systemId + "').population = 5;");
+  ok(run("capturedNoteHTML(getSystem('" + empireInfo.systemId + "'))").indexOf("KEPT 2 POP") !== -1,
+    "the receipt keeps the head count stamped at capture");
+  run("state.turn += 3;");
+  eq(run("capturedNoteHTML(getSystem('" + empireInfo.systemId + "'))"), "",
+    "the capture receipt fades after two turns");
 }
 
 function testRazeMode() {
@@ -611,21 +688,38 @@ function testSiegeCard() {
   reset();
   clearFleets();
   const home = homeId();
+  const homeName = run("getSystem('" + home + "').name");
   const empire = run("state.empires[0].id");
+  const empireName = run("getEmpire('" + empire + "').name");
   eq(run("siegeSectionHTML(getSystem('" + home + "'))"), "",
     "a quiet colony has no siege card");
 
+  run("setSectorStock('" + homeSector() + "', 'minerals', 20); state.stability = 70;");
   placeRaider(empire, homeRow(), homeCol(), homeSector());
   tick(2);
   const card = run("siegeSectionHTML(getSystem('" + home + "'))");
-  const empireName = run("getEmpire('" + empire + "').name");
   ok(card.indexOf("UNDER SIEGE") !== -1, "the card marks a player colony under siege");
+  ok(card.indexOf(homeName) !== -1, "the card names the world under attack");
+  ok(card.indexOf("YOUR CAPITAL") !== -1, "the card says whose world it is");
+  ok(card.indexOf("3 POP") !== -1 && card.indexOf("2 BLD") !== -1,
+    "the card says what is on the world");
   ok(card.indexOf("siege-bar") !== -1, "the card draws the progress bar");
-  ok(card.indexOf("siege-percent") !== -1, "the card prints the share");
+  ok(card.indexOf("siege-readout") !== -1, "the card prints the share and the timer");
+  ok(card.indexOf("4T LEFT") !== -1, "the card says how long the world has");
+  ok(card.indexOf("THEY TAKE / TURN") !== -1, "the card labels the next tick's loss");
+  ok(card.indexOf("−3 ⛏") !== -1, "the card shows the minerals taken");
+  ok(card.indexOf("−1 STAB") !== -1, "the card shows the stability taken");
+  ok(card.indexOf("AT 50%") !== -1, "the card shows the attrition threshold");
+  ok(card.indexOf("−1 BLD") !== -1 && card.indexOf("−1 POP") !== -1,
+    "the card shows what attrition burns");
+  ok(card.indexOf("IF FALLS · RUN ENDS") !== -1, "the capital states the run-ending stake");
   ok(card.indexOf(empireName) !== -1, "the card names the besieger");
+  ok(card.indexOf("1 HULL") !== -1, "the card counts the pressing hull");
+  ok(card.indexOf("PATROL / STRONGHOLD LIFTS") !== -1, "the card says what lifts the siege");
   ok(card.indexOf("defending") !== -1, "the card uses the defensive variant");
 
   const rival = run("state.empires[0].capitalSystemId");
+  const rivalName = run("getSystem('" + rival + "').name");
   const rivalRow = run("getSystem('" + rival + "').row");
   const rivalCol = run("getSystem('" + rival + "').col");
   const rivalSector = run("getSystem('" + rival + "').sectorId");
@@ -633,7 +727,16 @@ function testSiegeCard() {
   tick(1);
   const rivalCard = run("siegeSectionHTML(getSystem('" + rival + "'))");
   ok(rivalCard.indexOf("ASSAULT") !== -1, "a rival world under assault gets the pressing card");
-  ok(rivalCard.indexOf("Your fleet") !== -1, "the card speaks from the player's side");
+  ok(rivalCard.indexOf(rivalName) !== -1, "the card names the rival world");
+  ok(rivalCard.indexOf("RIVAL CAPITAL") !== -1,
+    "the card says the target is the rival capital");
+  ok(rivalCard.indexOf("YOU TAKE / TURN") !== -1, "the card labels the player's gain");
+  ok(rivalCard.indexOf("+3 ⛏") !== -1, "the card shows the minerals gained");
+  ok(rivalCard.indexOf("ON CAPTURE") !== -1, "the card says what capture yields");
+  ok(rivalCard.indexOf("+2 POP") !== -1, "the card shows the people kept");
+  ok(rivalCard.indexOf("NO PROD") !== -1, "the card says no production buildings survive");
+  ok(rivalCard.indexOf("YOUR FLEET") !== -1, "the card speaks from the player's side");
+  ok(rivalCard.indexOf("1 HULL") !== -1, "the card counts the player's hull");
   ok(rivalCard.indexOf("pressing") !== -1, "the pressing variant is used");
 }
 
@@ -695,6 +798,7 @@ function main() {
     testColonyOwnership,
     testColonyDefense,
     testSiegeTick,
+    testSiegePreview,
     testCoverageLiftsSiege,
     testSiegeDecay,
     testAttrition,

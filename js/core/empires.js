@@ -3253,8 +3253,78 @@ function clearSystemSiege(system) {
   return true;
 }
 
+/* The next tick's ledger, from the point of view of the colony's owner.
+   Loot is bounded by what the paying ledger actually holds, so the card does
+   not promise minerals the sector or the rival reserve cannot cover. */
+function getColonySiegePreview(system, ownerId, hulls, needed) {
+  const cfg = getSiegeConfig();
+  const lootMax = Math.max(0, Math.floor(cfg.lootPerTurn == null ? 3 : cfg.lootPerTurn));
+  const stabilityMax = ownerId === "player"
+    ? Math.max(0, Math.floor(cfg.stabilityPerTurn == null ? 1 : cfg.stabilityPerTurn))
+    : 0;
+  let available = 0;
+  if (ownerId === "player") {
+    available = getSectorStock(system.sectorId, "minerals");
+  } else {
+    const owner = getEmpire(ownerId);
+    available = owner ? owner.minerals : 0;
+  }
+  const live = hulls > 0 && lootMax > 0;
+  const minerals = live ? Math.min(lootMax, Math.max(0, Math.floor(available))) : 0;
+  const stability = live ? stabilityMax : 0;
+
+  const share = Math.max(0, Math.min(1, Number(cfg.attritionShare) || 0.5));
+  const attritionAt = Math.max(1, Math.ceil(needed * share));
+  const built = ownerId === "player"
+    ? (system.slots || []).filter(function (slot) {
+        return !!slot && !slot.underConstruction;
+      }).length
+    : 0;
+  const people = ownerId === "player"
+    ? Math.min(getColonyPopulation(system),
+        Math.max(0, Math.floor(cfg.populationLossPerAttrition == null ? 1 : cfg.populationLossPerAttrition)))
+    : 0;
+  const attrition = {
+    at: attritionAt,
+    percent: Math.round((attritionAt / needed) * 100),
+    buildings: Math.min(1, built),
+    people: people,
+    done: !!(system.siege && system.siege.attritionDone)
+  };
+
+  const captureEnabled = cfg.captureEnabled !== false;
+  const captureShare = typeof cfg.capturedPopulationShare === "number"
+    ? Math.max(0, Math.min(1, cfg.capturedPopulationShare))
+    : 0.5;
+  const minCaptured = Math.max(1, cfg.minCapturedPopulation == null
+    ? 2
+    : Math.floor(cfg.minCapturedPopulation));
+  const previous = getColonyPopulation(system);
+  const starting = (getEconomyConfig().startingPopulation || {}).colony || 1;
+  const base = previous > 0 ? previous : starting;
+  const owner = ownerId === "player" ? null : getEmpire(ownerId);
+  const capital = ownerId === "player"
+    ? !!system.home
+    : !!(owner && owner.capitalSystemId === system.id);
+  const capture = {
+    enabled: captureEnabled,
+    population: ownerId === "player" || !captureEnabled
+      ? 0
+      : Math.max(minCaptured, Math.floor(base * captureShare)),
+    buildings: 0,
+    capital: capital
+  };
+
+  return {
+    loot: { minerals: minerals, max: lootMax, stability: stability },
+    attrition: attrition,
+    capture: capture
+  };
+}
+
 /* Everything a screen needs to describe a siege without re-deriving it:
-   who presses, how far it has come and how much longer it can hold. */
+   who presses, how far it has come, how much longer it can hold and what the
+   next tick takes. */
 function getColonySiegeInfo(system) {
   const ownerId = getColonyOwnerId(system);
   if (!ownerId) return null;
@@ -3271,15 +3341,22 @@ function getColonySiegeInfo(system) {
       perTurn: 1,
       turnsLeft: needed,
       besiegerId: null,
-      besieger: null
+      besieger: null,
+      hulls: 0,
+      decaying: false
     };
   }
   const progress = Math.min(needed, Math.max(0, Math.floor(Number(siege.progress) || 0)));
   const besiegerId = siege.by || null;
   const besieger = besiegerId === "player" ? getPlayerEmpire() : getEmpire(besiegerId);
-  const cap = Math.max(1, Math.floor(getSiegeConfig().maxHullsCounted || 3));
-  const perTurn = Math.max(1, Math.min(cap, getColonyBesiegers(system).length));
+  const cfg = getSiegeConfig();
+  const cap = Math.max(1, Math.floor(cfg.maxHullsCounted || 3));
+  const hulls = getColonyBesiegers(system).length;
+  const decaying = hulls === 0;
+  const decay = Math.max(1, Math.floor(cfg.retreatDecay == null ? 1 : cfg.retreatDecay));
+  const perTurn = decaying ? decay : Math.max(1, Math.min(cap, hulls));
   const remaining = Math.max(0, needed - progress);
+  const preview = getColonySiegePreview(system, ownerId, hulls, needed);
   return {
     active: true,
     ownerId: ownerId,
@@ -3288,10 +3365,18 @@ function getColonySiegeInfo(system) {
     remaining: remaining,
     percent: Math.round((progress / needed) * 100),
     perTurn: perTurn,
-    turnsLeft: remaining === 0 ? 0 : Math.ceil(remaining / perTurn),
+    turnsLeft: decaying
+      ? Math.ceil(progress / decay)
+      : (remaining === 0 ? 0 : Math.ceil(remaining / perTurn)),
     besiegerId: besiegerId,
     besieger: besieger,
-    sinceTurn: siege.sinceTurn || null
+    sinceTurn: siege.sinceTurn || null,
+    hulls: hulls,
+    decaying: decaying,
+    decayPerTurn: decay,
+    loot: preview.loot,
+    attrition: preview.attrition,
+    capture: preview.capture
   };
 }
 
@@ -3396,7 +3481,10 @@ function captureColony(system, newOwnerId) {
   if (!previousOwnerId || previousOwnerId === newOwnerId) return null;
   if (newOwnerId !== "player" && !getEmpire(newOwnerId)) return null;
 
-  const wasCapital = !!system.home;
+  const previousEmpire = previousOwnerId === "player" ? null : getEmpire(previousOwnerId);
+  const wasCapital = previousOwnerId === "player"
+    ? !!system.home
+    : !!(previousEmpire && previousEmpire.capitalSystemId === system.id);
   clearSystemSiege(system);
   if (previousOwnerId !== "player") {
     const previous = getEmpire(previousOwnerId);
@@ -3407,14 +3495,17 @@ function captureColony(system, newOwnerId) {
 
   if (newOwnerId === "player") {
     delete system.owner;
-    initializeCapturedColony(system);
+    const colony = initializeCapturedColony(system);
+    system.capturedPopulation = colony ? getColonyPopulation(colony) : 0;
     return {
       systemId: system.id,
       name: system.name,
       sectorId: system.sectorId,
       previousOwnerId: previousOwnerId,
       ownerId: "player",
-      capital: wasCapital
+      capital: wasCapital,
+      population: colony ? getColonyPopulation(colony) : 0,
+      buildings: 0
     };
   }
 
@@ -3435,7 +3526,9 @@ function captureColony(system, newOwnerId) {
     sectorId: system.sectorId,
     previousOwnerId: previousOwnerId,
     ownerId: empire.id,
-    capital: wasCapital
+    capital: wasCapital,
+    population: 0,
+    buildings: 0
   };
 }
 
@@ -3446,7 +3539,10 @@ function razeColony(system) {
   if (!system) return null;
   const previousOwnerId = getColonyOwnerId(system);
   if (!previousOwnerId) return null;
-  const wasCapital = !!system.home;
+  const previousEmpire = previousOwnerId === "player" ? null : getEmpire(previousOwnerId);
+  const wasCapital = previousOwnerId === "player"
+    ? !!system.home
+    : !!(previousEmpire && previousEmpire.capitalSystemId === system.id);
   clearSystemSiege(system);
   if (previousOwnerId !== "player") {
     const previous = getEmpire(previousOwnerId);
@@ -3467,7 +3563,9 @@ function razeColony(system) {
     sectorId: system.sectorId,
     previousOwnerId: previousOwnerId,
     ownerId: null,
-    capital: wasCapital
+    capital: wasCapital,
+    population: 0,
+    buildings: 0
   };
 }
 

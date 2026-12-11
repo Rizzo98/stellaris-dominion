@@ -34,6 +34,17 @@ function bindEvents() {
   if (els.loadSaveStart) els.loadSaveStart.addEventListener("click", requestSaveFileLoad);
   if (els.saveFileInput) els.saveFileInput.addEventListener("change", handleSaveFileSelection);
 
+  // Home page → curated scenarios. The list is a static fixture index; a
+  // chosen file replaces the run through the normal save restore path.
+  if (els.scenarioToggle) els.scenarioToggle.addEventListener("click", toggleScenarioMenu);
+  if (els.scenarioList) {
+    els.scenarioList.addEventListener("click", function (event) {
+      const button = event.target.closest("[data-scenario]");
+      if (!button || button.disabled) return;
+      loadScenario(button.getAttribute("data-scenario"));
+    });
+  }
+
   // GitHub window: push/sign-in form, report form and the delegated controls.
   if (els.githubLayer) {
     els.githubLayer.addEventListener("click", handleGithubModalClick);
@@ -879,6 +890,12 @@ function bindEvents() {
       if (!isGithubModalPending()) closeGithubModal();
       return;
     }
+    if (typeof scenarioMenuOpen !== "undefined" && scenarioMenuOpen &&
+        els.startScreen && !els.startScreen.classList.contains("hidden")) {
+      closeScenarioMenu();
+      if (els.scenarioToggle) els.scenarioToggle.focus();
+      return;
+    }
     if (els.debugScreen && !els.debugScreen.classList.contains("hidden")) {
       closeDebugScreen();
       return;
@@ -927,6 +944,7 @@ state = createInitialState(null);
 bindEvents();
 renderEthics();
 renderContinueSave();
+renderScenarioMenu();
 showStartPage("home");
 renderAll();
 scrollGalaxyToCurrentSector();

@@ -748,18 +748,29 @@ button.structure-card[aria-expanded="true"] .structure-card-chevron{
   border-color:rgba(244,201,107,.32);
   background:linear-gradient(150deg,rgba(44,34,16,.78),rgba(11,18,30,.9));
 }
-.siege-head{display:flex;align-items:center;gap:9px}
+.siege-head{display:flex;align-items:flex-start;gap:9px}
 .siege-glyph{
   width:34px;height:34px;flex:0 0 34px;border-radius:50%;display:grid;place-items:center;
   font-size:16px;border:1px solid rgba(255,122,122,.4);background:rgba(28,10,16,.7);
 }
 .siege-section.pressing .siege-glyph{border-color:rgba(244,201,107,.4);background:rgba(30,24,11,.7)}
-.siege-main{min-width:0;flex:1 1 auto;display:flex;flex-direction:column;gap:2px}
-.siege-title{font-size:12.5px;font-weight:800;line-height:1.25;color:#ffd7dc}
+.siege-main{min-width:0;flex:1 1 auto;display:flex;flex-direction:column;gap:1px}
+.siege-title{
+  font-size:15px;font-weight:800;line-height:1.15;letter-spacing:.01em;color:#ffd7dc;
+  overflow-wrap:anywhere;
+}
 .siege-section.pressing .siege-title{color:#ffe4a8}
-.siege-meta{font-family:var(--mono);font-size:6.8px;letter-spacing:.03em;color:var(--muted)}
-.siege-percent{font-family:var(--mono);font-size:12px;font-weight:800;color:var(--red)}
-.siege-section.pressing .siege-percent{color:var(--gold)}
+.siege-meta{
+  font-family:var(--mono);font-size:6.4px;line-height:1.4;letter-spacing:.04em;
+  color:var(--muted);overflow-wrap:anywhere;
+}
+.siege-readout{flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-end;gap:1px}
+.siege-readout b{font-family:var(--mono);font-size:13px;font-weight:800;line-height:1;color:var(--red)}
+.siege-readout small{
+  font-family:var(--mono);font-size:6px;font-weight:750;letter-spacing:.05em;
+  color:var(--muted);white-space:nowrap;
+}
+.siege-section.pressing .siege-readout b{color:var(--gold)}
 .siege-bar{
   height:6px;border-radius:999px;background:rgba(8,15,25,.9);
   border:1px solid rgba(255,255,255,.08);overflow:hidden;
@@ -771,7 +782,48 @@ button.structure-card[aria-expanded="true"] .structure-card-chevron{
 .siege-section.pressing .siege-bar span{
   background:linear-gradient(90deg,rgba(244,201,107,.9),rgba(255,180,90,.96));
 }
-.siege-card .planet-footnote{margin:0}
+.siege-ledger{
+  display:flex;flex-direction:column;gap:4px;
+  border-top:1px solid rgba(255,255,255,.07);padding-top:6px;
+}
+.siege-row{display:grid;grid-template-columns:86px minmax(0,1fr);align-items:baseline;gap:8px}
+.siege-label{
+  font-family:var(--mono);font-size:6.2px;font-weight:750;letter-spacing:.05em;
+  color:var(--faint);white-space:nowrap;
+}
+.siege-value{
+  min-width:0;font-family:var(--mono);font-size:7.4px;font-weight:700;letter-spacing:.02em;
+  color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.siege-row.loss .siege-value{color:#ffb3b3}
+.siege-row.gain .siege-value{color:var(--gold)}
+.siege-section.pressing .siege-row.gain .siege-value{color:#ffe4a8}
+.siege-foot{
+  display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;
+  border-top:1px solid rgba(255,255,255,.07);padding-top:6px;
+}
+.siege-attacker{
+  flex:1 1 auto;min-width:0;font-family:var(--mono);font-size:6.3px;font-weight:700;
+  letter-spacing:.03em;color:#ffb3b3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.siege-section.pressing .siege-attacker{color:#ffe4a8}
+.siege-stake{
+  flex:0 0 auto;font-family:var(--mono);font-size:6.1px;font-weight:800;
+  letter-spacing:.04em;color:var(--red);white-space:nowrap;
+}
+.siege-rule{
+  font-family:var(--mono);font-size:6.3px;line-height:1.4;letter-spacing:.04em;
+  color:var(--muted);
+}
+.planet-capture-note{
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+  margin-top:8px;padding:6px 8px;border:1px solid rgba(244,201,107,.28);
+  border-radius:9px;background:rgba(44,34,16,.42);
+  font-family:var(--mono);font-size:6.5px;letter-spacing:.04em;
+}
+.planet-capture-note .capture-mark{color:var(--gold);font-size:9px;line-height:1}
+.planet-capture-note .capture-title{font-weight:800;color:#ffe4a8}
+.planet-capture-note .capture-spoils{margin-left:auto;color:var(--gold);font-weight:700}
 
 /* ---------- empire military / rivals / log ---------- */
 .empire-military{

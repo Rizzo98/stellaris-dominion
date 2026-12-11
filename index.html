@@ -443,6 +443,25 @@
       </button>
       <button class="save-file-btn" id="load-save-file-start" type="button">LOAD SAVE FILE…</button>
     </div>
+    <div class="start-scenarios">
+      <button class="scenario-toggle" id="scenario-toggle" type="button" aria-expanded="false" aria-controls="scenario-panel">
+        <span class="scenario-toggle-icon" aria-hidden="true">🧪</span>
+        <span class="scenario-toggle-copy">
+          <b>SCENARIOS</b>
+          <small>DEBUG · CURATED SAVE FILES</small>
+        </span>
+        <span class="scenario-toggle-count" id="scenario-count">0</span>
+        <span class="scenario-toggle-chevron" aria-hidden="true">⌄</span>
+      </button>
+      <div class="scenario-panel hidden" id="scenario-panel" role="region" aria-label="Scenario saves" aria-hidden="true">
+        <div class="scenario-panel-head">
+          <span>SCENARIO SAVES</span>
+          <span id="scenario-panel-meta">NO INDEX</span>
+        </div>
+        <div class="scenario-list" id="scenario-list"></div>
+        <p class="scenario-foot">Loads a fixed save and opens the colony. End Turn advances the test.</p>
+      </div>
+    </div>
     <p class="start-footer">LOCAL SAVES · NO SOUND · SINGLE-PLAYER PROTOTYPE</p>
   </div>
 
@@ -551,6 +570,7 @@
 <script src="js/data/systems.js"></script>
 <script src="js/data/debug-schema.js"></script>
 <script src="js/data/standard-rules.js"></script>
+<script src="scenarios/index.js"></script>
 <script src="js/core/rng.js"></script>
 <script src="js/core/galaxy.js"></script>
 <script src="js/core/state.js"></script>
@@ -569,6 +589,7 @@
 <script src="js/core/trade.js"></script>
 <script src="js/core/economy.js"></script>
 <script src="js/core/save.js"></script>
+<script src="js/core/scenarios.js"></script>
 <script src="js/core/github.js"></script>
 <script src="js/ui/dom.js"></script>
 <script src="js/ui/start-screen.js"></script>
@@ -596,6 +617,7 @@
 <script src="js/game/swipe.js"></script>
 <script src="js/game/turn.js"></script>
 <script src="js/game/save-actions.js"></script>
+<script src="js/game/scenario-actions.js"></script>
 <script src="js/game/github-actions.js"></script>
 <script src="js/main.js"></script>
 </body>

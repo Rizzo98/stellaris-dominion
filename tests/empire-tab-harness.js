@@ -431,6 +431,45 @@ function testTradeAutoSelect() {
     "a closed partner is replaced by the first ready one when the desk opens");
 }
 
+/* ---------- siege signals ---------- */
+
+function testSiegeSignals() {
+  reset();
+  run("state.galaxy.sectors.forEach(function (s) { s.fleets = {}; s.rivalFleets = {}; });");
+  const home = run("state.systems.find(function (s) { return s.home; }).id");
+  const homeName = run("getSystem('" + home + "').name");
+  const id = firstId(0);
+  run("(function () {" +
+    "  const system = getSystem('" + home + "');" +
+    "  const sector = getSector(system.sectorId);" +
+    "  setSectorStock(system.sectorId, 'minerals', 20);" +
+    "  sector.rivalFleets[hexKey(system.row, system.col)] = " +
+    "    [createShip('corvette', { id: 'pill-raider', owner: " + JSON.stringify(id) + " })];" +
+    "  system.siege = { by: " + JSON.stringify(id) + ", sinceTurn: state.turn, progress: 4, lastTickTurn: state.turn };" +
+    "})()");
+
+  const info = run("getColonySiegeInfo(getSystem('" + home + "'))");
+  eq(info.turnsLeft, 2, "the colony card can forecast the siege");
+  const pill = run("getColonyAttentionPill(getSystem('" + home + "'), getPlanetBreakdown(getSystem('" + home + "')))");
+  includes(pill, "🏴", "the colony card keeps the siege glyph");
+  includes(pill, "SIEGE 2T", "the colony card names the siege and its timer");
+  includes(pill, "falls in 2 turns", "the pill carries a readable title");
+
+  run("els.empireMilitary = { innerHTML: '' }; renderEmpireMilitary({}, { kills: 0, losses: 0, battles: 0, raids: 0 });");
+  const foot = run("els.empireMilitary.innerHTML");
+  includes(foot, "🏴", "the military foot keeps the siege glyph");
+  includes(foot, homeName, "the military foot names the besieged colony");
+  includes(foot, "2T", "the military foot carries the timer");
+  includes(foot, "falls in 2 turns", "the military foot carries a readable title");
+
+  const sheet = run("rivalSheetHTML(getEmpire('" + id + "'))");
+  includes(sheet, "Pressing", "the dossier keeps the pressing row");
+  includes(sheet, homeName, "the dossier names the besieged colony");
+  includes(sheet, "Falls in 2T", "the dossier carries the siege timer");
+  includes(sheet, "−3 ⛏/T", "the dossier carries the per-turn mineral loss");
+  includes(sheet, "−1 STAB/T", "the dossier carries the per-turn stability loss");
+}
+
 /* ---------- navigation ---------- */
 
 function testNavigation() {
@@ -480,6 +519,7 @@ testDossier();
 testDebugPanel();
 testTradeDesk();
 testTradeAutoSelect();
+testSiegeSignals();
 testNavigation();
 testSaveTransientReset();
 

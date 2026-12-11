@@ -1479,6 +1479,15 @@ function resolveColonyAssaults() {
           (loot.stolen ? " · −" + loot.stolen + " ⛏" : "") +
           (loot.stability ? " · −" + loot.stability + " stability" : "")
       });
+    } else if (besiegerId === "player") {
+      /* The player's own assault gets the same running ledger as a raid on
+         a player world: progress plus what the last tick took. */
+      pushMilitaryLog({
+        tone: "victory",
+        empireId: ownerId,
+        text: "Your fleet presses " + system.name + " · " + progress + "/" + needed +
+          (loot.stolen ? " · +" + loot.stolen + " ⛏" : " · no loot")
+      });
     }
 
     const share = clamp(Number(cfg.attritionShare) || 0.5, 0, 1);
@@ -1527,6 +1536,8 @@ function resolveColonyAssaults() {
       besiegerId: besiegerId,
       besiegerName: playerTook ? getPlayerEmpire().name : (besieger ? besieger.name : "Hostiles"),
       capital: !!outcome.capital,
+      population: outcome.population || 0,
+      buildings: outcome.buildings || 0,
       byPlayer: playerTook,
       lostByPlayer: previousOwnerId === "player",
       involvesPlayer: involvesPlayer
@@ -1537,7 +1548,8 @@ function resolveColonyAssaults() {
         tone: "victory",
         empireId: previousOwnerId === "player" ? null : previousOwnerId,
         text: system.name + " taken from " + previousName +
-          (outcome.ownerId ? "" : " and razed")
+          (outcome.ownerId ? "" : " and razed") +
+          (outcome.population ? " · +" + outcome.population + " pop" : "")
       });
     } else if (previousOwnerId === "player") {
       pushMilitaryLog({
@@ -1878,8 +1890,13 @@ function resolveMilitaryTurn() {
       parts.push(playerSieges.length + (playerSieges.length === 1 ? " colony besieged" : " colonies besieged"));
     }
     captures.forEach(function (event) {
-      if (event.byPlayer) parts.push(event.systemName + " taken");
-      else if (event.lostByPlayer) parts.push(event.systemName + " lost");
+      if (event.byPlayer) {
+        parts.push(event.systemName + (event.kind === "raze"
+          ? " razed"
+          : " taken" + (event.population ? " · +" + event.population + " pop" : "")));
+      } else if (event.lostByPlayer) {
+        parts.push(event.systemName + " lost" + (event.capital ? " · capital" : ""));
+      }
     });
     if (raids.length) {
       const stolen = raids.reduce(function (sum, raid) { return sum + raid.stolen; }, 0);
