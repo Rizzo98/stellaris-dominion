@@ -3253,6 +3253,26 @@ function clearSystemSiege(system) {
   return true;
 }
 
+/* The production building a siege's attrition burns: the last completed slot,
+   exactly the one applySiegeAttrition() clears when the tick resolves. The
+   preview and the tick both read this helper, so the card cannot promise one
+   building and the resolution destroy another. */
+function getSiegeAttritionTarget(system) {
+  const slots = system && Array.isArray(system.slots) ? system.slots : [];
+  for (let i = slots.length - 1; i >= 0; i -= 1) {
+    const slot = slots[i];
+    if (!slot || slot.underConstruction) continue;
+    const def = BUILDINGS[slot.type];
+    return {
+      index: i,
+      type: slot.type,
+      name: def ? def.name : slot.type,
+      emoji: def ? def.emoji : "🏗"
+    };
+  }
+  return null;
+}
+
 /* The next tick's ledger, from the point of view of the colony's owner.
    Loot is bounded by what the paying ledger actually holds, so the card does
    not promise minerals the sector or the rival reserve cannot cover. */
@@ -3275,11 +3295,8 @@ function getColonySiegePreview(system, ownerId, hulls, needed) {
 
   const share = Math.max(0, Math.min(1, Number(cfg.attritionShare) || 0.5));
   const attritionAt = Math.max(1, Math.ceil(needed * share));
-  const built = ownerId === "player"
-    ? (system.slots || []).filter(function (slot) {
-        return !!slot && !slot.underConstruction;
-      }).length
-    : 0;
+  const done = !!(system.siege && system.siege.attritionDone);
+  const target = !done && ownerId === "player" ? getSiegeAttritionTarget(system) : null;
   const people = ownerId === "player"
     ? Math.min(getColonyPopulation(system),
         Math.max(0, Math.floor(cfg.populationLossPerAttrition == null ? 1 : cfg.populationLossPerAttrition)))
@@ -3287,9 +3304,13 @@ function getColonySiegePreview(system, ownerId, hulls, needed) {
   const attrition = {
     at: attritionAt,
     percent: Math.round((attritionAt / needed) * 100),
-    buildings: Math.min(1, built),
+    buildings: target ? 1 : 0,
+    building: target ? target.name : null,
+    buildingIndex: target ? target.index : null,
+    buildingType: target ? target.type : null,
+    buildingEmoji: target ? target.emoji : null,
     people: people,
-    done: !!(system.siege && system.siege.attritionDone)
+    done: done
   };
 
   const captureEnabled = cfg.captureEnabled !== false;
@@ -3377,6 +3398,21 @@ function getColonySiegeInfo(system) {
     loot: preview.loot,
     attrition: preview.attrition,
     capture: preview.capture
+  };
+}
+
+/* The building a live siege is about to burn, or null when no attrition is
+   pending. Screens use this to mark the slot red before the tick lands. */
+function getSiegeDoomedBuilding(system) {
+  const info = getColonySiegeInfo(system);
+  if (!info || !info.active || info.decaying) return null;
+  if (!info.attrition || info.attrition.done || info.attrition.buildingIndex == null) return null;
+  return {
+    index: info.attrition.buildingIndex,
+    type: info.attrition.buildingType,
+    name: info.attrition.building,
+    emoji: info.attrition.buildingEmoji,
+    percent: info.attrition.percent
   };
 }
 

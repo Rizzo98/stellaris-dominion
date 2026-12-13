@@ -307,6 +307,8 @@ function testDefenceLoad() {
   eq(info.loot.stability, 1, "the card promises one stability lost");
   eq(info.attrition.percent, 50, "the attrition mark is 50 percent");
   eq(info.attrition.buildings, 1, "the next attrition burns a building");
+  eq(info.attrition.building, "Mine", "the preview names the building it burns");
+  eq(info.attrition.buildingIndex, 1, "the doomed building is the last completed slot");
   eq(info.attrition.people, 1, "the next attrition takes a person");
   eq(info.capture.capital, true, "the world is the player's capital");
   const card = run("siegeSectionHTML")(home);
@@ -318,8 +320,18 @@ function testDefenceLoad() {
   includes(card, "THEY TAKE / TURN", "the card labels the loss");
   includes(card, "−3 ⛏ · −1 STAB", "the card shows the per-turn cost");
   includes(card, "AT 50%", "the card shows the attrition mark");
-  includes(card, "−1 BLD · −1 POP", "the card shows the attrition cost");
+  includes(card, "MINE BURNS · −1 POP", "the card names the building the attrition burns");
   includes(card, "IF FALLS · RUN ENDS", "the card spells out the capital stake");
+  const homeSystem = run("getSystem('" + home.id + "')");
+  const planet = run("getPlanetBreakdown")(homeSystem);
+  const productionCard = run("productionBuildingsCardHTML")(homeSystem, planet);
+  includes(productionCard, "production-icon online doomed", "the production preview rings the doomed icon");
+  includes(productionCard, "Mine burns on the next siege tick", "the doomed icon explains itself");
+  const doomedTile = run("productionSlotTileHTML")(homeSystem, 1, planet.workforce);
+  includes(doomedTile, "doomed", "the slot list rings the doomed building");
+  includes(doomedTile, "BURNS NEXT", "the doomed slot says what the ring means");
+  const safeTile = run("productionSlotTileHTML")(homeSystem, 0, planet.workforce);
+  excludes(safeTile, "doomed", "a safe building is not marked");
   includes(card, "Rigel Directorate · 2 HULLS", "the card names the attacker");
   includes(card, "PATROL / STRONGHOLD LIFTS", "the card names the counter");
   eq(run("capturedNoteHTML")(home), "", "a besieged colony has no capture receipt");
@@ -340,6 +352,10 @@ function testDefenceTicks() {
   includes(card, "1T LEFT", "the card follows the timer");
   includes(card, "BURNED", "the attrition row is spent");
   includes(card, "DONE", "the attrition row says done");
+  const afterInfo = run("getColonySiegeInfo")(home);
+  eq(afterInfo.attrition.building, null, "a spent attrition names no next building");
+  const afterCard = run("productionBuildingsCardHTML")(home, run("getPlanetBreakdown")(home));
+  excludes(afterCard, "doomed", "the production preview clears the ring after the burn");
   includes(run("state.military.log").map(function (entry) { return entry.text; }).join(" | "),
     "presses Solara · 4/6", "the dispatch names the defence tick");
   includes(run("state.military.log").map(function (entry) { return entry.text; }).join(" | "),

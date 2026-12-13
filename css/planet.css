@@ -1094,6 +1094,13 @@ button.structure-card[aria-expanded="true"] .structure-card-chevron{
 .production-icon.empty{color:var(--cyan);border-style:dashed}
 .production-icon.construction{opacity:.7}
 .production-icon.locked{opacity:.55;border-style:dashed}
+/* The siege attrition target. The icon preview is the only place the compact
+   card can mark one slot, so the red ring has to carry on its own. */
+.production-icon.doomed{
+  border-color:var(--red);
+  background:rgba(58,20,24,.75);
+  box-shadow:0 0 0 1px rgba(255,122,122,.45),0 0 9px rgba(255,122,122,.24);
+}
 .production-track{display:block;height:5px;border-radius:99px;overflow:hidden;background:#18283a}
 .production-fill{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--gold),var(--cyan));transition:width .3s ease}
 .production-open{

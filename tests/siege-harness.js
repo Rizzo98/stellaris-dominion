@@ -290,8 +290,12 @@ function testSiegePreview() {
   eq(info.loot.stability, 1, "the card previews the stability the next tick takes");
   eq(info.attrition.percent, 50, "the attrition threshold is a share of the defence");
   eq(info.attrition.buildings, 1, "one building is exposed at attrition");
+  eq(info.attrition.building, "Mine", "the preview names the building it burns");
+  eq(info.attrition.buildingIndex, 1, "the preview points at the last completed slot");
   eq(info.attrition.people, 1, "the attrition people loss is previewed");
   eq(info.attrition.done, false, "the attrition is still ahead");
+  eq(run("getSiegeDoomedBuilding(getSystem('" + home + "'))").name, "Mine",
+    "the screen helper marks the same building");
   eq(info.capture.capital, true, "the capital flags the run-ending stake");
   eq(info.capture.enabled, true, "capture is the default outcome");
   eq(info.hulls, 1, "the card counts the besieging hulls");
@@ -313,6 +317,8 @@ function testSiegePreview() {
   eq(fading.loot.minerals, 0, "a fading siege takes no minerals");
   eq(fading.loot.stability, 0, "a fading siege takes no stability");
   eq(fading.turnsLeft, 2, "two points of progress decay one a turn");
+  eq(run("getSiegeDoomedBuilding(getSystem('" + home + "'))"), null,
+    "a fading siege stops marking a building");
 
   /* A rival world shows what the player would gain, not the rival's loss. */
   reset();
@@ -709,10 +715,23 @@ function testSiegeCard() {
   ok(card.indexOf("THEY TAKE / TURN") !== -1, "the card labels the next tick's loss");
   ok(card.indexOf("−3 ⛏") !== -1, "the card shows the minerals taken");
   ok(card.indexOf("−1 STAB") !== -1, "the card shows the stability taken");
-  ok(card.indexOf("AT 50%") !== -1, "the card shows the attrition threshold");
-  ok(card.indexOf("−1 BLD") !== -1 && card.indexOf("−1 POP") !== -1,
-    "the card shows what attrition burns");
+  ok(card.indexOf("BURNS AT 50%") !== -1, "the card shows the attrition threshold");
+  ok(card.indexOf("MINE BURNS · −1 POP") !== -1,
+    "the card names the building the attrition burns");
   ok(card.indexOf("IF FALLS · RUN ENDS") !== -1, "the capital states the run-ending stake");
+  const homeSystem = run("getSystem('" + home + "')");
+  const planet = run("getPlanetBreakdown")(homeSystem);
+  const productionCard = run("productionBuildingsCardHTML")(homeSystem, planet);
+  ok(productionCard.indexOf("production-icon online doomed") !== -1,
+    "the production preview rings the doomed icon");
+  ok(productionCard.indexOf("Mine burns on the next siege tick") !== -1,
+    "the doomed icon explains itself");
+  const doomedTile = run("productionSlotTileHTML")(homeSystem, 1, planet.workforce);
+  ok(doomedTile.indexOf("doomed") !== -1,
+    "the slot list rings the doomed building");
+  ok(doomedTile.indexOf("BURNS NEXT") !== -1, "the doomed slot says what the ring means");
+  const safeTile = run("productionSlotTileHTML")(homeSystem, 0, planet.workforce);
+  ok(safeTile.indexOf("doomed") === -1, "a safe building keeps its normal border");
   ok(card.indexOf(empireName) !== -1, "the card names the besieger");
   ok(card.indexOf("1 HULL") !== -1, "the card counts the pressing hull");
   ok(card.indexOf("PATROL / STRONGHOLD LIFTS") !== -1, "the card says what lifts the siege");

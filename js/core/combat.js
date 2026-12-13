@@ -1338,14 +1338,10 @@ function applySiegeAttrition(system, ownerId) {
   if (ownerId !== "player") return null;
   const cfg = getSiegeConfig();
   const lost = { building: null, people: 0 };
-  const slots = Array.isArray(system.slots) ? system.slots : [];
-  for (let i = slots.length - 1; i >= 0; i -= 1) {
-    const slot = slots[i];
-    if (!slot || slot.underConstruction) continue;
-    const def = BUILDINGS[slot.type];
-    lost.building = def ? def.name : slot.type;
-    slots[i] = null;
-    break;
+  const target = getSiegeAttritionTarget(system);
+  if (target) {
+    system.slots[target.index] = null;
+    lost.building = target.name;
   }
   const people = Math.max(0, Math.floor(cfg.populationLossPerAttrition == null
     ? 1

@@ -427,12 +427,16 @@ function rivalSheetHTML(empire) {
   if (sieges.length) {
     const firstSiege = sieges[0].info || {};
     const firstLoot = firstSiege.loot || {};
+    const doomed = firstSiege.attrition && !firstSiege.attrition.done
+      ? firstSiege.attrition.building
+      : null;
     const sub = sieges.length === 1
       ? (firstSiege.decaying
           ? "Fading · the besiegers have left"
           : "Falls in " + (firstSiege.turnsLeft || 0) + "T" +
             (firstLoot.minerals ? " · −" + firstLoot.minerals + " ⛏/T" : "") +
-            (firstLoot.stability ? " · −" + firstLoot.stability + " STAB/T" : ""))
+            (firstLoot.stability ? " · −" + firstLoot.stability + " STAB/T" : "") +
+            (doomed ? " · " + doomed + " burns" : ""))
       : "Several of your colonies are under siege";
     parts.push(breakdownRow("Pressing", sieges.map(function (entry) {
       return entry.system.name;
@@ -1880,13 +1884,14 @@ function productionBuildingsSheetHTML(system) {
   const planet = getPlanetBreakdown(system);
   const summary = getProductionBuildingSummary(system, planet);
   const totalSlots = getTotalSlots(system);
+  const doomed = summary.doomed;
   const parts = [];
   parts.push(productionSummaryHTML(summary));
   parts.push('<div class="sheet-section">' +
     sheetSectionHeadingHTML("SLOTS", "Production buildings", productionBuildingsInfoText()) +
     '<div class="production-slot-grid">');
   for (let index = 0; index < totalSlots; index += 1) {
-    parts.push(productionSlotTileHTML(system, index, planet.workforce));
+    parts.push(productionSlotTileHTML(system, index, planet.workforce, doomed));
   }
   parts.push("</div></div>");
   if (summary.locked > 0) {
@@ -1998,6 +2003,8 @@ function buildingDetailSheetHTML(system, index) {
         ? "UNDERSTAFFED"
         : "ONLINE";
   const statusClass = status === "ONLINE" ? " online" : status === "BLOCKED" ? " blocked" : " warn";
+  const doomed = typeof getSiegeDoomedBuilding === "function" ? getSiegeDoomedBuilding(system) : null;
+  const doomedHere = !!doomed && doomed.index === index;
   const parts = [];
 
   parts.push(
@@ -2012,6 +2019,16 @@ function buildingDetailSheetHTML(system, index) {
       '<span class="bh-status' + statusClass + '">' + status + "</span>" +
     "</div>"
   );
+
+  if (doomedHere) {
+    parts.push(
+      '<div class="building-doom" role="note">' +
+        '<span class="bd-glyph" aria-hidden="true">🔥</span>' +
+        '<b>BURNS NEXT</b>' +
+        '<small>SIEGE · ' + (doomed.percent ? "AT " + doomed.percent + "%" : "ATTRITION") + '</small>' +
+      "</div>"
+    );
+  }
 
   parts.push('<div class="sheet-section">' +
     sheetSectionHeadingHTML("OUTPUT", "Output", infoOutputText()));

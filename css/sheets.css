@@ -969,6 +969,21 @@ button.housing-block:active{transform:scale(.98)}
 .production-slot.partial{border-color:rgba(244,201,107,.3)}
 .production-slot.partial .ps-state{color:var(--gold)}
 .production-slot.blocked .ps-badge,.production-slot.idle .ps-badge{opacity:.6;filter:grayscale(.35)}
+/* The slot the next siege attrition tick clears. The red border is the
+   highlight; the badged line says why it is red. */
+.production-slot.doomed{
+  border-color:var(--red);
+  background:linear-gradient(135deg,rgba(58,20,24,.74),rgba(14,24,38,.9));
+  box-shadow:inset 0 0 0 1px rgba(255,122,122,.16),0 0 11px rgba(255,122,122,.12);
+}
+.production-slot.doomed .ps-badge{
+  border-color:var(--red);
+  background:radial-gradient(circle at 30% 25%,rgba(255,122,122,.3),rgba(29,11,17,.95) 75%);
+}
+.production-slot .ps-doom{
+  font-family:var(--mono);font-size:5.6px;font-weight:800;letter-spacing:.05em;
+  line-height:1.35;color:var(--red);
+}
 .building-hero{
   display:grid;grid-template-columns:42px minmax(0,1fr) auto;gap:9px;align-items:start;
   border-bottom:1px dashed rgba(78,105,135,.28);padding-bottom:10px;margin-bottom:11px;
@@ -981,6 +996,16 @@ button.housing-block:active{transform:scale(.98)}
 .building-hero .bh-main{display:flex;flex-direction:column;gap:2px;min-width:0}
 .building-hero h2{font-size:19px;font-weight:750;line-height:1.1;letter-spacing:-.025em}
 .building-hero .bh-meta{font-family:var(--mono);font-size:6.4px;line-height:1.45;color:var(--faint)}
+.building-doom{
+  display:flex;align-items:center;gap:7px;
+  margin:0 0 11px;padding:7px 9px;
+  border:1px solid var(--red);border-radius:9px;
+  background:rgba(58,20,24,.55);
+  font-family:var(--mono);font-size:6.4px;line-height:1.35;letter-spacing:.05em;color:#ffb3b3;
+}
+.building-doom .bd-glyph{font-size:11px;line-height:1}
+.building-doom b{font-weight:800;color:var(--red)}
+.building-doom small{margin-left:auto;font-size:6px;letter-spacing:.04em;color:var(--muted);white-space:nowrap}
 .bh-status{
   align-self:start;padding:2px 5px;border-radius:5px;border:1px solid var(--line);
   font-family:var(--mono);font-size:5.8px;font-weight:750;letter-spacing:.05em;color:var(--faint);

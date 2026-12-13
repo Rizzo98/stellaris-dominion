@@ -468,6 +468,7 @@ function testSiegeSignals() {
   includes(sheet, "Falls in 2T", "the dossier carries the siege timer");
   includes(sheet, "−3 ⛏/T", "the dossier carries the per-turn mineral loss");
   includes(sheet, "−1 STAB/T", "the dossier carries the per-turn stability loss");
+  includes(sheet, "Mine burns", "the dossier names the building the attrition will burn");
 }
 
 /* ---------- navigation ---------- */

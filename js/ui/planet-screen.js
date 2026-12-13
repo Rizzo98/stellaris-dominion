@@ -32,7 +32,8 @@ function getProductionBuildingSummary(system, planet) {
     posts: 0,
     specialists: 0,
     warnings: 0,
-    icons: []
+    icons: [],
+    doomed: null
   };
   const maxSlots = getMaxSlots(system);
   const totalSlots = getTotalSlots(system);
@@ -41,21 +42,21 @@ function getProductionBuildingSummary(system, planet) {
     if (!slot) {
       if (index < maxSlots) {
         summary.empty += 1;
-        summary.icons.push({ emoji: "＋", kind: "empty" });
+        summary.icons.push({ emoji: "＋", kind: "empty", index: index });
       } else {
         summary.locked += 1;
-        summary.icons.push({ emoji: "🔒", kind: "locked" });
+        summary.icons.push({ emoji: "🔒", kind: "locked", index: index });
       }
       return;
     }
     const def = BUILDINGS[slot.type];
     if (slot.underConstruction) {
       summary.construction += 1;
-      summary.icons.push({ emoji: "🚧", kind: "construction" });
+      summary.icons.push({ emoji: "🚧", kind: "construction", index: index });
       return;
     }
     summary.online += 1;
-    summary.icons.push({ emoji: def ? def.emoji : "🏗", kind: "online" });
+    summary.icons.push({ emoji: def ? def.emoji : "🏗", kind: "online", index: index });
     const entry = findWorkforceEntry(workforce, index);
     const ratio = entry ? entry.staffedRatio : 0;
     const multiplier = entry ? entry.specialistMultiplier || 1 : 1;
@@ -75,6 +76,10 @@ function getProductionBuildingSummary(system, planet) {
   summary.totalSlots = totalSlots;
   summary.netEnergy = summary.output.energy - summary.upkeep;
   summary.staffedPercent = summary.posts ? clamp((summary.staffed / summary.posts) * 100, 0, 100) : 100;
+  /* A live siege marks the last completed slot: the next attrition tick
+     burns it. The summary keeps the target so the icon preview and the slot
+     list agree without re-deriving the siege. */
+  summary.doomed = typeof getSiegeDoomedBuilding === "function" ? getSiegeDoomedBuilding(system) : null;
   return summary;
 }
 
@@ -565,8 +570,12 @@ function populationCardHTML(system, planet) {
    level deeper on the building sheet. */
 function productionBuildingsCardHTML(system, planet) {
   const summary = getProductionBuildingSummary(system, planet);
+  const doomed = summary.doomed;
   const icons = summary.icons.map(function (icon) {
-    return '<span class="production-icon ' + icon.kind + '" aria-hidden="true">' + icon.emoji + "</span>";
+    const doomedHere = !!doomed && doomed.index === icon.index;
+    return '<span class="production-icon ' + icon.kind + (doomedHere ? " doomed" : "") + '"' +
+      (doomedHere ? ' title="' + doomed.name + ' burns on the next siege tick"' : "") +
+      ' aria-hidden="true">' + icon.emoji + "</span>";
   }).join("");
   const outputChips =
     '<span class="population-chip" title="Net energy from production buildings">⚡ ' + formatSigned(summary.netEnergy) + '</span>' +
@@ -579,7 +588,8 @@ function productionBuildingsCardHTML(system, planet) {
     '<button class="production-card" type="button" data-production-menu="' + system.id + '"' +
       ' aria-haspopup="dialog" aria-controls="sheet"' +
       ' aria-label="Manage production buildings on ' + system.name + ': ' + summary.online +
-      ' online, ' + summary.staffed + ' of ' + summary.posts + ' posts staffed">' +
+      ' online, ' + summary.staffed + ' of ' + summary.posts + ' posts staffed' +
+      (doomed ? ', ' + doomed.name + ' burns next tick' : '') + '">' +
       '<span class="production-head">' +
         '<span class="production-title"><span aria-hidden="true">🏭</span>PRODUCTION BUILDINGS</span>' +
         '<span class="production-value">' + summary.online + "<small> / " + summary.slots + " ONLINE</small></span>" +
@@ -751,7 +761,7 @@ function slotTileHTML(system, index, workforce) {
 /* One tile in the production building list. Completed buildings are a single
    button that opens the building sheet: the crew steppers, refit and specialist
    controls all live there so this list stays readable. */
-function productionSlotTileHTML(system, index, workforce) {
+function productionSlotTileHTML(system, index, workforce, doomed) {
   const maxSlots = getMaxSlots(system);
   if (index >= maxSlots) {
     const cost = getSlotUnlockCost(system);
@@ -834,9 +844,14 @@ function productionSlotTileHTML(system, index, workforce) {
   const refitLine = slot.refit
     ? '<span class="ps-refit">⬆ REFIT L' + slot.refit.toLevel + " · " + formatConstructionEta(slot) + "</span>"
     : "";
+  const target = doomed === undefined
+    ? (typeof getSiegeDoomedBuilding === "function" ? getSiegeDoomedBuilding(system) : null)
+    : doomed;
+  const doomedHere = !!target && target.index === index;
   return (
-    '<button class="production-slot' + stateClass + '" type="button" data-building-detail="' + index + '"' +
-      ' aria-label="Manage ' + def.name + ' in slot ' + (index + 1) + '">' +
+    '<button class="production-slot' + stateClass + (doomedHere ? " doomed" : "") + '" type="button" data-building-detail="' + index + '"' +
+      ' aria-label="Manage ' + def.name + ' in slot ' + (index + 1) +
+        (doomedHere ? ", burns on the next siege tick" : "") + '">' +
       '<span class="ps-badge" aria-hidden="true">' + def.emoji + "</span>" +
       '<span class="ps-main">' +
         '<span class="ps-name">' + def.name + levelChip + "</span>" +
@@ -844,6 +859,7 @@ function productionSlotTileHTML(system, index, workforce) {
         '<span class="ps-state">' + stateText + " · " + crewText +
           (entry.specialistsAssigned ? " · ⬆ " + entry.specialistsAssigned : "") + "</span>" +
         refitLine +
+        (doomedHere ? '<span class="ps-doom">🔥 BURNS NEXT</span>' : "") +
         (specialistText ? '<span class="ps-spec">' + specialistText + "</span>" : "") +
       "</span>" +
       '<span class="ps-chevron" aria-hidden="true">›</span>' +
@@ -1476,12 +1492,15 @@ function siegeSectionHTML(system) {
     secondLabel = "LIFTS IN";
     secondText = info.turnsLeft + "T";
   } else if (isMine) {
-    secondLabel = info.attrition.done ? "BURNED" : "AT " + info.attrition.percent + "%";
+    secondLabel = info.attrition.done ? "BURNED" : "BURNS AT " + info.attrition.percent + "%";
     if (info.attrition.done) {
       secondText = "DONE";
     } else {
       const bits = [];
-      if (info.attrition.buildings) bits.push("−" + info.attrition.buildings + " BLD");
+      /* Name the building the tick will clear, not just the count. The
+         preview and the resolver share getSiegeAttritionTarget(). */
+      if (info.attrition.building) bits.push(info.attrition.building.toUpperCase() + " BURNS");
+      else if (info.attrition.buildings) bits.push("−" + info.attrition.buildings + " BLD");
       if (info.attrition.people) bits.push("−" + info.attrition.people + " POP");
       secondText = bits.length ? bits.join(" · ") : "—";
     }

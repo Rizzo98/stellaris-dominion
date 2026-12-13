@@ -828,6 +828,33 @@ function testProductionSheets() {
   run("openProductionBuildingsSheet(" + JSON.stringify(system.id) + ")");
   run("openProductionBuildingSheet(" + JSON.stringify(system.id) + ", 2)");
   eq(run("state.ui.sheet.kind"), "buildings", "an empty slot does not open a building sheet");
+
+  /* A live siege marks the last completed slot as the next attrition burn,
+     in the production list and in the building detail sheet. */
+  run("(function () {" +
+    "  const target = getSystem(" + JSON.stringify(system.id) + ");" +
+    "  const sector = getSector(target.sectorId);" +
+    "  state.empires = [{ id: 'pop-raider', name: 'Pop Raider', color: '#ff7a7a', ring: 1, relations: {} }];" +
+    "  sector.rivalFleets[hexKey(target.row, target.col)] = " +
+    "    [createShip('corvette', { id: 'pop-raider-1', owner: 'pop-raider' })];" +
+    "  target.siege = { by: 'pop-raider', sinceTurn: state.turn, progress: 2, lastTickTurn: state.turn };" +
+    "})()");
+  const doomed = run("getSiegeDoomedBuilding(getSystem(" + JSON.stringify(system.id) + "))");
+  eq(doomed.name, "Mine", "the siege helper names the next building to burn");
+  const doomedSheet = context.productionBuildingsSheetHTML(system);
+  includes(doomedSheet, "doomed", "the sheet rings the doomed building");
+  includes(doomedSheet, "BURNS NEXT", "the doomed slot says what the ring means");
+  const doomedDetail = context.buildingDetailSheetHTML(system, 1);
+  includes(doomedDetail, "building-doom", "the detail sheet carries the burn warning");
+  includes(doomedDetail, "BURNS NEXT", "the detail warning states the outcome");
+  balanced(doomedSheet, "div", "the doomed building list keeps divs balanced");
+  run("(function () {" +
+    "  const target = getSystem(" + JSON.stringify(system.id) + ");" +
+    "  const sector = getSector(target.sectorId);" +
+    "  delete target.siege;" +
+    "  delete sector.rivalFleets[hexKey(target.row, target.col)];" +
+    "  state.empires = [];" +
+    "})()");
 }
 
 function testSpecialistAssignment() {
