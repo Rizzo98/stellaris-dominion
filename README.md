@@ -2,7 +2,7 @@
 
 Multi-file version of the original single-file prototype. The markup, styles and game logic live in separate files, with no build step and no dependencies.
 
-The original prototype is untouched at [`../index.html`](../index.html) and remains the reference build.
+The original prototype is untouched at [`../index.html`](../index.html) and remains the reference build. 
 
 **New map model:** the old 24-hex map is now one **sector**. The main map is a **ring galaxy**: the home sector sits at the centre, and procedurally generated sectors form concentric **circular** rings linked by seeded jump lanes. The inner rings are spaced wider than the rim, and the map pans in both axes. Each sector's 24-hex map is seeded too, with a mirrored landing port on its perimeter for every lane.
 
