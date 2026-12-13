@@ -343,14 +343,28 @@ function endTurn() {
   trainPopulations();
 
   // 7. Produce resources. Energy and minerals are paid into each sector's
-  //    own ledger; research and influence flow into the empire stockpile.
+  //    own ledger; influence flows into the empire stockpile. Research is a
+  //    flow: it is invested into the active project at once, and a turn with
+  //    no active project loses its science instead of banking it.
+  const sectorEconomies = {};
   state.galaxy.sectors.forEach(function (sector) {
     const sectorEcon = getSectorEconomy(sector.id);
+    sectorEconomies[sector.id] = sectorEcon;
     applySectorIncome(sector.id, "energy", sectorEcon.income.energy);
     applySectorIncome(sector.id, "minerals", sectorEcon.income.minerals);
   });
+
+  // 7b. Strategic minerals. Every working Mine pays its extraction into the
+  //     sector ledger first, then every Furnace spends whole batches of the
+  //     recipe from that same ledger. Mining therefore feeds crafting on the
+  //     same turn, and a starved Furnace stalls instead of going negative.
+  //     The sector reports the loop above already built are reused so the
+  //     heaviest calculation in the pipeline runs once.
+  state.lastMinerals = resolveSectorMineralProduction(sectorEconomies);
+
   const economy = getEconomy();
   applyResourceIncome("research", economy.income.research);
+  if (state.phase === "ended") return;
   applyResourceIncome("influence", economy.income.influence);
 
   // 8. Standing trade agreements settle first, from the production that just
@@ -362,10 +376,6 @@ function endTurn() {
   // 8b. Trading centers ship after production. Transfers never take more than
   //     the source holds; the recipient sees them on the next turn's bill.
   resolveTradeTransfers();
-
-  // Research is auto-invested in whichever project is active.
-  investResearchStock();
-  if (state.phase === "ended") return;
 
   // 9. Encounter cards are paced, but civil unrest is not: low stability can
   //    force an unrest card this turn. The roll reads the stability the player

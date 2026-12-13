@@ -4,7 +4,7 @@
 
 /* The TECH tab warns while science is produced but nothing is researching.
    The active project clears it immediately; an idle directorate with no
-   science income stays quiet because the stockpile is not growing. */
+   science income stays quiet because no points are being lost. */
 function hasIdleResearchWarning() {
   if (!state || !state.tech) return false;
   if (state.phase === "start" || state.phase === "ended") return false;
@@ -21,10 +21,10 @@ function renderNav() {
     if (tab === "tech") {
       button.classList.toggle("research-alert", idleResearch);
       button.setAttribute("aria-label", idleResearch
-        ? "Tech — no research running, science is accumulating"
+        ? "Tech — no research running, science is being lost"
         : "Tech");
       if (idleResearch) {
-        button.setAttribute("title", "No research is running and science is accumulating. Open TECH to start or queue a project.");
+        button.setAttribute("title", "No research is running, so this turn's science is lost. Open TECH to start or queue a project.");
       } else {
         button.removeAttribute("title");
       }

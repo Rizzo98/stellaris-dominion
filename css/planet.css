@@ -132,6 +132,78 @@
 .yield-chip.good{color:var(--green);border-color:rgba(142,230,163,.18)}
 .yield-chip.bad{color:var(--red);border-color:rgba(255,122,122,.18)}
 .yield-chip.warn{color:var(--gold);border-color:rgba(244,201,107,.24)}
+
+/* ---------- colony hero: identity, vitals and geology ---------- */
+.planet-hero.colony-hero{
+  flex-direction:column;align-items:stretch;gap:9px;
+  padding:13px;
+  /* The info panels are absolutely positioned and may open past the card
+     edge. The orb rings are inset to fit the padding, so nothing else
+     needs the clip. */
+  overflow:visible;
+}
+.colony-hero-head{display:flex;align-items:center;gap:12px}
+.colony-hero-head .planet-orb{width:84px;height:84px;font-size:38px}
+.colony-hero-head .planet-orb::before{inset:-9px}
+.colony-hero-head .planet-orb::after{inset:-14px}
+.colony-hero-head .planet-hero-main{flex:1 1 auto;gap:4px}
+.colony-hero-head h2{font-size:21px;overflow-wrap:anywhere}
+.colony-hero-side{flex:0 0 auto;align-self:flex-start;padding-top:1px}
+.colony-meta{
+  max-width:100%;
+  font-family:var(--mono);font-size:6.8px;font-weight:700;letter-spacing:.06em;color:var(--faint);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.colony-vitals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.colony-vital{
+  min-width:0;display:grid;grid-template-columns:16px minmax(0,1fr);gap:5px;align-items:center;
+  border:1px solid var(--line);border-radius:9px;padding:5px 6px;
+  background:linear-gradient(155deg,rgba(15,27,43,.72),rgba(8,15,25,.62));
+}
+.cv-icon{font-size:10px;line-height:1;text-align:center}
+.cv-copy{min-width:0;display:flex;flex-direction:column;gap:1px}
+.cv-copy b{
+  font-family:var(--mono);font-size:12.5px;font-weight:800;line-height:1;color:var(--text);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.cv-copy small{
+  font-family:var(--mono);font-size:5.8px;font-weight:700;letter-spacing:.06em;color:var(--faint);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.colony-vital.good .cv-copy b{color:var(--green)}
+.colony-vital.warn .cv-copy b{color:var(--gold)}
+.colony-vital.bad .cv-copy b{color:var(--red)}
+.colony-deposits{
+  display:flex;flex-direction:column;gap:5px;
+  border-top:1px dashed rgba(78,105,135,.24);padding-top:8px;
+}
+.colony-deposits-head{display:flex;align-items:center;gap:6px}
+.colony-deposits-title{
+  font-family:var(--mono);font-size:6.8px;font-weight:750;letter-spacing:.1em;color:var(--faint);
+}
+.colony-deposits-head .info-panel{left:0;right:auto}
+.colony-deposits-count{
+  margin-left:auto;
+  font-family:var(--mono);font-size:6.6px;font-weight:700;letter-spacing:.06em;color:var(--muted);
+}
+.colony-deposit-list{display:flex;flex-direction:column;gap:3px}
+.colony-deposit{
+  display:grid;grid-template-columns:14px 54px minmax(0,1fr) 27px 12px;gap:6px;align-items:center;
+}
+.cd-icon{font-size:10px;line-height:1;text-align:center}
+.cd-name{
+  font-family:var(--mono);font-size:7px;font-weight:750;letter-spacing:.05em;color:var(--muted);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.cd-track{display:block;height:5px;border-radius:99px;background:#172637;overflow:hidden}
+.cd-fill{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,rgba(103,232,213,.5),var(--cyan))}
+.cd-pct{font-family:var(--mono);font-size:7.6px;font-weight:800;line-height:1;color:var(--text);text-align:right}
+.cd-state{font-size:6px;line-height:1;text-align:center;color:var(--faint)}
+.colony-deposit.working .cd-name{color:var(--cyan)}
+.colony-deposit.working .cd-state{color:var(--green)}
+.colony-deposit.pinned .cd-state{color:var(--gold)}
+.colony-deposit-empty{font-family:var(--mono);font-size:7px;color:var(--faint);padding:2px 0}
+.yield-chip.deposit-chip{color:var(--cyan);border-color:rgba(103,232,213,.2)}
 .population-card{
   width:100%;text-align:left;cursor:pointer;
   display:flex;flex-direction:column;gap:7px;
@@ -194,6 +266,11 @@
 .slot-tile .slot-yield{font-family:var(--mono);font-size:7.5px;line-height:1.4;color:var(--muted)}
 .slot-tile .slot-state{
   font-family:var(--mono);font-size:6.7px;font-weight:700;letter-spacing:.07em;color:var(--faint);
+}
+/* The strategic selection on a slot: the deposit a Mine works or the recipe
+   a Furnace runs. */
+.slot-tile .slot-mineral{
+  font-family:var(--mono);font-size:6.7px;font-weight:700;letter-spacing:.05em;color:var(--cyan);
 }
 .slot-tile .slot-plus{font-size:15px;color:var(--faint);text-anchor:middle;justify-self:end}
 .slot-tile .slot-side{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:4px;justify-self:end}
@@ -893,6 +970,17 @@ button.structure-card[aria-expanded="true"] .structure-card-chevron{
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 .envoy-meta{font-family:var(--mono);font-size:6.6px;letter-spacing:.02em;color:var(--muted);line-height:1.4}
+.envoy-card.outgoing{border-style:dashed;border-color:rgba(198,168,255,.34)}
+.envoy-card.ceasefire{border-color:rgba(142,230,163,.42);background:linear-gradient(135deg,rgba(17,37,31,.72),rgba(12,20,32,.9))}
+.envoy-card.ceasefire .envoy-emoji{border-color:rgba(142,230,163,.5);background:rgba(14,32,26,.8)}
+.envoy-reason{font-family:var(--mono);font-size:6.2px;letter-spacing:.02em;color:var(--muted);line-height:1.45}
+.envoy-card.answer.accepted .envoy-reason{color:rgba(196,240,208,.82)}
+.envoy-card.ceasefire .envoy-reason{color:rgba(196,240,208,.82)}
+.envoy-card.answer{border-color:rgba(198,168,255,.3);background:linear-gradient(135deg,rgba(27,24,43,.7),rgba(12,20,32,.9))}
+.envoy-card.answer.accepted{border-color:rgba(142,230,163,.4);background:linear-gradient(135deg,rgba(17,37,31,.7),rgba(12,20,32,.9))}
+.envoy-card.answer.refused{border-color:rgba(255,122,122,.34);background:linear-gradient(135deg,rgba(44,18,25,.62),rgba(12,20,32,.9))}
+.envoy-card.answer.expired{border-color:rgba(198,168,255,.24)}
+.envoy-card.answer .envoy-meta{color:var(--text)}
 .envoy-actions{display:flex;flex-direction:column;gap:4px}
 .envoy-btn{
   min-height:26px;padding:0 9px;border-radius:7px;border:1px solid var(--line-bright);
@@ -900,6 +988,7 @@ button.structure-card[aria-expanded="true"] .structure-card-chevron{
   color:var(--text);background:rgba(18,30,47,.9);
 }
 .envoy-btn.accept{border-color:rgba(142,230,163,.44);color:var(--green);background:rgba(17,37,31,.7)}
+.envoy-btn.manage{border-color:rgba(142,230,163,.34);color:var(--green);background:rgba(17,37,31,.55)}
 .envoy-btn.decline{color:var(--muted)}
 .envoy-btn:active{transform:scale(.96)}
 

@@ -59,6 +59,7 @@ const TECH_GROUPS = {
   power: { id: "power", category: "building", name: "Power Plant", emoji: "🏭", hint: "Refit a standing Power Plant on its colony slot. Higher levels need a larger minimum population but are far more efficient per worker; the refit waits until the colony reaches that population." },
   lab: { id: "lab", category: "building", name: "Lab", emoji: "🔬", hint: "Refit a standing Lab on its colony slot." },
   embassy: { id: "embassy", category: "building", name: "Embassy", emoji: "🏛️", hint: "Refit a standing Embassy on its colony slot." },
+  furnace: { id: "furnace", category: "building", name: "Furnace", emoji: "🔥", hint: "Refit a standing Furnace on its colony slot. Every level runs one more batch per turn and needs a larger minimum population." },
 
   corvette: { id: "corvette", category: "military", name: "Corvette", emoji: "🚀", hint: "Refits need an operational spaceport in the ship's sector." },
   destroyer: { id: "destroyer", category: "military", name: "Destroyer", emoji: "🚢", hint: "The hull must be researched before a yard will lay one down; its refits need an operational spaceport in the ship's sector." },
@@ -73,7 +74,7 @@ const TECH_GROUPS = {
   final: { id: "final", category: "final", name: "Final Project", emoji: "🌌", hint: "The last technology. Completing it ends the run." }
 };
 const TECH_GROUP_ORDER = [
-  "mine", "power", "lab", "embassy",
+  "mine", "power", "lab", "embassy", "furnace",
   "corvette", "destroyer", "science", "builder", "stronghold",
   "radar", "gate", "trading", "doctrine",
   "final"
@@ -127,6 +128,16 @@ const BUILDING_TECH_LINES = [
     names: ["Diplomatic Corps I", "Diplomatic Corps II", "Diplomatic Corps III"],
     costs: [20, 34, 52],
     detail: "More attachés, more languages, more favours owed."
+  },
+  {
+    /* A Furnace has no standard resource line: its levels add crafting
+       batches. The generator below prints batches instead of output units. */
+    building: "furnace",
+    resource: "minerals",
+    icon: "🔥",
+    names: ["Refractory Lining I", "Refractory Lining II", "Refractory Lining III"],
+    costs: [22, 38, 58],
+    detail: "Hotter bricks and a longer burn let one Furnace run more batches at once."
   }
 ];
 
@@ -147,6 +158,16 @@ BUILDING_TECH_LINES.forEach(function (line) {
     const crew = levelDef
       ? " · " + levelDef.workers + " workers · needs " + levelDef.minPopulation + " population"
       : "";
+    /* A crafting building grows its batch rate instead of a resource yield. */
+    const batchesPerLevel = CONFIG.minerals && typeof CONFIG.minerals.furnaceBatchesPerLevel === "number"
+      ? Math.max(0, CONFIG.minerals.furnaceBatchesPerLevel)
+      : 1;
+    const effect = def.crafting
+      ? "Unlocks " + def.name + " level " + level + levelName + ": " +
+        (batchesPerLevel * level) + ((batchesPerLevel * level) === 1 ? " batch" : " batches") +
+        " per turn instead of " + (batchesPerLevel * (level - 1)) + crew + "."
+      : "Unlocks " + def.name + " level " + level + levelName + ": " + value + " " + line.icon +
+        " per building instead of " + previous + " " + line.icon + crew + ".";
     registerTech({
       id: line.building + "Tech" + (level - 1),
       name: name,
@@ -158,8 +179,7 @@ BUILDING_TECH_LINES.forEach(function (line) {
       requiresTech: level > 2 ? [line.building + "Tech" + (level - 2)] : [],
       building: line.building,
       buildingLevel: level,
-      effect: "Unlocks " + def.name + " level " + level + levelName + ": " + value + " " + line.icon +
-        " per building instead of " + previous + " " + line.icon + crew + ".",
+      effect: effect,
       detail: line.detail
     });
   });

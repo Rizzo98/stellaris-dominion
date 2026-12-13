@@ -347,7 +347,8 @@ run("debugTabId = 'buildings'; renderDebugScreen();");
 html = run("els.debugBody.innerHTML");
 includes(run("els.debugTabs.innerHTML"), 'data-debug-tab="buildings"', "the tab strip builds the buildings tab");
 includes(html, "Production buildings", "the buildings tab groups production buildings");
-includes(html, "Mine & Power Plant levels", "the production section exposes the shared facility table");
+includes(html, "Facility levels · Mine, Power Plant, Furnace",
+  "the production section exposes the shared facility table");
 includes(html, "SHARED FACILITY TABLE", "the shared table is labelled inside the production section");
 includes(html, "Population buildings", "the buildings tab groups population buildings");
 excludes(html, 'id="debug-card-buildings-facility-levels"', "facility levels no longer own a separate buildings section");
@@ -356,16 +357,16 @@ ok(html.indexOf('id="debug-card-buildings-production"') >= 0 &&
   html.indexOf('data-debug-path="economy.facilities.levels.0.output"') < html.indexOf('id="debug-card-buildings-population"'),
   "facility levels sit inside the production buildings section");
 [
-  "Mine", "Power Plant", "Lab", "Embassy",
+  "Mine", "Power Plant", "Lab", "Embassy", "Furnace",
   "Housing Block", "Academia", "Engineering School", "Schola Iuris", "Training Center", "Theater"
 ].forEach(function (name) {
   includes(html, ">" + name + "<", "the buildings tab lists " + name);
 });
-eq((html.match(/data-debug-path="buildTime"/g) || []).length, 10,
+eq((html.match(/data-debug-path="buildTime"/g) || []).length, 11,
   "every building exposes its construction time");
-eq((html.match(/data-debug-path="cost\.minerals"/g) || []).length, 10,
+eq((html.match(/data-debug-path="cost\.minerals"/g) || []).length, 11,
   "every building exposes its mineral cost");
-eq((html.match(/data-building-card="/g) || []).length, 10,
+eq((html.match(/data-building-card="/g) || []).length, 11,
   "every building has its own card");
 includes(html, "3 TURNS", "the cards preview construction time");
 includes(html, "5 ⛏", "the cards preview mineral cost");
@@ -388,7 +389,25 @@ includes(html, 'data-debug-path="economy.facilities.levels.0.minPopulation"', "f
 includes(html, "Construction time · L1 (turns)", "construction time carries the human label");
 includes(html, "Housing production", "housing carries the human label");
 includes(html, "THROUGHPUT", "the cards report production throughput");
+includes(html, "Strategic minerals", "the buildings tab owns the mineral catalogue");
+includes(html, 'data-debug-path="minerals.types.0.weight"', "a mineral exposes its deposit weight");
+includes(html, 'data-debug-path="minerals.types.0.minEfficiency"', "a mineral exposes its efficiency floor");
+includes(html, 'data-debug-path="minerals.types.4.recipe.iridium"', "a crafted mineral exposes its recipe inputs");
+includes(html, "batches / turn", "the Furnace card previews its batch rate");
+includes(html, "Mine level that unlocks deposits", "the deposit gate carries a human label");
 excludes(html, "undefined", "the buildings tab never prints undefined");
+
+/* The live half of the mineral card is one editor per colony percentage. */
+const depositsHtml = run("(function () {" +
+  "  const phase = state.phase;" +
+  "  state.phase = 'actions';" +
+  "  const out = debugTabHTML('buildings', true);" +
+  "  state.phase = phase;" +
+  "  return out;" +
+  "})()");
+includes(depositsHtml, "Colony deposits", "a live run exposes every colony's deposits");
+includes(depositsHtml, 'data-debug-deposit="', "a colony percentage is editable in place");
+includes(depositsHtml, "Iridium efficiency on", "the deposit field names the mineral and colony");
 
 run("debugTabId = 'events'; renderDebugScreen();");
 html = run("els.debugBody.innerHTML");

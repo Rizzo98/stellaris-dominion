@@ -7,11 +7,12 @@
    ============================================================ */
 
 const CONFIG = {
-  /* Energy and minerals are stockpiled per sector; research and influence
-     are empire-wide. startingResources seeds the home sector's energy and
-     minerals plus the empire's research and influence. The capital also
-     keeps a small baseline yield, and its two starter facilities are already
-     online, so a brand-new run can pay its first maintenance bill. */
+  /* Energy and minerals are stockpiled per sector; influence is empire-wide.
+     Research is a per-turn flow and is never banked. startingResources seeds
+     the home sector's energy and minerals plus the empire's influence; the
+     starting research value is kept for save compatibility only. The capital
+     also keeps a small baseline yield, and its two starter facilities are
+     already online, so a brand-new run can pay its first maintenance bill. */
   startingResources: { energy: 15, minerals: 15, research: 0, influence: 5 },
   baseIncome: { energy: 4, minerals: 4, research: 0, influence: 1 },
   /* Stability is an empire-wide moving average of how its people live. Each
@@ -501,6 +502,12 @@ const CONFIG = {
     peaceWeariness: 0.75,
     /* Hulls lost, per point of weariness. */
     wearinessPerLoss: 0.1,
+    /* Player power divided by the power's own. At or above the first ratio,
+       with its capital under a player siege, the power sees no path to
+       victory and accepts a ceasefire outright. The second ratio is enough
+       on its own: a fleet this much larger cannot be beaten. */
+    peaceHopelessRatio: 1.5,
+    peaceOverwhelmingRatio: 2.5,
     /* Opinion an alliance needs, before the archetype's own bias. */
     allyMinOpinion: 25,
     /* Below this opinion a rival dissolves the alliance on its own. */
@@ -511,6 +518,8 @@ const CONFIG = {
     pressWindowTurns: 10,
     /* Opinion written when a ceasefire is signed: the relief is mutual. */
     opinionCeasefire: 15,
+    /* Opinion a power loses when the player tears up a ceasefire. */
+    opinionCeasefireBroken: -30,
     /* Opinion written when an alliance is signed, broken, refused or ignored. */
     opinionAlliance: 10,
     opinionAllianceBroken: -20,
@@ -652,5 +661,112 @@ const CONFIG = {
       outerRadius: 308,
       radiusCurve: 0.6
     }
+  },
+
+  /* Strategic minerals. The standard minerals yield stays exactly as it is:
+     a Mine only leaves it when the player picks a deposit by hand.
+
+     Raw minerals — Iridium, Niobium, Voidite and Exonite, in order of rarity —
+     are geology, not a building output. Every planet rolls its own deposit
+     list: between depositsMin and depositsMax types are chosen by 'weight',
+     and each chosen type carries an efficiency between its own minEfficiency
+     and maxEfficiency (rounded to efficiencyStep), so a rich world yields
+     more of it per turn. A Mine can only work a deposit from mineMinLevel
+     upward, and it then produces that mineral instead of the standard line:
+
+         output = level output × crew ratio × specialist multiplier × efficiency
+
+     Crafted minerals — Lumite, Voidium and Xenite — are made by a Furnace,
+     which runs one 'recipe' at a time. Every batch consumes the recipe's
+     inputs and returns 'output' units of the mineral, at
+     furnaceBatchesPerLevel × building level × crew ratio × specialist
+     multiplier batches per turn. Whole batches are banked in the sector, so
+     a partially staffed Furnace pays a batch every few turns instead of
+     losing the fraction.
+
+     Both kinds live in the sector ledger beside energy and minerals, so a
+     frontier world needs a trading center just like the standard stock. */
+  minerals: {
+    /* The first level of a Mine that may work a deposit instead of the
+       standard minerals line. Lower levels keep producing minerals. */
+    mineMinLevel: 2,
+    /* Deposits per planet. One is guaranteed so no world is barren, and the
+       two rare slots keep a colony to one or two lucrative minerals. */
+    depositsMin: 1,
+    depositsMax: 2,
+    /* Crafted units per Furnace level per turn at a full crew. */
+    furnaceBatchesPerLevel: 1,
+    /* Efficiency is rolled in clean steps, so 30% stays 30% wherever the
+       number is printed. */
+    efficiencyStep: 0.05,
+    types: [
+      {
+        id: "iridium",
+        name: "Iridium",
+        emoji: "💠",
+        kind: "raw",
+        weight: 40,
+        minEfficiency: 0.4,
+        maxEfficiency: 0.75,
+        description: "A dense catalytic metal, the most common deposit in charted space."
+      },
+      {
+        id: "niobium",
+        name: "Niobium",
+        emoji: "🔩",
+        kind: "raw",
+        weight: 30,
+        minEfficiency: 0.3,
+        maxEfficiency: 0.6,
+        description: "A tough alloying metal. Common, but rarely generous."
+      },
+      {
+        id: "voidite",
+        name: "Voidite",
+        emoji: "🌑",
+        kind: "raw",
+        weight: 20,
+        minEfficiency: 0.2,
+        maxEfficiency: 0.45,
+        description: "Dark ore that drinks light. Thin lodes are the norm."
+      },
+      {
+        id: "exonite",
+        name: "Exonite",
+        emoji: "☄️",
+        kind: "raw",
+        weight: 10,
+        minEfficiency: 0.15,
+        maxEfficiency: 0.35,
+        description: "Comet-forged crystal. The rarest deposit on any world."
+      },
+      {
+        id: "lumite",
+        name: "Lumite",
+        emoji: "✨",
+        kind: "crafted",
+        recipe: { iridium: 2, niobium: 1 },
+        output: 1,
+        description: "A radiant alloy. One batch takes 2 Iridium and 1 Niobium."
+      },
+      {
+        id: "voidium",
+        name: "Voidium",
+        emoji: "🌌",
+        kind: "crafted",
+        recipe: { niobium: 1, voidite: 1 },
+        output: 1,
+        description: "Metal folded around a pocket of nothing. 1 Niobium and 1 Voidite."
+      },
+      {
+        id: "xenite",
+        name: "Xenite",
+        emoji: "🔮",
+        kind: "crafted",
+        recipe: { exonite: 1, voidite: 1, niobium: 1 },
+        output: 1,
+        description: "An alien lattice: 1 Exonite, 1 Voidite and 1 Niobium."
+      }
+    ]
   }
 };

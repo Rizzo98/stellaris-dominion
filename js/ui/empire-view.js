@@ -223,17 +223,21 @@ function renderEmpireTotals(econ) {
   const totals = [
     { key: "energy", value: energy, delta: econ.netEnergy },
     { key: "minerals", value: minerals, delta: econ.netMinerals },
-    { key: "research", value: state.resources.research, delta: econ.income.research },
+    { key: "research", value: getActiveResearchProgressPoints(), delta: econ.income.research },
     { key: "influence", value: state.resources.influence, delta: econ.income.influence }
   ];
   els.empireTotals.innerHTML = totals.map(function (item) {
     const meta = RESOURCE_META[item.key];
+    const deltaClass = item.key === "research" && item.delta > 0 &&
+      !(state.tech && state.tech.active)
+      ? "text-bad"
+      : signedClass(item.delta);
     return (
       '<div class="total-cell">' +
         '<span class="total-label">' + meta.name.toUpperCase() + '</span>' +
         '<span class="total-value"><span class="total-icon">' + meta.icon + '</span>' +
           formatAmount(item.value) + '</span>' +
-        '<span class="total-label ' + signedClass(item.delta) + '">' +
+        '<span class="total-label ' + deltaClass + '">' +
           formatSigned(item.delta) + " / TURN</span>" +
       '</div>'
     );
@@ -621,6 +625,7 @@ function rivalCardChips(empire, treaty, grudge, atWarWith) {
   const chips = [];
   if (treaty === "ALLIED") chips.push('<span class="pill allied">🤝 ALLY</span>');
   if (treaty === "PACTED") chips.push('<span class="pill quiet">🛡 PACT</span>');
+  if (treaty === "CEASEFIRE") chips.push('<span class="pill quiet">🕊 CEASEFIRE</span>');
   if (grudge >= 0.34) chips.push('<span class="pill alert">🩸 GRUDGE</span>');
   if (atWarWith) chips.push('<span class="pill quiet">VS ' + atWarWith + '</span>');
   if (empire.active === false) chips.push('<span class="pill quiet">DORMANT</span>');
@@ -715,15 +720,38 @@ function renderRivalList() {
 function renderEnvoyInbox() {
   if (!els.empireEnvoyInbox) return;
   const offers = getPlayerOffers();
+  const outgoing = getOutgoingOffers();
+  const ceasefires = getActiveCeasefires();
+  const answers = getRecentOfferAnswers(3).filter(function (entry) {
+    if (getPendingOfferBetween("player", entry.empire.id)) return false;
+    /* The live truce card replaces its own acceptance receipt: one standing
+       fact, one reason, not the same peace twice. */
+    if (entry.answer.kind === "peace" && entry.answer.accepted &&
+        ceasefires.some(function (row) { return row.empire.id === entry.empire.id; })) {
+      return false;
+    }
+    return true;
+  });
   const allies = getPlayerAllies();
-  const hasContent = offers.length > 0 || allies.length > 0;
+  const hasContent = offers.length > 0 || outgoing.length > 0 || ceasefires.length > 0 ||
+    answers.length > 0 || allies.length > 0;
   setEmpireNodeHidden(els.empireEnvoyLabel, !hasContent);
   setEmpireNodeHidden(els.empireEnvoySection, !hasContent);
   if (els.empireEnvoyCount) {
-    els.empireEnvoyCount.textContent = hasContent
-      ? offers.length + (offers.length === 1 ? " OFFER" : " OFFERS") +
-        " · " + allies.length + (allies.length === 1 ? " ALLY" : " ALLIES")
-      : "";
+    if (!hasContent) {
+      els.empireEnvoyCount.textContent = "";
+    } else {
+      const pending = offers.length + outgoing.length;
+      const bits = [pending + (pending === 1 ? " OFFER" : " OFFERS")];
+      if (ceasefires.length) {
+        bits.push(ceasefires.length + (ceasefires.length === 1 ? " CEASEFIRE" : " CEASEFIRES"));
+      }
+      if (answers.length) {
+        bits.push(answers.length + (answers.length === 1 ? " ANSWER" : " ANSWERS"));
+      }
+      bits.push(allies.length + (allies.length === 1 ? " ALLY" : " ALLIES"));
+      els.empireEnvoyCount.textContent = bits.join(" · ");
+    }
   }
   if (!hasContent) {
     els.empireEnvoyInbox.innerHTML = "";
@@ -743,6 +771,26 @@ function renderEnvoyInbox() {
       '</div>'
     );
   }
+  ceasefires.forEach(function (entry) {
+    const empire = entry.empire;
+    const last = getLastOfferAnswer(empire.id);
+    const reason = last && last.kind === "peace" && last.accepted && !last.expired
+      ? last.reason
+      : "";
+    parts.push(
+      '<div class="envoy-card ceasefire" style="--rival-color:' + empire.color + '">' +
+        '<span class="envoy-emoji" aria-hidden="true">🕊</span>' +
+        '<span class="envoy-main">' +
+          '<span class="envoy-name">' + empire.name + '</span>' +
+          '<span class="envoy-meta">CEASEFIRE IN FORCE · SINCE T' + entry.ceasefire.sinceTurn + '</span>' +
+          (reason ? '<span class="envoy-reason">' + getOfferReasonLine(reason) + '</span>' : "") +
+        '</span>' +
+        '<span class="envoy-actions">' +
+          '<button type="button" class="envoy-btn manage" data-empire-dossier="' + empire.id + '">MANAGE</button>' +
+        '</span>' +
+      '</div>'
+    );
+  });
   offers.forEach(function (offer) {
     const empire = getEmpire(offer.fromId);
     if (!empire) return;
@@ -759,6 +807,45 @@ function renderEnvoyInbox() {
         '<span class="envoy-actions">' +
           '<button type="button" class="envoy-btn accept" data-diplo-answer="' + offer.id + ':accept">ACCEPT</button>' +
           '<button type="button" class="envoy-btn decline" data-diplo-answer="' + offer.id + ':decline">DECLINE</button>' +
+        '</span>' +
+      '</div>'
+    );
+  });
+  outgoing.forEach(function (offer) {
+    const empire = getEmpire(offer.toId);
+    if (!empire) return;
+    const left = Math.max(0, offer.expiresTurn - state.turn);
+    const when = left === 0 ? "expires this turn" : "expires in " + left + (left === 1 ? " turn" : " turns");
+    parts.push(
+      '<div class="envoy-card outgoing" style="--rival-color:' + empire.color + '">' +
+        '<span class="envoy-emoji" aria-hidden="true">⚖</span>' +
+        '<span class="envoy-main">' +
+          '<span class="envoy-name">' + empire.name + '</span>' +
+          '<span class="envoy-meta">YOUR ' + getOfferKindLabel(offer.kind).toUpperCase() +
+            ' · waiting for an answer · ' + when + '</span>' +
+        '</span>' +
+        '<span class="envoy-actions">' +
+          '<button type="button" class="envoy-btn decline" data-diplo-action="withdraw:' +
+            offer.id + '">WITHDRAW</button>' +
+        '</span>' +
+      '</div>'
+    );
+  });
+  answers.forEach(function (entry) {
+    const empire = entry.empire;
+    const answer = entry.answer;
+    const label = getOfferKindLabel(answer.kind).toUpperCase();
+    const status = answer.accepted ? "ACCEPTED" : answer.expired ? "EXPIRED" : "REFUSED";
+    const reason = answer.reason ? getOfferReasonLine(answer.reason) : "";
+    parts.push(
+      '<div class="envoy-card answer ' +
+        (answer.accepted ? "accepted" : answer.expired ? "expired" : "refused") +
+        '" style="--rival-color:' + empire.color + '">' +
+        '<span class="envoy-emoji" aria-hidden="true">' + (answer.accepted ? "✅" : "⚖") + '</span>' +
+        '<span class="envoy-main">' +
+          '<span class="envoy-name">' + empire.name + '</span>' +
+          '<span class="envoy-meta">' + status + ' your ' + label + ' · T' + answer.turn + '</span>' +
+          (reason ? '<span class="envoy-reason">' + reason + '</span>' : "") +
         '</span>' +
       '</div>'
     );
@@ -1674,9 +1761,18 @@ function empireDossierHTML(empire) {
     return entry.info && entry.info.ownerId === "player";
   });
   const pending = getPendingOfferBetween("player", empire.id);
+  const lastAnswer = getLastOfferAnswer(empire.id);
+  const ceasefire = getPlayerCeasefire(empire);
+  const breaking = isBreakingCeasefire(empire.id);
+  const answerReason = lastAnswer && lastAnswer.reason
+    ? getOfferReasonLine(lastAnswer.reason)
+    : "no reason given";
   const allianceNeed = getAllianceOpinionThreshold(empire);
   const opinion = relation.opinion;
   const gap = Math.max(0, allianceNeed - opinion);
+  const standingLabel = ceasefire && !hasNonAggressionPact(empire)
+    ? "CEASEFIRE"
+    : getRelationStanceLabel(relation.stance);
   const detail = state.ui.empireDetail || {};
   const returnTab = detail.returnTab || "rivals";
   const backLabel = returnTab === "trade" ? "← TRADE" : returnTab === "empire" ? "← EMPIRE" : "← RIVALS";
@@ -1686,7 +1782,9 @@ function empireDossierHTML(empire) {
     ? empireDossierTag("🤝 ALLIED", "allied")
     : treaty === "PACTED"
       ? empireDossierTag("🛡 PACTED", "quiet")
-      : "";
+      : treaty === "CEASEFIRE"
+        ? empireDossierTag("🕊 CEASEFIRE", "quiet")
+        : "";
   const grudgeChip = grudge >= 0.34 ? empireDossierTag("🩸 GRUDGE", "alert") : "";
   const siegeChip = sieges.length ? empireDossierTag("🏴 PRESSING", "alert") : "";
   const dormantChip = empire.active === false ? empireDossierTag("DORMANT", "quiet") : "";
@@ -1706,7 +1804,7 @@ function empireDossierHTML(empire) {
         '<span class="dossier-kicker">RIVAL POWER</span>' +
         '<h2>' + escapeEmpireHTML(empire.name) + '</h2>' +
         '<span class="dossier-sub">' + getEmpireArchetype(empire).name.toUpperCase() + " · " +
-          getRelationStanceLabel(relation.stance) + '</span>' +
+          standingLabel + '</span>' +
         '<span class="dossier-hero-tags">' +
           (empire.active === false ? dormantChip : "") + treatyChip + grudgeChip + siegeChip +
         '</span>' +
@@ -1743,15 +1841,17 @@ function empireDossierHTML(empire) {
   parts.push(
     '<div class="dossier-section">' +
       '<div class="dossier-section-head">' +
-        '<h3>DIPLOMACY <span>' + getRelationStanceLabel(relation.stance) + '</span></h3>' +
+        '<h3>DIPLOMACY <span>' + standingLabel + '</span></h3>' +
         empireInfoHTML("Diplomacy",
           "The bar runs hostile → neutral → friendly. Opinion is the slow number behind it. " +
           "An alliance needs " + allianceNeed + " goodwill; this power has " + (opinion > 0 ? "+" : "") + opinion + ". " +
-          "At war, a ceasefire is an offer the power may refuse.") +
+          "At war, a ceasefire is an offer the power may refuse." +
+          (ceasefire ? " A ceasefire is in force; breaking it resumes the war." : "")) +
       '</div>' +
       '<div class="dossier-rows">' +
-        breakdownRow("Standing", getRelationStanceLabel(relation.stance), {
-          amountClass: relation.stance === "war" ? "text-bad" : relation.stance === "ally" ? "text-good" : ""
+        breakdownRow("Standing", standingLabel, {
+          amountClass: relation.stance === "war" ? "text-bad" : relation.stance === "ally" ? "text-good" : "",
+          sub: ceasefire ? "since turn " + ceasefire.sinceTurn : ""
         }) +
         breakdownRow("Opinion", (opinion > 0 ? "+" : "") + opinion, {
           amountClass: opinion >= allianceNeed ? "text-good" : opinion <= 0 ? "text-bad" : ""
@@ -1764,11 +1864,29 @@ function empireDossierHTML(empire) {
             '<span>Expires turn ' + pending.expiresTurn +
               (getOfferTermsLabel(pending) ? " · " + getOfferTermsLabel(pending) : "") + '</span>' +
           '</div>'
-        : "") +
+        : lastAnswer
+          ? '<div class="dossier-answer ' +
+              (lastAnswer.accepted ? "accepted" : lastAnswer.expired ? "expired" : "refused") + '">' +
+              '<b>' + getOfferKindLabel(lastAnswer.kind).toUpperCase() + " · " +
+                (lastAnswer.accepted ? "ACCEPTED" : lastAnswer.expired ? "EXPIRED" : "REFUSED") +
+                " · T" + lastAnswer.turn + '</b>' +
+              '<span>' + answerReason + '</span>' +
+            '</div>'
+          : "") +
       (function () {
         const actions = [];
         if (!isDiplomacyEnabled()) {
           return '<div class="dossier-note">Diplomacy is switched off for this run.</div>';
+        }
+        if (breaking) {
+          return '<div class="diplo-confirm">' +
+            '<b>BREAK THE CEASEFIRE?</b>' +
+            '<span>War resumes at once and its opinion of you falls.</span>' +
+            '<button class="primary-btn danger" type="button" data-diplo-action="confirm-break-ceasefire:' +
+              empire.id + '">YES, DECLARE WAR</button>' +
+            '<button class="secondary-btn" type="button" data-diplo-action="cancel-break-ceasefire:' +
+              empire.id + '">KEEP THE PEACE</button>' +
+            '</div>';
         }
         if (pending) {
           if (pending.fromId === "player") {
@@ -1786,6 +1904,10 @@ function empireDossierHTML(empire) {
         } else if (relation.stance === "neutral") {
           actions.push('<button class="primary-btn" type="button" data-diplo-action="alliance:' + empire.id + '"' +
             (gap === 0 ? "" : " disabled") + '>OFFER ALLIANCE</button>');
+          if (ceasefire && !hasNonAggressionPact(empire)) {
+            actions.push('<button class="secondary-btn danger" type="button" data-diplo-action="break-ceasefire:' +
+              empire.id + '">BREAK CEASEFIRE</button>');
+          }
         } else if (relation.stance === "ally") {
           actions.push('<button class="secondary-btn danger" type="button" data-diplo-action="break:' +
             empire.id + '">BREAK ALLIANCE</button>');
@@ -2222,6 +2344,7 @@ function changeEmpireTab(tab) {
   }
   state.ui.empireTab = tab;
   state.ui.empireDetail = null;
+  state.ui.diploConfirm = null;
   if (state.ui.empireTrade) {
     state.ui.empireTrade.manageId = null;
     state.ui.empireTrade.confirmCancel = null;
@@ -2242,6 +2365,7 @@ function openEmpireDossier(empireId, options) {
   const empire = getEmpire(empireId);
   if (!empire) return false;
   const opts = options || {};
+  state.ui.diploConfirm = null;
   state.ui.empireDetail = {
     id: empire.id,
     page: opts.page === "debug" ? "debug" : "actions",
@@ -2255,6 +2379,7 @@ function openEmpireDossier(empireId, options) {
 function closeEmpireDossier() {
   const detail = state.ui.empireDetail;
   state.ui.empireDetail = null;
+  state.ui.diploConfirm = null;
   if (detail && EMPIRE_TAB_ORDER.indexOf(detail.returnTab) !== -1) {
     state.ui.empireTab = detail.returnTab;
   }

@@ -308,7 +308,11 @@ function rivalSheetHTML(empire) {
     return entry.empireId === empire.id;
   }).length;
   const relation = getEmpireRelation(empire, "player") || { stance: "neutral", opinion: 0, sinceTurn: 1 };
-  const stanceLabel = getRelationStanceLabel(relation.stance);
+  const ceasefire = getPlayerCeasefire(empire);
+  const breaking = isBreakingCeasefire(empire.id);
+  const stanceLabel = ceasefire && !hasNonAggressionPact(empire)
+    ? "CEASEFIRE"
+    : getRelationStanceLabel(relation.stance);
   const sieges = getEmpireSieges(empire).filter(function (entry) {
     return entry.info && entry.info.ownerId === "player";
   });
@@ -461,7 +465,7 @@ function rivalSheetHTML(empire) {
   parts.push('<div class="sheet-section"><h3>DIPLOMACY</h3>');
   parts.push(breakdownRow("Standing", stanceLabel, {
     amountClass: relation.stance === "war" ? "text-bad" : relation.stance === "ally" ? "text-good" : "",
-    sub: "Since turn " + relation.sinceTurn
+    sub: "Since turn " + (ceasefire ? ceasefire.sinceTurn : relation.sinceTurn)
   }));
   const allThreshold = getAllianceOpinionThreshold(empire);
   parts.push(breakdownRow("Opinion", (relation.opinion > 0 ? "+" : "") + relation.opinion, {
@@ -483,9 +487,28 @@ function rivalSheetHTML(empire) {
     }));
   }
   const pendingOffer = getPendingOfferBetween("player", empire.id);
+  const lastAnswer = getLastOfferAnswer(empire.id);
+  const lastAnswerReason = lastAnswer && lastAnswer.reason ? getOfferReasonLine(lastAnswer.reason) : "";
+  if (!pendingOffer && lastAnswer) {
+    parts.push(breakdownRow("Last answer",
+      getOfferKindLabel(lastAnswer.kind).toUpperCase() + " · " +
+        (lastAnswer.accepted ? "ACCEPTED" : lastAnswer.expired ? "EXPIRED" : "REFUSED"), {
+        sub: "turn " + lastAnswer.turn +
+          (lastAnswerReason ? " · " + lastAnswerReason : "")
+      }));
+  }
   const diploActions = [];
   if (!isDiplomacyEnabled()) {
     parts.push(breakdownRow("Diplomacy", "SWITCHED OFF", { sub: "CONFIG.diplomacy.enabled is false for this run." }));
+  } else if (breaking) {
+    parts.push('<div class="diplo-confirm">' +
+      '<b>BREAK THE CEASEFIRE?</b>' +
+      '<span>War resumes at once and its opinion of you falls.</span>' +
+      '<button class="primary-btn danger" type="button" data-diplo-action="confirm-break-ceasefire:' +
+        empire.id + '">YES, DECLARE WAR</button>' +
+      '<button class="secondary-btn" type="button" data-diplo-action="cancel-break-ceasefire:' +
+        empire.id + '">KEEP THE PEACE</button>' +
+      '</div>');
   } else if (pendingOffer) {
     const outgoing = pendingOffer.fromId === "player";
     parts.push(breakdownRow(outgoing ? "Your offer" : "Their offer",
@@ -508,6 +531,10 @@ function rivalSheetHTML(empire) {
   } else if (relation.stance === "neutral") {
     diploActions.push('<button class="primary-btn" type="button" data-diplo-action="alliance:' +
       empire.id + '"' + (relation.opinion >= allThreshold ? "" : " disabled") + '>OFFER ALLIANCE</button>');
+    if (ceasefire && !hasNonAggressionPact(empire)) {
+      diploActions.push('<button class="secondary-btn danger" type="button" data-diplo-action="break-ceasefire:' +
+        empire.id + '">BREAK CEASEFIRE</button>');
+    }
   } else if (relation.stance === "ally") {
     diploActions.push('<button class="secondary-btn danger" type="button" data-diplo-action="break:' +
       empire.id + '">BREAK ALLIANCE</button>');
@@ -578,8 +605,10 @@ function rivalSheetHTML(empire) {
   return parts.join("");
 }
 
-/* Energy and minerals are local ledgers; research and influence are the
-   empire's shared stockpiles. The sheet always says which scope it shows. */
+/* Energy and minerals are local ledgers; influence is the empire's shared
+   stockpile. Research is a flow, so its sheet reports the points invested in
+   the active project rather than a treasury. The sheet always says which
+   scope it shows. */
 function resourceSheetHTML(type) {
   const globalEcon = getEconomy();
   const meta = RESOURCE_META[type];
@@ -589,15 +618,20 @@ function resourceSheetHTML(type) {
   const isResearch = type === "research";
   const sector = isLocal ? getCurrentSector() : null;
   const econ = isLocal ? (sector ? getSectorEconomy(sector.id) : null) : globalEcon;
-  const value = isLocal ? (sector ? getSectorStock(sector.id, type) : 0) : state.resources[type];
+  const value = isLocal
+    ? (sector ? getSectorStock(sector.id, type) : 0)
+    : isResearch ? getActiveResearchProgressPoints() : state.resources[type];
   const delta = isLocal ? (econ ? econ.net[type] : 0) : globalEcon.income[type];
+  const deltaClass = isResearch && delta > 0 && !state.tech.active
+    ? "text-bad"
+    : signedClass(delta);
   const parts = [];
 
   parts.push(
     '<div class="sheet-summary">' +
       '<span class="big-icon" aria-hidden="true">' + meta.icon + "</span>" +
       '<span class="big-value">' + formatAmount(value) + "</span>" +
-      '<span class="big-delta ' + signedClass(delta) + '">' + formatSigned(delta) + " / TURN</span>" +
+      '<span class="big-delta ' + deltaClass + '">' + formatSigned(delta) + " / TURN</span>" +
     "</div>"
   );
 
@@ -605,6 +639,13 @@ function resourceSheetHTML(type) {
     parts.push(
       '<p class="sheet-scope">SECTOR LEDGER · <b>' + (sector ? sector.name.toUpperCase() : "NO SECTOR") +
       "</b> · stored and spent locally</p>"
+    );
+  } else if (isResearch) {
+    const active = state.tech.active ? TECHS[state.tech.active] : null;
+    parts.push(
+      '<p class="sheet-scope">' + (active
+        ? "ACTIVE PROJECT · <b>" + active.name.toUpperCase() + "</b> · never banked"
+        : "NO ACTIVE PROJECT · SCIENCE IS LOST · never banked") + "</p>"
     );
   } else {
     parts.push('<p class="sheet-scope">EMPIRE-WIDE STOCKPILE · every sector contributes</p>');
@@ -684,6 +725,12 @@ function resourceSheetHTML(type) {
     parts.push("</div>");
   }
 
+  if (isMinerals && econ && econ.strategic) {
+    parts.push('<div class="sheet-section"><h3>STRATEGIC MINERALS</h3>' +
+      strategicMineralRowsHTML(econ.strategic) +
+    "</div>");
+  }
+
   if (isEnergy) {
     const net = econ ? econ.net.energy : 0;
     parts.push(
@@ -720,9 +767,9 @@ function resourceSheetHTML(type) {
       '. Population no longer draws a housing investment from this ledger: housing is built in the population menu and costs minerals only when a block is ordered. Building, ship, structure and colonisation costs are paid from the sector where the work happens. A frontier world must be supplied by a trading center. Raids loot and battles salvage in the sector they happen in.</p>');
   } else if (isResearch) {
     if (state.tech.active) {
-      parts.push('<p class="sheet-note">Research is empire-wide: every Lab in every sector feeds this stockpile. It is automatically invested in ' + TECHS[state.tech.active].name + '. The project draws ' + getTechEnergyUpkeep(state.tech.active) + ' energy upkeep from the capital sector each turn. The stockpile above is overflow waiting for the next project.</p>');
+      parts.push('<p class="sheet-note">Science is empire-wide and produced every turn. It is invested into ' + TECHS[state.tech.active].name + ' at once and never banked; the number above is the points already invested, not a treasury. Points left when the project completes flow into the next queued project. This project draws ' + getTechEnergyUpkeep(state.tech.active) + ' energy upkeep from the capital sector each turn.</p>');
     } else {
-      parts.push('<p class="sheet-note">Research is empire-wide: every Lab in every sector feeds this one stockpile. It is banked until a project is active. Starting a technology has no action cost, but it adds an energy upkeep on the capital sector each turn while it is researched.</p>');
+      parts.push('<p class="sheet-note">Science is empire-wide and produced every turn. It is not banked: a turn with no active project loses its science. Start a technology to spend it; an active project draws energy upkeep from the capital sector each turn.</p>');
     }
   } else {
     parts.push('<p class="sheet-note">Influence is empire-wide: every sector contributes to the same stockpile. It is the scarce expansion currency: colonizing costs 3. Base income is only +1 per turn; ethics, events, Embassies and the Diplomacy Network add more.</p>');
@@ -1266,7 +1313,23 @@ function infoAutoSubstituteText() {
 
 function infoOutputText() {
   return "Output scales with the fraction of the crew that is staffed, then the matching-specialist multiplier applies. " +
+    "A Mine working a deposit pays that mineral at the deposit's efficiency instead of its minerals line, and a Furnace pays whole recipe batches and eats their inputs. " +
     "Completed buildings pay their energy upkeep even when they have no workers or are understaffed.";
+}
+
+function infoDepositText() {
+  const gate = getMineMineralMinLevel();
+  return "A Mine of level " + gate + " or higher may work one planetary deposit instead of the standard minerals line. " +
+    "Extraction is the Mine's output × the deposit's efficiency, so a 30% deposit pays 0.3 × output each turn. " +
+    "Every colony carries only one or two deposits; a mineral with no deposit on this world cannot be selected here. " +
+    "Standard minerals stay available at every level.";
+}
+
+function infoRecipeText() {
+  const batches = getFurnaceBatchesPerLevel();
+  return "A Furnace runs one recipe at a time. Every batch eats the recipe's raw minerals and returns the crafted mineral. " +
+    "Batches per turn = " + formatAmount(batches) + " × level × crew ratio × specialist multiplier. " +
+    "Whole batches are banked in the sector: a partially staffed Furnace pays every few turns. A Furnace that cannot afford a batch stalls and consumes nothing.";
 }
 
 function infoConstructionText() {
@@ -1861,6 +1924,7 @@ function productionSummaryHTML(summary) {
     '<span class="population-chip">👷 ' + summary.staffed + "/" + summary.posts + " CREW</span>" +
     '<span class="population-chip">⚡ ' + formatSigned(summary.netEnergy) + "</span>" +
     '<span class="population-chip">⛏ ' + formatSigned(summary.output.minerals) + "</span>" +
+    productionMineralChipsHTML(summary) +
     '<span class="population-chip">🔬 ' + formatSigned(summary.output.research) + "</span>" +
     (summary.output.influence > 0
       ? '<span class="population-chip">🏛 ' + formatSigned(summary.output.influence) + "</span>"
@@ -1875,6 +1939,40 @@ function productionSummaryHTML(summary) {
       ? '<span class="population-chip warn">⚠ ' + summary.warnings + "</span>"
       : "") +
   "</div>";
+}
+
+/* ---------- strategic minerals in the sheets ---------- */
+
+function infoStrategicMineralsText() {
+  return "Strategic minerals live in this sector's ledger beside energy and minerals, so they are spent and moved locally. " +
+    "A Mine of level " + getMineMineralMinLevel() + " or higher works at most one planetary deposit, and a Furnace runs one recipe at a time. " +
+    "Extraction is banked fractionally and crafting happens in whole batches, both at the end of the turn.";
+}
+
+/* One row per catalogued mineral: the stock the sector holds, then what the
+   mines and furnaces are doing with it per turn. */
+function strategicMineralRowsHTML(ledger) {
+  if (!ledger) return "";
+  return getMineralOrder().map(function (id) {
+    const stock = ledger.stock[id] || 0;
+    const income = ledger.income[id] || 0;
+    const made = ledger.crafted[id] || 0;
+    const used = ledger.consumption[id] || 0;
+    const net = ledger.net[id] || 0;
+    const bits = [];
+    if (income) bits.push("+" + formatAmount(income) + " mined");
+    if (made) bits.push("+" + formatAmount(made) + " crafted");
+    if (used) bits.push("−" + formatAmount(used) + " consumed");
+    if (!bits.length) {
+      return breakdownRow(getMineralIcon(id) + " " + getMineralName(id), formatAmount(stock), {
+        sub: isCraftedMineral(id) ? "idle · no recipe running" : "no deposit worked"
+      });
+    }
+    bits.push(formatSigned(net) + " / turn");
+    return breakdownRow(getMineralIcon(id) + " " + getMineralName(id), formatAmount(stock), {
+      sub: bits.join(" · ")
+    });
+  }).join("");
 }
 
 /* The list of every production slot. Locked slots can be opened here, empty
@@ -1894,6 +1992,14 @@ function productionBuildingsSheetHTML(system) {
     parts.push(productionSlotTileHTML(system, index, planet.workforce, doomed));
   }
   parts.push("</div></div>");
+  const mineralLedger = getSectorMineralLedger(system.sectorId);
+  if (mineralLedger) {
+    parts.push('<div class="sheet-section">' +
+      sheetSectionHeadingHTML("MINERALS", "Strategic minerals", infoStrategicMineralsText()) +
+      strategicMineralRowsHTML(mineralLedger) +
+      '<p class="sheet-note">Tap a Mine or Furnace above to change the deposit or recipe it works.</p>' +
+    "</div>");
+  }
   if (summary.locked > 0) {
     const cost = getSlotUnlockCost(system);
     parts.push('<p class="sheet-note">Locked bonus slots open in order for ' + cost.energy +
@@ -2038,14 +2144,44 @@ function buildingDetailSheetHTML(system, index) {
       ? '<span class="population-chip good">⬆ +' + Math.round((multiplier - 1) * 100) + "% SPECIALISTS</span>"
       : "") +
   "</div>");
+  /* The real yield after the strategic selection: a Mine on a deposit swaps
+     its minerals line for that mineral, a Furnace reports batches. */
+  const yieldReport = getBuildingTurnOutput(system, slot, ratio, multiplier);
   ["energy", "minerals", "research", "influence"].forEach(function (key) {
-    const value = (output[key] || 0) * ratio * multiplier;
+    const value = yieldReport.standard[key] || 0;
     if (!value) return;
     const meta = RESOURCE_META[key];
     parts.push(breakdownRow(meta.icon + " " + meta.name, "+" + formatAmount(value), {
       amountClass: "text-good"
     }));
   });
+  if (yieldReport.mineral) {
+    parts.push(breakdownRow(
+      getMineralIcon(yieldReport.mineral) + " " + getMineralName(yieldReport.mineral),
+      "+" + formatAmount(yieldReport.mineralAmount),
+      {
+        amountClass: "text-good",
+        sub: Math.round(yieldReport.efficiency * 100) + "% deposit efficiency"
+      }
+    ));
+  }
+  if (yieldReport.recipe) {
+    parts.push(breakdownRow(
+      getMineralIcon(yieldReport.recipe) + " " + getMineralName(yieldReport.recipe),
+      "+" + formatAmount(yieldReport.crafted),
+      {
+        amountClass: "text-good",
+        sub: formatAmount(yieldReport.batches) + " batch" + (Math.abs(yieldReport.batches - 1) < 1e-9 ? "" : "es") + " / turn"
+      }
+    ));
+    Object.keys(yieldReport.consumption).forEach(function (id) {
+      parts.push(breakdownRow(
+        "− " + getMineralIcon(id) + " " + getMineralName(id),
+        "−" + formatAmount(yieldReport.consumption[id]),
+        { amountClass: "text-bad" }
+      ));
+    });
+  }
   const upkeep = getBuildingUpkeep(slot.type);
   if (upkeep) {
     parts.push(breakdownRow("⚡ Upkeep", "−" + formatAmount(upkeep), { amountClass: "text-bad" }));
@@ -2054,6 +2190,11 @@ function buildingDetailSheetHTML(system, index) {
     parts.push(breakdownRow("Population gate", String(entry.minPopulation), { amountClass: "text-bad" }));
   }
   parts.push("</div>");
+
+  /* Strategic selection: the deposit a Mine works or the recipe a Furnace
+     runs. The picker is a second sheet with a Back to this building. */
+  const selectionSection = strategicSelectionSectionHTML(system, index, slot, entry);
+  if (selectionSection) parts.push(selectionSection);
 
   parts.push('<div class="sheet-section">' +
     sheetSectionHeadingHTML("CREW", "Crew", infoWorkforceText(),
@@ -2104,6 +2245,242 @@ function buildingDetailSheetHTML(system, index) {
     '<div class="sheet-action-row">' +
       '<button class="secondary-btn" type="button" data-building-reset>RESET CREW TO AUTO</button>' +
       '<button class="secondary-btn" type="button" data-buildings-back>BACK TO BUILDINGS</button>' +
+    "</div>"
+  );
+  return parts.join("");
+}
+
+/* ---------- strategic selection and its pickers ----------
+   A Mine and a Furnace each pin one selection. The building sheet shows that
+   selection as a single row; tapping it opens a second sheet with Back, so the
+   choice never grows the building sheet's scroll. */
+
+function strategicSelectionSectionHTML(system, index, slot, entry) {
+  if (!slot) return "";
+  const ratio = entry ? entry.staffedRatio || 0 : 0;
+  const multiplier = entry ? entry.specialistMultiplier || 1 : 1;
+  if (slot.type === "mine") {
+    const gate = getMineMineralMinLevel();
+    const level = getBuildingLevel(slot);
+    if (level < gate) {
+      return '<div class="sheet-section">' +
+        sheetSectionHeadingHTML("DEPOSIT", "Deposit", infoDepositText()) +
+        '<div class="build-list">' +
+          '<div class="build-option">' +
+            '<span class="b-emoji" aria-hidden="true">⛏</span>' +
+            '<span class="b-main">' +
+              '<span class="b-name">Standard minerals</span>' +
+              '<span class="b-yield">Deposits unlock at level ' + gate + ' · this Mine is level ' + level + '</span>' +
+            '</span>' +
+            '<span class="b-cost">LOCKED<small>LVL ' + gate + '</small></span>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    }
+    const mineral = getMineSelection(system, slot);
+    const efficiency = mineral ? getColonyMineralEfficiency(system, mineral) : 0;
+    const icon = mineral ? getMineralIcon(mineral) : "⛏";
+    const name = mineral ? getMineralName(mineral) : "Standard minerals";
+    const detail = mineral
+      ? Math.round(efficiency * 100) + "% efficiency · +" + formatAmount(getMineDepositRate(system, slot, efficiency, ratio, multiplier)) + " / turn"
+      : "+" + formatAmount(getMineDepositRate(system, slot, 1, ratio, multiplier)) + " ⛏ / turn";
+    return '<div class="sheet-section">' +
+      sheetSectionHeadingHTML("DEPOSIT", "Deposit", infoDepositText()) +
+      '<div class="build-list">' +
+        '<button class="build-option" type="button" data-mine-mineral-open="' + index + '"' +
+          ' aria-haspopup="dialog" aria-label="Change the deposit this Mine works">' +
+          '<span class="b-emoji" aria-hidden="true">' + icon + '</span>' +
+          '<span class="b-main">' +
+            '<span class="b-name">' + name + '</span>' +
+            '<span class="b-yield">' + detail + '</span>' +
+          '</span>' +
+          '<span class="b-cost">CHANGE</span>' +
+        '</button>' +
+      '</div>' +
+    '</div>';
+  }
+  if (slot.type === "furnace") {
+    const recipe = getFurnaceRecipeId(slot);
+    const level = getBuildingLevel(slot);
+    let detail = "This Furnace idles until a recipe is set";
+    let icon = "🔥";
+    let name = "No recipe";
+    if (recipe) {
+      const units = getFurnaceBatchRate(slot, level, ratio, multiplier) * getMineralRecipeOutput(recipe);
+      const inputs = getMineralRecipe(recipe);
+      const per = units / Math.max(1, getMineralRecipeOutput(recipe));
+      const cost = Object.keys(inputs).map(function (id) {
+        return "−" + formatAmount(inputs[id] * per) + " " + getMineralIcon(id);
+      }).join(" · ");
+      icon = getMineralIcon(recipe);
+      name = getMineralName(recipe);
+      detail = "+" + formatAmount(units) + " " + icon + " / turn" + (cost ? " · " + cost : "");
+    }
+    return '<div class="sheet-section">' +
+      sheetSectionHeadingHTML("RECIPE", "Recipe", infoRecipeText()) +
+      '<div class="build-list">' +
+        '<button class="build-option' + (recipe ? "" : " short") + '" type="button" data-furnace-recipe-open="' + index + '"' +
+          ' aria-haspopup="dialog" aria-label="Choose the recipe this Furnace runs">' +
+          '<span class="b-emoji" aria-hidden="true">' + icon + '</span>' +
+          '<span class="b-main">' +
+            '<span class="b-name">' + name + '</span>' +
+            '<span class="b-yield">' + detail + '</span>' +
+          '</span>' +
+          '<span class="b-cost">' + (recipe ? "CHANGE" : "SET") + '</span>' +
+        '</button>' +
+      '</div>' +
+    '</div>';
+  }
+  return "";
+}
+
+/* One row per choice: the standard line plus every raw deposit on this world.
+   A zero deposit is shown, disabled, so the player can see the planet is dry. */
+function mineMineralSheetHTML(system, slotIndex) {
+  const slot = (system.slots || [])[slotIndex];
+  if (!slot || slot.type !== "mine") return "";
+  const level = getBuildingLevel(slot);
+  const gate = getMineMineralMinLevel();
+  const plan = getWorkforcePlan(system);
+  const entry = findWorkforceEntry(plan, slotIndex) || {};
+  const ratio = entry.staffedRatio || 0;
+  const multiplier = entry.specialistMultiplier || 1;
+  const selected = getMineSelection(system, slot);
+  const parts = [];
+  parts.push(
+    '<div class="sheet-section-head"><h3>' + system.name.toUpperCase() + ' · DEPOSITS</h3>' +
+      infoDisclosureHTML("Deposit", infoDepositText()) +
+    "</div>"
+  );
+  if (level < gate) {
+    parts.push('<p class="sheet-note">This Mine is level ' + level + '. Deposits unlock at level ' + gate +
+      '; the standard minerals line keeps running until then.</p>');
+  }
+  parts.push('<div class="build-list">');
+  const standardRate = getMineDepositRate(system, slot, 1, ratio, multiplier);
+  parts.push(
+    '<button class="build-option' + (selected ? "" : " active") + '" type="button" data-mine-mineral="minerals"' +
+      ' aria-pressed="' + (selected ? "false" : "true") + '">' +
+      '<span class="b-emoji" aria-hidden="true">⛏</span>' +
+      '<span class="b-main">' +
+        '<span class="b-name">Standard minerals</span>' +
+        '<span class="b-yield">+' + formatAmount(standardRate) + ' ⛏ / turn · every level</span>' +
+      '</span>' +
+      '<span class="b-cost">' + (selected ? "SWITCH" : "ACTIVE") + '</span>' +
+    '</button>'
+  );
+  getColonyMineralDeposits(system).forEach(function (deposit) {
+    const efficiency = deposit.efficiency;
+    const gated = level < gate;
+    const blocked = gated || efficiency <= 0;
+    const active = selected === deposit.id;
+    const stock = getSectorStock(system.sectorId, deposit.id);
+    const rate = getMineDepositRate(system, slot, efficiency, ratio, multiplier);
+    const detail = efficiency > 0
+      ? Math.round(efficiency * 100) + "% · +" + formatAmount(rate) + " / turn · " + formatAmount(stock) + " held"
+      : "No deposit on this world";
+    parts.push(
+      '<button class="build-option' + (blocked ? " short" : active ? " active" : "") + '" type="button"' +
+        ' data-mine-mineral="' + deposit.id + '"' + (blocked ? " disabled" : "") +
+        ' aria-pressed="' + (active ? "true" : "false") + '"' +
+        ' aria-label="Work ' + (deposit.def ? deposit.def.name : deposit.id) +
+          (efficiency > 0 ? " at " + Math.round(efficiency * 100) + " percent efficiency" : " — no deposit") + '">' +
+        '<span class="b-emoji" aria-hidden="true">' + getMineralIcon(deposit.id) + '</span>' +
+        '<span class="b-main">' +
+          '<span class="b-name">' + getMineralName(deposit.id) + '</span>' +
+          '<span class="b-yield">' + detail + '</span>' +
+        '</span>' +
+        '<span class="b-cost">' + (active ? "ACTIVE" : blocked ? "—" : "SELECT") + '</span>' +
+      '</button>'
+    );
+  });
+  parts.push("</div>");
+  parts.push(
+    '<p class="sheet-note">Extraction replaces the standard minerals line while a deposit is pinned. ' +
+    'A colony usually carries one or two deposits.</p>'
+  );
+  parts.push(
+    '<div class="sheet-action-row">' +
+      '<button class="secondary-btn" type="button" data-mine-mineral-back>BACK TO MINE</button>' +
+    "</div>"
+  );
+  return parts.join("");
+}
+
+/* One row per crafted mineral plus an idle row. Each row prices its own
+   recipe and reports the current sector stock of every input. */
+function furnaceRecipeSheetHTML(system, slotIndex) {
+  const slot = (system.slots || [])[slotIndex];
+  if (!slot || slot.type !== "furnace") return "";
+  const plan = getWorkforcePlan(system);
+  const entry = findWorkforceEntry(plan, slotIndex) || {};
+  const ratio = entry.staffedRatio || 0;
+  const multiplier = entry.specialistMultiplier || 1;
+  const level = getBuildingLevel(slot);
+  const selected = getFurnaceRecipeId(slot);
+  const parts = [];
+  parts.push(
+    '<div class="sheet-section-head"><h3>' + system.name.toUpperCase() + ' · FURNACE</h3>' +
+      infoDisclosureHTML("Recipe", infoRecipeText()) +
+    "</div>"
+  );
+  parts.push(
+    '<div class="buildings-summary">' + getMineralOrder("raw").map(function (id) {
+      return '<span class="population-chip">' + getMineralIcon(id) + " " +
+        formatAmount(getSectorStock(system.sectorId, id)) + "</span>";
+    }).join("") + "</div>"
+  );
+  parts.push('<div class="build-list">');
+  parts.push(
+    '<button class="build-option' + (selected ? "" : " active") + '" type="button" data-furnace-recipe="none"' +
+      ' aria-pressed="' + (selected ? "false" : "true") + '">' +
+      '<span class="b-emoji" aria-hidden="true">💤</span>' +
+      '<span class="b-main">' +
+        '<span class="b-name">Idle</span>' +
+        '<span class="b-yield">Consume nothing, craft nothing</span>' +
+      '</span>' +
+      '<span class="b-cost">' + (selected ? "STOP" : "ACTIVE") + '</span>' +
+    '</button>'
+  );
+  getMineralOrder("crafted").forEach(function (id) {
+    const def = getMineralDef(id);
+    const inputs = getMineralRecipe(id);
+    const output = getMineralRecipeOutput(id);
+    const batches = getFurnaceBatchRate(slot, level, ratio, multiplier);
+    const units = batches * output;
+    const recipeText = Object.keys(inputs).map(function (inputId) {
+      return formatAmount(inputs[inputId] * batches) + " " + getMineralIcon(inputId);
+    }).join(" · ");
+    const stockText = Object.keys(inputs).map(function (inputId) {
+      return getMineralIcon(inputId) + " " + formatAmount(getSectorStock(system.sectorId, inputId));
+    }).join(" ");
+    const short = Object.keys(inputs).some(function (inputId) {
+      return getSectorStock(system.sectorId, inputId) < inputs[inputId];
+    });
+    const active = selected === id;
+    const invalid = !Object.keys(inputs).length;
+    parts.push(
+      '<button class="build-option' + (short ? " short" : active ? " active" : "") + '" type="button"' +
+        ' data-furnace-recipe="' + id + '"' + (invalid ? " disabled" : "") +
+        ' aria-pressed="' + (active ? "true" : "false") + '"' +
+        ' aria-label="Run the ' + (def ? def.name : id) + ' recipe">' +
+        '<span class="b-emoji" aria-hidden="true">' + getMineralIcon(id) + '</span>' +
+        '<span class="b-main">' +
+          '<span class="b-name">' + getMineralName(id) + '</span>' +
+          '<span class="b-yield">+' + formatAmount(units) + ' / turn · eats ' + (recipeText || "nothing") + '</span>' +
+          '<span class="b-yield">have ' + (stockText || "—") + '</span>' +
+        '</span>' +
+        '<span class="b-cost">' + (active ? "ACTIVE" : short ? "SHORT" : "SELECT") + '</span>' +
+      '</button>'
+    );
+  });
+  parts.push("</div>");
+  parts.push(
+    '<p class="sheet-note">Whole batches are banked in this sector. A recipe with missing inputs stalls that Furnace instead of going negative.</p>'
+  );
+  parts.push(
+    '<div class="sheet-action-row">' +
+      '<button class="secondary-btn" type="button" data-furnace-recipe-back>BACK TO FURNACE</button>' +
     "</div>"
   );
   return parts.join("");
@@ -2302,6 +2679,40 @@ function planetDetailsHTML(system) {
   );
   parts.push("</div>");
 
+  parts.push('<div class="sheet-section"><h3>MINERAL DEPOSITS</h3>');
+  const deposits = typeof getColonyMineralDeposits === "function"
+    ? getColonyMineralDeposits(system).filter(function (deposit) { return deposit.present; })
+    : [];
+  const workedDeposits = {};
+  const assignedDeposits = {};
+  (planet.mineSlots || []).forEach(function (mine) {
+    if (!mine || !mine.mineral) return;
+    assignedDeposits[mine.mineral] = (assignedDeposits[mine.mineral] || 0) + 1;
+    if (mine.amount > 0) {
+      workedDeposits[mine.mineral] = (workedDeposits[mine.mineral] || 0) + 1;
+    }
+  });
+  if (!deposits.length) {
+    parts.push(breakdownRow("Deposits", "NONE", { sub: "No raw mineral geology surveyed" }));
+  } else {
+    deposits.forEach(function (deposit) {
+      const mines = workedDeposits[deposit.id] || 0;
+      const assigned = assignedDeposits[deposit.id] || 0;
+      parts.push(breakdownRow(getMineralIcon(deposit.id) + " " + getMineralName(deposit.id),
+        Math.round(deposit.efficiency * 100) + "%", {
+          sub: mines
+            ? "Worked by " + mines + (mines === 1 ? " Mine" : " Mines") +
+              " · only a level-" + getMineMineralMinLevel() + " Mine can take it"
+            : assigned
+              ? "Pinned on " + assigned + (assigned === 1 ? " Mine" : " Mines") +
+                " · no crew yet · only a level-" + getMineMineralMinLevel() + " Mine can take it"
+              : "No Mine working it · only a level-" + getMineMineralMinLevel() + " Mine can take it",
+          amountClass: mines ? "text-good" : ""
+        }));
+    });
+  }
+  parts.push("</div>");
+
   parts.push('<div class="sheet-section"><h3>EMPIRE MODIFIERS</h3>');
   parts.push(breakdownRow("Empire stability", formatStability(state.stability) + " / 100", {
     sub: "Unrest: " + formatAmount(getUnrestChance(state.stability) * 100) + "% chance per turn"
@@ -2330,7 +2741,7 @@ function planetDetailsHTML(system) {
   }
   parts.push("</div>");
 
-  parts.push('<p class="sheet-note">Local production above is before empire modifiers and only includes staffed work. Completed buildings pay their energy upkeep even without workers, and that upkeep is charged to this sector. Population maintenance is resolved first: the colony buys the energy its percentage share covers from this ledger, while housing comes from completed population buildings. Infrastructure upkeep is paid from what is left. Energy and minerals stay local; research and influence go to the empire stockpile. Open the population card on the colony screen to change energy maintenance and build population blocks; open the production card to pin crews, place specialists and change auto substitution.</p>');
+  parts.push('<p class="sheet-note">Local production above is before empire modifiers and only includes staffed work. Completed buildings pay their energy upkeep even without workers, and that upkeep is charged to this sector. Population maintenance is resolved first: the colony buys the energy its percentage share covers from this ledger, while housing comes from completed population buildings. Infrastructure upkeep is paid from what is left. Energy and minerals stay local; research flows straight into the active project and influence goes to the empire stockpile. Open the population card on the colony screen to change energy maintenance and build population blocks; open the production card to pin crews, place specialists and change auto substitution.</p>');
   return parts.join("");
 }
 
@@ -2343,6 +2754,7 @@ function researchQueueSheetHTML() {
   const queue = getResearchQueue();
   const activeId = state.tech.active;
   const activeTech = activeId ? TECHS[activeId] : null;
+  const activeInfo = activeTech ? getResearchProgressInfo(activeTech.id) : null;
   const econ = getEconomy();
   const income = econ.income.research;
   const addable = getAddableResearchIds();
@@ -2352,14 +2764,15 @@ function researchQueueSheetHTML() {
     '<div class="sheet-summary research-queue-summary">' +
       '<span class="big-icon" aria-hidden="true">🧪</span>' +
       '<span class="big-value">' + queue.length + "</span>" +
-      '<span class="big-delta">QUEUED · 🔬 ' + state.resources.research +
-        " · " + formatSigned(income) + "/TURN</span>" +
+      '<span class="big-delta">' + (activeTech
+        ? "ACTIVE · 🔬 " + activeInfo.progress + "/" + activeTech.cost
+        : "IDLE") + " · " + formatSigned(income) + "/TURN</span>" +
     "</div>"
   );
 
   parts.push('<div class="sheet-section"><h3>ACTIVE PROJECT</h3>');
   if (activeTech) {
-    const info = getResearchProgressInfo(activeTech.id);
+    const info = activeInfo;
     parts.push(
       '<div class="research-active-card">' +
         '<div class="research-active-head">' +
@@ -2395,7 +2808,7 @@ function researchQueueSheetHTML() {
 
   parts.push('<div class="sheet-section"><h3>WAITING QUEUE · ' + queue.length + "</h3>");
   if (!queue.length) {
-    parts.push('<p class="queue-empty">Nothing is waiting. A finished project leaves the directorate idle until you choose another; the TECH tab icon turns orange when science is accumulating with no project running.</p>');
+    parts.push('<p class="queue-empty">Nothing is waiting. A finished project leaves the directorate idle until you choose another; the TECH tab icon turns orange when science is being lost with no project running.</p>');
   } else {
     parts.push('<div class="research-queue-list">' +
       queue.map(function (id, index) { return researchQueueRowHTML(id, index, queue.length); }).join("") +

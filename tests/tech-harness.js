@@ -797,7 +797,7 @@ function testTechViewUI() {
   ok(html.indexOf(">Ascension<") === -1, "the final project card is not listed in the tab");
   ok(run("!!TECHS.ascension"), "the final project stays in the data table for the win condition");
   const banner = run("els.researchBanner.innerHTML");
-  ok(banner.indexOf("RESEARCH STOCKPILE") !== -1, "the banner still renders");
+  ok(banner.indexOf("RESEARCH FLOW") !== -1, "the banner renders the research flow summary");
 
   ok(run("setActiveTechCategory('military')"), "the category switch takes");
   html = run("els.techList.innerHTML");
@@ -1124,6 +1124,47 @@ function testEndTurnPromotesQueue() {
   run("CONFIG.baseIncome.research = 0;");
 }
 
+function testResearchDoesNotBank() {
+  run("freshTech()");
+  run("CONFIG.baseIncome.research = 2;");
+  run("state.stability = 100; state.events.nextTurn = 999; state.currentEvent = null;");
+
+  /* An idle directorate loses the turn's science instead of growing a bank. */
+  run("state.resources.research = 5;");
+  run("endTurn()");
+  eq(run("state.resources.research"), 0, "an idle turn does not leave a research stock");
+  eq(run("state.tech.progress['mineTech1']"), 0, "idle science never reaches a project");
+
+  /* A legacy stock is dropped; only the turn's own income is invested. */
+  run("state.phase = 'actions'; state.currentEvent = null;");
+  run("state.resources.research = 9;");
+  run("startResearch('mineTech1')");
+  eq(run("state.tech.active"), "mineTech1", "the idle directorate starts the chosen project");
+  eq(run("state.tech.progress['mineTech1']"), 0, "starting a project does not spend a legacy stock");
+  eq(run("state.resources.research"), 0, "starting a project drops the legacy stock");
+  run("state.tech.progress['mineTech1'] = 0; state.resources.research = 9;");
+  run("endTurn()");
+  eq(run("state.resources.research"), 0, "the old stock is not spendable");
+  eq(run("state.tech.progress['mineTech1']"), 2, "the active project receives exactly the turn's science");
+
+  /* With nothing active the next turn's science is lost. */
+  run("state.phase = 'actions'; state.currentEvent = null; state.tech.active = null;");
+  run("endTurn()");
+  eq(run("state.tech.progress['mineTech1']"), 2, "idle science does not move an old project");
+  eq(run("state.resources.research"), 0, "idle science is lost");
+
+  /* Event and survey rewards follow the same rule. */
+  run("freshTech()");
+  run("applyEffects({ research: 4 })");
+  eq(run("state.resources.research"), 0, "an idle event reward is not banked");
+  eq(run("state.tech.progress['mineTech1']"), 0, "an idle event reward reaches no project");
+  run("startResearch('mineTech1')");
+  run("applyEffects({ research: 4 })");
+  eq(run("state.tech.progress['mineTech1']"), 4, "an event reward is invested while a project runs");
+
+  run("CONFIG.baseIncome.research = 0;");
+}
+
 function testResearchQueueSkipsLockedEntries() {
   run("freshTech()");
   run("grantTech('planetaryDefense')");
@@ -1145,12 +1186,15 @@ function testResearchQueueUI() {
   run("startResearch('powerTech1')");
   eq(run("getResearchEtaText('mineTech1', 2)"), "~7 TURNS LEFT",
     "the ETA divides the remaining points by the science rate");
-  run("state.resources.research = 13;");
+  run("state.tech.progress['mineTech1'] = TECHS.mineTech1.cost - 1;");
   eq(run("getResearchEtaText('mineTech1', 2)"), "READY NEXT TURN",
-    "a banked stockpile that covers the project reads as ready next turn");
-  run("state.resources.research = 12;");
+    "a project within one turn's science reads as ready next turn");
+  run("state.tech.progress['mineTech1'] = TECHS.mineTech1.cost;");
+  eq(run("getResearchEtaText('mineTech1', 2)"), "READY TO COMPLETE",
+    "a full progress bar reads as ready to complete");
+  run("state.tech.progress['mineTech1'] = 5;");
   eq(run("getResearchEtaText('mineTech1', 0)"), "NO SCIENCE INCOME",
-    "a short stockpile with no income reads as no science income");
+    "no income and no bank reads as no science income");
   run("state.resources.research = 0;");
   const sheet = run("researchQueueSheetHTML()");
   ok(sheet.indexOf("ACTIVE PROJECT") !== -1, "the queue menu names the active section");
@@ -1244,6 +1288,7 @@ testResearchQueue();
 testResearchChainQueue();
 testResearchQueueRemovalKeepsDependencies();
 testEndTurnPromotesQueue();
+testResearchDoesNotBank();
 testResearchQueueSkipsLockedEntries();
 testResearchQueueUI();
 testIdleResearchWarning();

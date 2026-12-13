@@ -16,6 +16,19 @@ function infoDisclosureHTML(title, body) {
   '</details>';
 }
 
+/* The strategic minerals this colony's buildings actually pay per turn: the
+   deposit a Mine works, or the recipe a Furnace runs. One chip per mineral,
+   never one per building. */
+function productionMineralChipsHTML(summary) {
+  if (!summary || !summary.minerals) return "";
+  return getMineralOrder().filter(function (id) {
+    return Math.abs(summary.minerals[id] || 0) > 1e-9;
+  }).map(function (id) {
+    return '<span class="population-chip" title="' + getMineralName(id) + ' per turn">' +
+      getMineralIcon(id) + " " + formatSigned(summary.minerals[id]) + "</span>";
+  }).join("");
+}
+
 /* One-line summary of every production building on a colony. Output is the
    staffed, specialist-multiplied production of the production buildings only;
    population maintenance and colony overhead stay out of this card. */
@@ -27,6 +40,8 @@ function getProductionBuildingSummary(system, planet) {
     empty: 0,
     locked: 0,
     output: { energy: 0, minerals: 0, research: 0, influence: 0 },
+    /* Raw extraction and crafted output per mineral, after efficiency. */
+    minerals: {},
     upkeep: 0,
     staffed: 0,
     posts: 0,
@@ -60,10 +75,18 @@ function getProductionBuildingSummary(system, planet) {
     const entry = findWorkforceEntry(workforce, index);
     const ratio = entry ? entry.staffedRatio : 0;
     const multiplier = entry ? entry.specialistMultiplier || 1 : 1;
-    const output = getBuildingOutput(slot.type, getBuildingLevel(slot));
+    /* The real yield: a Mine on a deposit and a Furnace running a recipe do
+       not pay the standard lines, so the card must not count them twice. */
+    const turn = getBuildingTurnOutput(system, slot, ratio, multiplier);
     ["energy", "minerals", "research", "influence"].forEach(function (key) {
-      summary.output[key] += (output[key] || 0) * ratio * multiplier;
+      summary.output[key] += turn.standard[key] || 0;
     });
+    if (turn.mineral && turn.mineralAmount) {
+      summary.minerals[turn.mineral] = (summary.minerals[turn.mineral] || 0) + turn.mineralAmount;
+    }
+    if (turn.recipe && turn.crafted) {
+      summary.minerals[turn.recipe] = (summary.minerals[turn.recipe] || 0) + turn.crafted;
+    }
     summary.upkeep += getBuildingUpkeep(slot.type);
     summary.staffed += entry ? entry.workersAssigned : 0;
     summary.posts += entry ? entry.workersRequired : 0;
@@ -106,6 +129,13 @@ function buildingYieldText(type, level) {
   const lv = level == null ? 1 : level;
   const output = getBuildingOutput(type, lv);
   const parts = [];
+  /* A Furnace has no standard resource line: it produces whole batches of
+     the recipe the player pins on it. */
+  const def = BUILDINGS[type];
+  if (def && def.crafting) {
+    const batches = getFurnaceBatchesPerLevel() * Math.max(1, lv);
+    parts.push("crafts " + formatAmount(batches) + (batches === 1 ? " batch" : " batches") + " / turn");
+  }
   ["energy", "minerals", "research", "influence"].forEach(function (key) {
     if (output[key]) parts.push("+" + formatAmount(output[key]) + " " + RESOURCE_META[key].icon);
   });
@@ -217,6 +247,62 @@ function buildingScaledYieldText(type, ratio, level, multiplier) {
   const upkeep = getBuildingUpkeep(type);
   if (upkeep) parts.push("−" + upkeep + " " + RESOURCE_META.energy.icon + " upkeep");
   return parts.length ? parts.join(" · ") : "No output";
+}
+
+/* The yield line of a building that is already standing, including the two
+   strategic selections: a Mine working a deposit reports that mineral at its
+   efficiency, and a Furnace reports the recipe it runs. The standard lines are
+   the same as before. */
+function slotYieldText(system, slot, ratio, multiplier) {
+  if (!slot) return "No output";
+  const level = getBuildingLevel(slot);
+  const output = getBuildingOutput(slot.type, level);
+  const scale = Math.max(0, Number(ratio) || 0) *
+    (typeof multiplier === "number" && multiplier > 0 ? multiplier : 1);
+  const parts = [];
+  const mineral = getMineSelection(system, slot);
+  if (mineral) {
+    const efficiency = getColonyMineralEfficiency(system, mineral);
+    parts.push("+" + formatAmount((output.minerals || 0) * scale * efficiency) + " " + getMineralIcon(mineral));
+  } else if (slot.type === "furnace") {
+    const recipe = getFurnaceRecipeId(slot);
+    if (recipe) {
+      const units = getFurnaceBatchRate(slot, level, ratio, multiplier) * getMineralRecipeOutput(recipe);
+      parts.push("+" + formatAmount(units) + " " + getMineralIcon(recipe));
+      const inputs = getMineralRecipe(recipe);
+      const cost = Object.keys(inputs).map(function (id) {
+        return getMineralIcon(id) + " " + formatAmount(inputs[id] * (units / getMineralRecipeOutput(recipe)));
+      }).join(" ");
+      if (cost) parts.push("−" + cost);
+    } else {
+      parts.push("no recipe");
+    }
+  } else {
+    ["energy", "minerals", "research", "influence"].forEach(function (key) {
+      const value = (output[key] || 0) * scale;
+      if (value) parts.push("+" + formatAmount(value) + " " + RESOURCE_META[key].icon);
+    });
+  }
+  const upkeep = getBuildingUpkeep(slot.type);
+  if (upkeep) parts.push("−" + upkeep + " " + RESOURCE_META.energy.icon + " upkeep");
+  return parts.length ? parts.join(" · ") : "No output";
+}
+
+/* The status tag under a slot: the deposit percentage or the recipe name. */
+function slotSelectionText(system, slot) {
+  if (!slot) return "";
+  const mineral = getMineSelection(system, slot);
+  if (mineral) {
+    const efficiency = getColonyMineralEfficiency(system, mineral);
+    return getMineralIcon(mineral) + " " + getMineralName(mineral).toUpperCase() + " · " +
+      Math.round(efficiency * 100) + "%";
+  }
+  if (slot.type === "furnace") {
+    const recipe = getFurnaceRecipeId(slot);
+    if (recipe) return getMineralIcon(recipe) + " " + getMineralName(recipe).toUpperCase() + " · RECIPE SET";
+    return "NO RECIPE · TAP TO SET";
+  }
+  return "";
 }
 
 function buildingLevelChip(level, type) {
@@ -462,22 +548,173 @@ function hostileStructureCardHTML(structure) {
   );
 }
 
-function planetYieldChips(system, planet) {
-  const localEnergy = planet.output.energy - planet.upkeep;
-  const size = getPlanetSizeDef(system.planetSize);
-  const totalSlots = getTotalSlots(system);
-  const unlockedSlots = getMaxSlots(system);
-  const lockedSlots = totalSlots - unlockedSlots;
+/* The six numbers a colony is judged by. Each cell keeps a value, a short
+   label and an icon; the full ledger stays in the Population and Production
+   cards below. */
+function colonyVitalsHTML(system, planet) {
   const happiness = Math.round(planet.happiness);
+  const netEnergy = planet.localNetEnergy;
+  const usedSlots = getUsedSlots(system);
+  const openSlots = getMaxSlots(system);
+  const lockedSlots = getTotalSlots(system) - openSlots;
+  const cells = [
+    {
+      icon: "👥",
+      value: String(planet.population),
+      label: "PEOPLE",
+      cls: planet.population ? "" : " bad",
+      title: "Population on " + system.name + "."
+    },
+    {
+      icon: "😊",
+      value: happiness + "%",
+      label: "HAPPY",
+      cls: happiness >= 70 ? " good" : happiness >= 40 ? " warn" : " bad",
+      title: "Happiness " + happiness + "%. It drives population growth."
+    },
+    {
+      icon: "⚡",
+      value: formatSigned(netEnergy),
+      label: "ENERGY",
+      cls: netEnergy >= 0 ? " good" : " bad",
+      title: "Net energy per turn after building upkeep and population maintenance."
+    },
+    {
+      icon: "⛏",
+      value: formatSigned(planet.output.minerals),
+      label: "MINERALS",
+      title: "Minerals per turn from this colony's buildings and capital."
+    },
+    {
+      icon: "🔬",
+      value: formatSigned(planet.output.research),
+      label: "RESEARCH",
+      title: "Research per turn from this colony."
+    },
+    {
+      icon: "▦",
+      value: usedSlots + "/" + openSlots,
+      label: "SLOTS",
+      cls: usedSlots >= openSlots ? " warn" : "",
+      title: usedSlots + " of " + openSlots + " open building slots used" +
+        (lockedSlots
+          ? " · " + lockedSlots + " bonus " + (lockedSlots === 1 ? "slot" : "slots") + " still locked."
+          : ".")
+    }
+  ];
+  return '<div class="colony-vitals">' +
+    cells.map(function (cell) {
+      return '<div class="colony-vital' + (cell.cls || "") + '" title="' + cell.title + '">' +
+        '<span class="cv-icon" aria-hidden="true">' + cell.icon + '</span>' +
+        '<span class="cv-copy"><b>' + cell.value + '</b><small>' + cell.label + '</small></span>' +
+      '</div>';
+    }).join("") +
+  '</div>';
+}
+
+/* The geology block: one row per rolled deposit with its extraction
+   efficiency, plus a marker on the deposits a Mine is already working. */
+function colonyDepositsHTML(system, planet) {
+  const deposits = getColonyMineralDeposits(system).filter(function (deposit) {
+    return deposit.present;
+  });
+  const worked = {};
+  const pinned = {};
+  ((planet && planet.mineSlots) || []).forEach(function (mine) {
+    if (!mine || !mine.mineral) return;
+    pinned[mine.mineral] = (pinned[mine.mineral] || 0) + 1;
+    if (mine.amount > 0) worked[mine.mineral] = (worked[mine.mineral] || 0) + 1;
+  });
+  const head =
+    '<div class="colony-deposits-head">' +
+      '<span class="colony-deposits-title">DEPOSITS</span>' +
+      infoDisclosureHTML("Deposits",
+        "Extraction efficiency. A level-" + getMineMineralMinLevel() +
+        " Mine working a deposit yields its output × the percentage.") +
+      '<span class="colony-deposits-count">' +
+        (deposits.length ? deposits.length + " FOUND" : "NONE") +
+      '</span>' +
+    '</div>';
+  if (!deposits.length) {
+    return '<div class="colony-deposits">' + head +
+      '<div class="colony-deposit-empty">No surveyed deposits on this world.</div>' +
+    '</div>';
+  }
+  return '<div class="colony-deposits">' + head +
+    '<div class="colony-deposit-list">' +
+      deposits.map(function (deposit) {
+        const pct = Math.round(deposit.efficiency * 100);
+        const mines = worked[deposit.id] || 0;
+        const assigned = pinned[deposit.id] || 0;
+        const title = getMineralName(deposit.id) + " deposit · " + pct +
+          "% extraction efficiency" +
+          (mines
+            ? " · worked by " + mines + (mines === 1 ? " Mine" : " Mines")
+            : assigned
+              ? " · pinned on " + assigned + (assigned === 1 ? " Mine" : " Mines") + ", no crew yet"
+              : " · no Mine is working it");
+        return '<div class="colony-deposit' + (mines ? " working" : assigned ? " pinned" : "") + '" title="' + title + '">' +
+          '<span class="cd-icon" aria-hidden="true">' + getMineralIcon(deposit.id) + '</span>' +
+          '<span class="cd-name">' + getMineralName(deposit.id).toUpperCase() + '</span>' +
+          '<span class="cd-track" role="img" aria-label="' + pct + ' percent efficiency">' +
+            '<span class="cd-fill" style="width:' + pct + '%"></span>' +
+          '</span>' +
+          '<b class="cd-pct">' + pct + '%</b>' +
+          '<span class="cd-state" aria-hidden="true">' + (assigned ? "●" : "") + '</span>' +
+        '</div>';
+      }).join("") +
+    '</div>' +
+  '</div>';
+}
+
+/* The compact deposits row for an unclaimed world: percentages only, so the
+   player can weigh a deposit before paying the colonisation cost. */
+function depositChipsHTML(system) {
+  return getColonyMineralDeposits(system).filter(function (deposit) {
+    return deposit.present;
+  }).map(function (deposit) {
+    const pct = Math.round(deposit.efficiency * 100);
+    return '<span class="yield-chip deposit-chip" title="' + getMineralName(deposit.id) +
+      " deposit · " + pct + "% extraction efficiency · a level-" + getMineMineralMinLevel() +
+      ' Mine can work it">' + getMineralIcon(deposit.id) + " " +
+      getMineralName(deposit.id).toUpperCase() + " " + pct + "%</span>";
+  }).join("");
+}
+
+/* The colony card at the top of the planet screen. The face carries identity,
+   the six vitals and the deposits; the blurb and the deposit rule sit behind
+   the two info buttons. */
+function colonyHeroHTML(system, planet) {
+  const size = getPlanetSizeDef(system.planetSize);
+  const bonus = getBonusSlots(system);
+  const locked = getTotalSlots(system) - getMaxSlots(system);
+  const type = String(system.type || "planet")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toUpperCase();
+  const meta = type + " · " + size.name.toUpperCase() + " · " +
+    size.slots + (bonus ? "+" + bonus : "") + " SLOTS";
+  const metaTitle = size.name + " planet · " + size.slots + " standard slots" +
+    (bonus
+      ? " · " + bonus + " bonus " + (bonus === 1 ? "slot" : "slots") +
+        (locked ? " (" + locked + " locked)" : "")
+      : "");
   return (
-    '<span class="yield-chip">' + size.name.toUpperCase() + " · " + size.slots + " SLOTS</span>" +
-    '<span class="yield-chip ' + (localEnergy >= 0 ? "good" : "bad") + '">⚡ ' + formatSigned(localEnergy) + "</span>" +
-    '<span class="yield-chip">⛏ ' + formatSigned(planet.output.minerals) + "</span>" +
-    '<span class="yield-chip">🔬 ' + formatSigned(planet.output.research) + "</span>" +
-    '<span class="yield-chip' + (planet.idleJobs > 0 ? " warn" : "") + '">👥 ' + planet.population + "</span>" +
-    '<span class="yield-chip ' + (happiness >= 70 ? "good" : happiness >= 40 ? "warn" : "bad") + '">😊 ' + happiness + "%</span>" +
-    '<span class="yield-chip">▦ ' + getUsedSlots(system) + "/" + unlockedSlots +
-      " USED" + (lockedSlots ? " · " + lockedSlots + " LOCKED" : "") + "</span>"
+    '<div class="planet-hero colony-hero">' +
+      '<div class="colony-hero-head">' +
+        '<div class="planet-orb" aria-hidden="true">' + system.emoji + '</div>' +
+        '<div class="planet-hero-main">' +
+          '<span class="planet-status-tag">' + (system.home ? "CAPITAL COLONY" : "COLONY") + '</span>' +
+          "<h2>" + system.name + "</h2>" +
+          '<span class="colony-meta" title="' + metaTitle + '">' + meta + '</span>' +
+        '</div>' +
+        '<div class="colony-hero-side">' +
+          infoDisclosureHTML(system.name, (system.blurb ? system.blurb + " " : "") +
+            "Energy, minerals and research are per turn; energy is net of upkeep.") +
+        '</div>' +
+      '</div>' +
+      colonyVitalsHTML(system, planet) +
+      colonyDepositsHTML(system, planet) +
+    '</div>'
   );
 }
 
@@ -580,6 +817,7 @@ function productionBuildingsCardHTML(system, planet) {
   const outputChips =
     '<span class="population-chip" title="Net energy from production buildings">⚡ ' + formatSigned(summary.netEnergy) + '</span>' +
     '<span class="population-chip" title="Minerals per turn">⛏ ' + formatSigned(summary.output.minerals) + '</span>' +
+    productionMineralChipsHTML(summary) +
     '<span class="population-chip" title="Research per turn">🔬 ' + formatSigned(summary.output.research) + '</span>' +
     (summary.output.influence > 0
       ? '<span class="population-chip" title="Influence per turn">🏛 ' + formatSigned(summary.output.influence) + '</span>'
@@ -703,8 +941,11 @@ function slotTileHTML(system, index, workforce) {
         '<span class="slot-main">' +
           '<span class="slot-name">' + def.name + levelChip + "</span>" +
           '<span class="slot-yield">Needs a colony of ' + minPopulation + " population · would produce " +
-            buildingScaledYieldText(building.type, 1, level, 1) + " with " + required + " workers</span>" +
+            slotYieldText(system, building, 1, 1) + " with " + required + " workers</span>" +
           '<span class="slot-state">BLOCKED · NEEDS ' + minPopulation + " POPULATION</span>" +
+          (slotSelectionText(system, building)
+            ? '<span class="slot-mineral">' + slotSelectionText(system, building) + "</span>"
+            : "") +
         "</span>" +
         side +
       "</div>"
@@ -731,9 +972,12 @@ function slotTileHTML(system, index, workforce) {
         '<span class="slot-emoji" aria-hidden="true">' + def.emoji + "</span>" +
         '<span class="slot-main">' +
           '<span class="slot-name">' + def.name + levelChip + "</span>" +
-          '<span class="slot-yield">' + buildingScaledYieldText(building.type, ratio, level, multiplier) + "</span>" +
+          '<span class="slot-yield">' + slotYieldText(system, building, ratio, multiplier) + "</span>" +
           '<span class="slot-state">UNDERSTAFFED' + levelLine + " · " + assigned + "/" + required +
             " WORKERS · " + percent + "% OUTPUT" + (specialistText ? " · " + specialistText.toUpperCase() : "") + "</span>" +
+          (slotSelectionText(system, building)
+            ? '<span class="slot-mineral">' + slotSelectionText(system, building) + "</span>"
+            : "") +
         "</span>" +
         side +
       "</div>"
@@ -741,17 +985,16 @@ function slotTileHTML(system, index, workforce) {
   }
 
   const crew = required > 0 ? assigned + "/" + required + " WORKERS" : "NO CREW NEEDED";
-  const fullYield = multiplier > 1.0001
-    ? buildingScaledYieldText(building.type, 1, level, multiplier)
-    : buildingYieldText(building.type, level);
+  const selection = slotSelectionText(system, building);
   return (
     '<div class="slot-tile">' +
       '<span class="slot-emoji" aria-hidden="true">' + def.emoji + "</span>" +
       '<span class="slot-main">' +
         '<span class="slot-name">' + def.name + levelChip + "</span>" +
-        '<span class="slot-yield">' + fullYield + "</span>" +
+        '<span class="slot-yield">' + slotYieldText(system, building, 1, multiplier) + "</span>" +
         '<span class="slot-state">ONLINE' + levelLine + " · " + crew +
           (specialistText ? " · " + specialistText.toUpperCase() : "") + "</span>" +
+        (selection ? '<span class="slot-mineral">' + selection + "</span>" : "") +
       "</span>" +
       side +
     "</div>"
@@ -855,11 +1098,14 @@ function productionSlotTileHTML(system, index, workforce, doomed) {
       '<span class="ps-badge" aria-hidden="true">' + def.emoji + "</span>" +
       '<span class="ps-main">' +
         '<span class="ps-name">' + def.name + levelChip + "</span>" +
-        '<span class="ps-yield">' + buildingScaledYieldText(slot.type, entry.staffedRatio || 0, level, entry.specialistMultiplier || 1) + "</span>" +
+        '<span class="ps-yield">' + slotYieldText(system, slot, entry.staffedRatio || 0, entry.specialistMultiplier || 1) + "</span>" +
         '<span class="ps-state">' + stateText + " · " + crewText +
           (entry.specialistsAssigned ? " · ⬆ " + entry.specialistsAssigned : "") + "</span>" +
         refitLine +
         (doomedHere ? '<span class="ps-doom">🔥 BURNS NEXT</span>' : "") +
+        (slotSelectionText(system, slot)
+          ? '<span class="ps-mineral">' + slotSelectionText(system, slot) + "</span>"
+          : "") +
         (specialistText ? '<span class="ps-spec">' + specialistText + "</span>" : "") +
       "</span>" +
       '<span class="ps-chevron" aria-hidden="true">›</span>' +
@@ -1705,6 +1951,7 @@ function worldTabHTML(system, charted, row, col) {
           '<div class="planet-yield">' +
             '<span class="yield-chip">' + size.name.toUpperCase() + " · " + size.slots + " SLOTS</span>" +
             (bonus ? '<span class="yield-chip">🔒 ' + bonus + " BONUS " + (bonus === 1 ? "SLOT" : "SLOTS") + "</span>" : "") +
+            depositChipsHTML(system) +
           "</div>" +
         "</div>" +
       "</div>"
@@ -1741,17 +1988,7 @@ function worldTabHTML(system, charted, row, col) {
 
   parts.push(siegeSectionHTML(system));
 
-  parts.push(
-    '<div class="planet-hero">' +
-      '<div class="planet-orb" aria-hidden="true">' + system.emoji + "</div>" +
-      '<div class="planet-hero-main">' +
-        '<span class="planet-status-tag">' + (system.home ? "CAPITAL COLONY" : "COLONY") + "</span>" +
-        "<h2>" + system.name + "</h2>" +
-        '<p class="planet-desc">' + system.blurb + "</p>" +
-        '<div class="planet-yield">' + planetYieldChips(system, planet) + "</div>" +
-      "</div>" +
-    "</div>"
-  );
+  parts.push(colonyHeroHTML(system, planet));
   parts.push(capturedNoteHTML(system));
 
   if (structure) parts.push(structureSectionHTML(structure, sector ? sector.id : null, structureKey));

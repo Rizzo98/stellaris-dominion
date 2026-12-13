@@ -4,19 +4,25 @@
 
    Two families live here:
      - production buildings (BUILDING_ORDER) occupy the planet's building
-       slots: Power Plants, Mines, Labs and Embassies.
+       slots: Power Plants, Mines, Labs, Embassies and Furnaces.
      - population buildings (POPULATION_BUILDING_ORDER) occupy the parallel
        population blocks opened from the population menu: Housing Blocks,
        Academia, Engineering Schools, Schola Iuris and Theaters, plus the
        Training Center that turns generic workers into specialists. They do not
        consume a production slot.
 
-   Power Plants and Mines are the two production facilities. Their four
+   Power Plants, Mines and Furnaces are the production facilities. Their four
    levels are shared and live in CONFIG.economy.facilities.levels: a level
    grants one resource output for one worker requirement and needs a minimum
    colony population before it can operate at all. The same table is attached
-   to both definitions so refits, tooltips and the tech tree read identical
+   to every definition so refits, tooltips and the tech tree read identical
    numbers.
+
+   Strategic minerals (CONFIG.minerals): a level-2 Mine may work one planetary
+   deposit instead of the standard minerals line, and a Furnace turns raw
+   minerals into a crafted alloy one recipe at a time. Neither one changes the
+   standard buildings: a Mine keeps producing minerals until the player picks
+   a deposit, and the four existing production buildings are untouched.
 
    Labs and Embassies are support buildings: they still use the older
    output/perLevel table, need one worker and pay energy upkeep, but they are
@@ -126,6 +132,24 @@ const BUILDINGS = {
     workers: FACILITY_LEVELS[0].workers,
     specialization: "engineer",
     specialistBonus: 0.1
+  },
+  furnace: {
+    id: "furnace",
+    name: "Furnace",
+    emoji: "🔥",
+    desc: "Refines the colony's minerals into crafted alloys. Pick one recipe; every batch eats its inputs.",
+    cost: { minerals: 10 },
+    buildTime: 3,
+    /* A facility so it shares the Mine/Power Plant level table, crew size,
+       minimum population and refit curve. It has no standard resource line:
+       the crafted batches come from the recipe the player selects
+       (getFurnaceBatchRate in core/colony.js). */
+    facility: true,
+    levels: FACILITY_LEVELS,
+    maxLevel: 4,
+    energyUpkeep: 2,
+    workers: FACILITY_LEVELS[0].workers,
+    crafting: true
   },
   lab: {
     id: "lab",
@@ -261,5 +285,5 @@ const BUILDINGS = {
     workers: 0
   }
 };
-const BUILDING_ORDER = ["mine", "power", "lab", "embassy"];
+const BUILDING_ORDER = ["mine", "power", "lab", "embassy", "furnace"];
 const POPULATION_BUILDING_ORDER = ["housing", "academia", "engineering", "schola", "training", "theater"];

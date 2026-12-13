@@ -3,7 +3,7 @@
   root.SCENARIO_INDEX = {
   "format": "stellar-dominion-scenarios",
   "version": 1,
-  "updated": "2026-12-11T14:41:16.750Z",
+  "updated": "2026-12-13T16:31:01.170Z",
   "scenarios": [
     {
       "id": "siege-enemy-colony",
@@ -16,6 +16,16 @@
       "focus": "sec-r1-3-s1"
     },
     {
+      "id": "siege-defended-colony",
+      "name": "Break the orbital guard",
+      "tag": "ASSAULT",
+      "emoji": "⚔",
+      "turn": 7,
+      "summary": "Deneb is at 43%. 2 ships guard it. 2 turns from falling.",
+      "file": "siege-defended-colony.js",
+      "focus": "sec-r1-3-s1"
+    },
+    {
       "id": "colony-under-siege",
       "name": "A colony is sieged",
       "tag": "DEFENCE",
@@ -23,6 +33,36 @@
       "turn": 7,
       "summary": "Solara is at 33%. 2 turns from falling.",
       "file": "colony-under-siege.js",
+      "focus": "sec-core-home"
+    },
+    {
+      "id": "non-aggression-pact",
+      "name": "The pact runs out",
+      "tag": "PACT",
+      "emoji": "🛡",
+      "turn": 19,
+      "summary": "Rigel's pact lapses in 2 turns.",
+      "file": "non-aggression-pact.js",
+      "focus": "sec-core-home"
+    },
+    {
+      "id": "research-agreement",
+      "name": "The labs go quiet",
+      "tag": "SCIENCE",
+      "emoji": "🔬",
+      "turn": 19,
+      "summary": "Rigel's research agreement adds 1🔬. 2 turns left.",
+      "file": "research-agreement.js",
+      "focus": "sec-core-home"
+    },
+    {
+      "id": "star-charts",
+      "name": "One turn from the charts",
+      "tag": "CHARTS",
+      "emoji": "🗺",
+      "turn": 19,
+      "summary": "Rigel's charts: 4 sectors left, 7 ⛏ short.",
+      "file": "star-charts.js",
       "focus": "sec-core-home"
     }
   ]

@@ -389,6 +389,12 @@ function rollBonusSlots(rng) {
 function rollPlanetProfile(system, rng) {
   system.planetSize = rollPlanetSize(rng);
   system.bonusSlots = rollBonusSlots(rng);
+  /* Strategic mineral deposits are hashed from the planet id rather than
+     drawn from this stream, so adding geology never shifts the sizes and
+     bonus slots a seed has always produced. */
+  if (typeof rollColonyMineralProfile === "function") {
+    system.mineralProfile = rollColonyMineralProfile(system);
+  }
   return system;
 }
 

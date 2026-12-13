@@ -856,11 +856,17 @@ function getHexBattleReadout(sectorId, row, col) {
   const rivalEntries = [];
   (sector.rivalFleets && sector.rivalFleets[key] ? sector.rivalFleets[key] : []).forEach(function (ship) {
     if (!SHIP_TYPES[ship.type] || getShipHull(ship) <= 0) return;
+    /* A ceasefire leaves the hulls in place. They are still parked in the same
+       hex, but they are no longer a battle: the readout has to use the same
+       engagement gate as the resolver or the map keeps a pulsing war badge
+       over a peaceful orbit. */
+    if (!canSidesEngage("player", ship.owner)) return;
     rivalEntries.push({ kind: "ship", ship: ship, structure: null, row: row, col: col, key: key });
   });
   const structure = sector.structures ? sector.structures[key] : null;
   if (isStrongholdStructure(structure) && !structure.underConstruction &&
-      !isPlayerStructure(structure) && getStructureHull(structure) > 0) {
+      !isPlayerStructure(structure) && getStructureHull(structure) > 0 &&
+      canSidesEngage("player", structure.owner)) {
     rivalEntries.push({ kind: "structure", ship: null, structure: structure, row: row, col: col, key: key });
   }
   if (!rivalEntries.length) return null;

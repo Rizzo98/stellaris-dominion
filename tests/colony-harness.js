@@ -832,13 +832,14 @@ function testIncomeCarry() {
   eq(run("getSectorStock('sec-core', 'minerals')"), 3, "the carried half completes the next unit");
 
   reset();
-  run("state.resources.research = 0;");
+  run("state.resources.research = 0; state.tech.progress['mineTech1'] = 0; startResearch('mineTech1');");
   context.applyResourceIncome("research", 0.25);
   context.applyResourceIncome("research", 0.25);
   context.applyResourceIncome("research", 0.25);
-  eq(run("state.resources.research"), 0, "fractions below one pay nothing yet");
+  eq(run("state.tech.progress['mineTech1']"), 0, "fractions below one pay nothing yet");
   context.applyResourceIncome("research", 0.25);
-  eq(run("state.resources.research"), 1, "four quarter ticks pay one research");
+  eq(run("state.tech.progress['mineTech1']"), 1, "four quarter ticks pay one point into the active project");
+  eq(run("state.resources.research"), 0, "the whole point is invested, not banked");
   near(run("state.resourceCarry.research"), 0, 1e-9, "no carry is left after an exact unit");
 }
 

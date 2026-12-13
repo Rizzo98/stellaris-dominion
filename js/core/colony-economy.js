@@ -385,21 +385,33 @@ function getColonyEconomy(system, allocation) {
 
 /* Pure production: every completed, staffed building contributes
    output * staffedRatio * specialistMultiplier. Base capital income is added
-   separately because it belongs to the home world, not to a facility. */
+   separately because it belongs to the home world, not to a facility.
+
+   Strategic minerals are reported beside the four standard resources: a Mine
+   working a deposit moves its minerals line into 'minerals' under that
+   mineral's id, and a Furnace lists the batches it would complete. Nothing is
+   applied here; core/economy.js owns the ledgers. */
 function getColonyProduction(system, plan) {
   const workforce = plan || getWorkforcePlan(system);
   const resources = { energy: 0, minerals: 0, research: 0, influence: 0 };
+  const minerals = {};
   const buildings = [];
   if (!system || !system.colonized) {
-    return { resources: resources, buildings: buildings };
+    return { resources: resources, minerals: minerals, buildings: buildings };
   }
   (workforce.entries || []).forEach(function (entry) {
     if (entry.underConstruction || entry.staffedRatio <= 0) return;
+    const slot = (system.slots || [])[entry.index];
+    if (!slot) return;
     const output = getBuildingOutput(entry.type, entry.level);
     const multiplier = typeof entry.specialistMultiplier === "number" ? entry.specialistMultiplier : 1;
+    const yieldReport = getBuildingTurnOutput(system, slot, entry.staffedRatio, multiplier);
     Object.keys(resources).forEach(function (key) {
-      if (output[key]) resources[key] += output[key] * entry.staffedRatio * multiplier;
+      resources[key] += yieldReport.standard[key] || 0;
     });
+    if (yieldReport.mineral && yieldReport.mineralAmount) {
+      minerals[yieldReport.mineral] = (minerals[yieldReport.mineral] || 0) + yieldReport.mineralAmount;
+    }
     buildings.push({
       index: entry.index,
       type: entry.type,
@@ -408,7 +420,12 @@ function getColonyProduction(system, plan) {
       specialistMultiplier: multiplier,
       specialistsAssigned: entry.specialistsAssigned || 0,
       specialistCounts: entry.specialistCounts || {},
-      output: output
+      output: output,
+      mineral: yieldReport.mineral,
+      mineralAmount: yieldReport.mineralAmount,
+      efficiency: yieldReport.efficiency,
+      recipe: yieldReport.recipe,
+      batches: yieldReport.batches
     });
   });
   if (system.home) {
@@ -416,7 +433,7 @@ function getColonyProduction(system, plan) {
     resources.minerals += CONFIG.baseIncome.minerals;
     resources.research += CONFIG.baseIncome.research;
   }
-  return { resources: resources, buildings: buildings };
+  return { resources: resources, minerals: minerals, buildings: buildings };
 }
 
 /* Split one resource across colonies in proportion to what each asked for.

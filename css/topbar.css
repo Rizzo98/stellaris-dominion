@@ -61,6 +61,11 @@
 }
 .res-chip .res-delta.good{color:var(--green)}
 .res-chip .res-delta.bad{color:var(--red)}
+/* With no active project the lost science is the chip's only number, so it
+   takes the same size as a resource value instead of the compact delta. */
+.res-chip .res-delta.loss-big{
+  font-size:15px;font-weight:700;color:var(--red);letter-spacing:-.04em;
+}
 .res-chip.embering{border-color:rgba(244,201,107,.35)}
 .res-chip:focus-visible{outline-offset:1px}
 

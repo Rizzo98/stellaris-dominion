@@ -43,6 +43,18 @@ function renderSaveChip() {
   if (els.reportChip) els.reportChip.classList.toggle("hidden", !playable);
 }
 
+/* The research chip reads progress/cost while a project is running. With no
+   active project the value is blank: the red per-turn science is the loss. */
+function researchTopbarText(values) {
+  const activeTech = state.tech && state.tech.active ? TECHS[state.tech.active] : null;
+  const cost = values && typeof values.researchCost === "number"
+    ? values.researchCost
+    : (activeTech ? activeTech.cost : 0);
+  if (!(cost > 0)) return "";
+  const progress = values && typeof values.research === "number" ? values.research : 0;
+  return formatAmount(progress) + "/" + formatAmount(cost);
+}
+
 function renderTopbar() {
   const econ = getEconomy();
   const sector = getCurrentSector();
@@ -56,7 +68,8 @@ function renderTopbar() {
   if (els.coloniesLabel) els.coloniesLabel.textContent = colonies === 1 ? "COLONY" : "COLONIES";
 
   /* Energy and minerals are read from the sector you are looking at.
-     Research and influence are the empire's shared stockpiles. */
+     Influence is the empire's shared stockpile; the research figure is the
+     points invested in the active project, because science is a flow. */
   const values = getDisplayResources();
   const deltas = {
     energy: sectorEcon ? sectorEcon.net.energy : 0,
@@ -72,7 +85,7 @@ function renderTopbar() {
 
   els.valEnergy.textContent = formatAmount(values.energy);
   els.valMinerals.textContent = formatAmount(values.minerals);
-  els.valResearch.textContent = formatAmount(values.research);
+  els.valResearch.textContent = researchTopbarText(values);
   els.valInfluence.textContent = formatAmount(values.influence);
   els.valEnergy.classList.toggle("text-bad", values.energy < 0);
   els.valMinerals.classList.toggle("text-bad", values.minerals < 0);
@@ -85,13 +98,22 @@ function renderTopbar() {
     research: els.deltaResearch,
     influence: els.deltaInfluence
   };
+  const hasActiveResearch = !!(state.tech && state.tech.active);
   RESOURCE_KEYS.forEach(function (key) {
     const delta = deltas[key];
     const el = deltaEls[key];
     el.textContent = formatSigned(delta);
-    el.classList.remove("good", "bad");
-    if (delta > 0) el.classList.add("good");
-    if (delta < 0) el.classList.add("bad");
+    el.classList.remove("good", "bad", "loss-big");
+    if (key === "research" && delta > 0 && !hasActiveResearch) {
+      /* With no project running this is the chip's only number, so it takes
+         the value size in red instead of the compact delta size. */
+      el.classList.add("bad", "loss-big");
+      el.setAttribute("title", "No active project: this science is lost.");
+    } else {
+      el.removeAttribute("title");
+      if (delta > 0) el.classList.add("good");
+      if (delta < 0) el.classList.add("bad");
+    }
   });
 
   els.stabilityValue.textContent = formatStability(state.stability);
@@ -104,6 +126,6 @@ function renderTopbar() {
 function setResourceTexts(values) {
   els.valEnergy.textContent = formatAmount(values.energy);
   els.valMinerals.textContent = formatAmount(values.minerals);
-  els.valResearch.textContent = formatAmount(values.research);
+  els.valResearch.textContent = researchTopbarText(values);
   els.valInfluence.textContent = formatAmount(values.influence);
 }

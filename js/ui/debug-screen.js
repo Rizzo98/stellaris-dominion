@@ -720,6 +720,22 @@ function debugResourceAmountText(value, resource) {
 /* A facility's output is one shared table, so these pills read
    CONFIG.economy.facilities.levels rather than the building's own fields. */
 function debugBuildingLevelPillsHTML(def) {
+  /* A Furnace shares the facility crew table but has no standard resource
+     line: its pill is the batch rate the player's recipe will run at. */
+  if (def.crafting && Array.isArray(def.levels)) {
+    const batchesPerLevel = getFurnaceBatchesPerLevel();
+    const maxLevel = Math.max(1, Math.floor(Number(def.maxLevel) || def.levels.length));
+    return def.levels.filter(function (level) {
+      return Number(level.level) <= maxLevel;
+    }).map(function (level) {
+      const batches = batchesPerLevel * Number(level.level);
+      return '<span class="debug-building-level-pill">' +
+        "<b>L" + escapeDebugHTML(level.level) + "</b>" +
+        "<span>" + escapeDebugHTML(formatAmount(batches) + (batches === 1 ? " batch / turn" : " batches / turn")) + "</span>" +
+        "<small>" + escapeDebugHTML(level.workers + " 👷 · " + level.minPopulation + " 👥") + "</small>" +
+      "</span>";
+    }).join("");
+  }
   if (def.facility && Array.isArray(def.levels)) {
     const maxLevel = Math.max(1, Math.floor(Number(def.maxLevel) || def.levels.length));
     return def.levels.filter(function (level) {
@@ -785,11 +801,13 @@ function debugBuildingThroughputHTML(def) {
   if (!pills) return "";
   const title = def.populationBuilding ? "POPULATION OUTPUT" : "PRODUCTION THROUGHPUT";
   const scale = def.populationBuilding ? "ONLINE" : "BY LEVEL";
-  const note = def.facility
-    ? "Shared by the Mine and Power Plant; full-crew output before specialists. Edit the shared table below."
-    : def.populationBuilding
-      ? "Housing adds colony capacity; happiness is a flat colony bonus."
-      : "Base output at a full crew; matching specialists multiply it.";
+  const note = def.crafting
+    ? "Batches per turn before crew and specialists. The player picks the recipe on the building sheet; every batch eats its inputs."
+    : def.facility
+      ? "Shared by the Mine, Power Plant and Furnace; full-crew output before specialists. Edit the shared table below."
+      : def.populationBuilding
+        ? "Housing adds colony capacity; happiness is a flat colony bonus."
+        : "Base output at a full crew; matching specialists multiply it.";
   return '<div class="debug-building-throughput">' +
     '<div class="debug-building-throughput-head"><span>' + title + "</span><span>" + scale + "</span></div>" +
     '<div class="debug-building-pills" data-building-throughput="' + escapeDebugHTML(def.id) + '">' + pills + "</div>" +
@@ -858,7 +876,7 @@ function debugFacilityLevelsHTML() {
   if (!levels.length) return '<p class="debug-empty">No facility levels.</p>';
   return '<div class="debug-facility-levels">' +
     '<div class="debug-facility-levels-head">' +
-      '<b>Mine & Power Plant levels</b>' +
+      '<b>Facility levels · Mine, Power Plant, Furnace</b>' +
       '<span>SHARED FACILITY TABLE</span>' +
     '</div>' +
     levels.map(function (level, index) {
@@ -875,8 +893,55 @@ function debugFacilityLevelsHTML() {
         "</div>" +
       "</div>";
     }).join("") +
-    '<p class="debug-building-note">Both facilities read this one table: Mine output is ⛏ minerals and Power Plant output is ⚡ energy. Minimum population gates the level; workers is the full crew.</p>' +
+    '<p class="debug-building-note">All three facilities read this one table: Mine output is ⛏ minerals, Power Plant output is ⚡ energy, and the Furnace runs batches of its chosen recipe. Minimum population gates the level; workers is the full crew.</p>' +
   "</div>";
+}
+
+/* ---------- strategic minerals ----------
+   The catalogue is a CONFIG list, so the generic renderer already exposes
+   every field: rarity weight, efficiency band, recipe inputs and batch
+   output. A live run additionally gets an editor for the rolled percentages of
+   each colony, which are state rather than rules. */
+
+function debugColonyDepositsHTML() {
+  const colonies = (state && Array.isArray(state.systems) ? state.systems : [])
+    .filter(function (system) { return system && system.colonized; });
+  if (!colonies.length) return '<p class="debug-empty">No colony to edit yet.</p>';
+  return colonies.map(function (system) {
+    const profile = getColonyMineralProfile(system);
+    const fields = getMineralOrder("raw").map(function (id) {
+      const value = profile[id] || 0;
+      return '<div class="debug-field">' +
+        '<span class="debug-field-label">' + escapeDebugHTML(getMineralName(id)) + '</span>' +
+        '<input class="debug-input" type="number" inputmode="decimal"' +
+          ' min="0" max="1" step="0.05" value="' + value + '"' +
+          ' data-debug-deposit="' + escapeDebugHTML(system.id + ":" + id) + '"' +
+          ' aria-label="' + escapeDebugHTML(getMineralName(id) + " efficiency on " + system.name) + '">' +
+        '<span class="debug-field-help">Share of a Mine\'s output. 0 means no deposit.</span>' +
+      '</div>';
+    }).join("");
+    return '<article class="debug-entry">' +
+      '<header class="debug-entry-head">' +
+        '<span class="debug-entry-emoji" aria-hidden="true">' + (system.emoji || "🪐") + '</span>' +
+        '<span class="debug-entry-title"><b>' + escapeDebugHTML(system.name) + '</b>' +
+          '<small>' + escapeDebugHTML(system.id) + '</small></span>' +
+      '</header>' +
+      '<div class="debug-grid">' + fields + '</div>' +
+    '</article>';
+  }).join("");
+}
+
+function debugMineralsHTML(live) {
+  return debugSectionHTML("buildings-minerals", "Strategic minerals",
+    "The catalogue behind every deposit and recipe. 'weight' is the relative chance a planet rolls that mineral; the efficiency band is the range a deposit is rolled in. Raw minerals are mined (level gate and efficiency below); crafted minerals are made by a Furnace, which consumes the 'recipe' map per batch and returns 'output' units.",
+    renderDebugObjectHTML(CONFIG.minerals, "minerals", { source: "config" }));
+}
+
+function debugColonyDepositsSectionHTML(live) {
+  if (!live) return "";
+  return debugSectionHTML("buildings-deposits", "Colony deposits",
+    "The rolled percentages of every raw mineral on every colony, editable in place. A value of 0 removes the deposit, so a level-2 Mine cannot pick it. These values are state, not rules: they travel with the run and are not reset by RESET.",
+    debugColonyDepositsHTML());
 }
 
 function debugBuildingsHTML(live) {
@@ -888,11 +953,13 @@ function debugBuildingsHTML(live) {
   }).join("");
   return [
     debugSectionHTML("buildings-production", "Production buildings",
-      "Slot buildings. Each card edits construction time and mineral cost and shows the throughput every level delivers. The shared Mine & Power Plant level table sits below the cards.",
+      "Slot buildings. Each card edits construction time and mineral cost and shows the throughput every level delivers. The shared Mine, Power Plant and Furnace level table sits below the cards.",
       (production || '<p class="debug-empty">No production buildings.</p>') + debugFacilityLevelsHTML()),
     debugSectionHTML("buildings-population", "Population buildings",
       "Built inside the population menu. Each completed block adds its housing to the colony; some also grow a specialization, the Theater trades housing for happiness, and the Training Center trades housing for training effort.",
-      population || '<p class="debug-empty">No population buildings.</p>')
+      population || '<p class="debug-empty">No population buildings.</p>'),
+    debugMineralsHTML(live),
+    debugColonyDepositsSectionHTML(live)
   ].join("");
 }
 
@@ -1415,6 +1482,20 @@ function handleDebugScreenInput(event) {
     return;
   }
 
+  /* A colony's rolled deposit percentage is state, not a CONFIG leaf, so it
+     has its own writer. Typing applies immediately; the change event clamps
+     the field and rewrites it in the stepped form. */
+  const depositSpec = input.getAttribute("data-debug-deposit");
+  if (depositSpec) {
+    const parts = String(depositSpec).split(":");
+    const system = parts.length === 2 && typeof getSystem === "function" ? getSystem(parts[0]) : null;
+    if (!system || input.value === "") return;
+    const value = Number(input.value);
+    if (!isFinite(value)) return;
+    setColonyMineralEfficiency(system, parts[1], value);
+    return;
+  }
+
   const type = input.getAttribute("data-debug-type");
   if (type === "number") {
     if (input.value === "") return;
@@ -1432,6 +1513,16 @@ function handleDebugScreenChange(event) {
   if (eventCategory) {
     addEventToBucket(input.value, eventCategory);
     refreshDebugBody();
+    return;
+  }
+
+  const depositSpec = input.getAttribute("data-debug-deposit");
+  if (depositSpec) {
+    const parts = String(depositSpec).split(":");
+    const system = parts.length === 2 && typeof getSystem === "function" ? getSystem(parts[0]) : null;
+    if (!system) return;
+    const efficiency = setColonyMineralEfficiency(system, parts[1], input.value === "" ? 0 : input.value);
+    input.value = String(efficiency == null ? 0 : efficiency);
     return;
   }
 

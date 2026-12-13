@@ -162,18 +162,20 @@ function createInitialState(ethicId) {
       anomaliesSurveyed: 0,
       surveysStarted: 0
     },
-    /* Empire-wide stockpiles. Energy and minerals are held per sector in
-       sector.economy; research and influence are shared by the whole empire. */
+    /* Energy and minerals are held per sector in sector.economy; influence is
+       the empire-wide stockpile. `research` is a legacy field kept for old
+       saves: science is a per-turn flow now and is never banked there. */
     resources: {
-      research: CONFIG.startingResources.research,
+      research: 0,
       influence: CONFIG.startingResources.influence
     },
     /* Set by a colony assault the moment the capital falls. The turn pipeline
        turns it into a defeat, so core combat never has to end a run. */
     capitalLost: false,
-    /* Fractional income is carried between turns so 0.25 research per turn
-       pays one point every four turns. Energy and mineral carry lives on each
-       sector in sector.carry. */
+    /* Fractional income is carried between turns so 0.25 points per turn pays
+       one whole point every four turns. Fractional research is still carried,
+       but the whole point is spent as soon as it is produced. Energy and
+       mineral carry lives on each sector in sector.carry. */
     resourceCarry: { research: 0, influence: 0 },
     stability: CONFIG.stability.start,
     galaxy: galaxy,
@@ -191,7 +193,11 @@ function createInitialState(ethicId) {
     diplomacy: {
       offers: [],
       offerSerial: 0,
-      lastOfferTurn: {}
+      lastOfferTurn: {},
+      /* The last answer to an offer the player made, keyed by empire. It is
+         the persistent receipt a toast cannot be: refused, accepted or
+         expired, with the clause the power gave. */
+      answers: {}
     },
     /* Treaties the player holds with a rival power, keyed by empire id: a
        non-aggression pact, a research agreement, the turn its charts were
@@ -234,6 +240,9 @@ function createInitialState(ethicId) {
       empireFilter: "all",
       empireDetail: null,
       empireTrade: null,
+      /* A two-tap confirmation for tearing up a ceasefire. Transient UI, never
+         saved; the dossier and the rival sheet both read it. */
+      diploConfirm: null,
       activeSector: homeSector.id,
       selectedHex: null,
       selectedSystem: null,

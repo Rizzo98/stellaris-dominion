@@ -50,9 +50,9 @@ function shiftColonyPopulation(sectorId, amount) {
 
 /* Applies { energy, minerals, research, influence, stability, population } in place.
    Sector ledgers are floored at 0 by setSectorStock(), so a negative event
-   effect can empty a stock but never overdraw it. Positive research is
-   auto-invested in the active project. Returns the applied list for
-   logs/tests. */
+   effect can empty a stock but never overdraw it. Positive research is spent
+   immediately on the active project and is lost when none is running; it is
+   never added to an empire bank. Returns the applied list for logs/tests. */
 function applyEffects(effects, sectorId) {
   const applied = [];
   let gainedResearch = false;
@@ -80,17 +80,22 @@ function applyEffects(effects, sectorId) {
       applied.push({ key: key, value: value });
       return;
     }
+    if (key === "research") {
+      /* There is no research bank to drain, so negative research has nothing
+         to act on. A positive reward is invested or lost at once. */
+      if (value <= 0) return;
+      gainResearch(value);
+      gainedResearch = true;
+      applied.push({ key: key, value: value });
+      return;
+    }
     if (typeof state.resources[key] !== "number") return;
     let next = state.resources[key] + value;
     next = Math.max(0, next);
     state.resources[key] = next;
-    if (key === "research" && value > 0) gainedResearch = true;
     applied.push({ key: key, value: value });
   });
 
-  if (gainedResearch && state.tech.active && state.resources.research > 0) {
-    investResearchStock();
-  }
   return { applied: applied, gainedResearch: gainedResearch };
 }
 

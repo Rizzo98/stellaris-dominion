@@ -29,7 +29,7 @@ const DEBUG_TABS = [
     id: "buildings",
     label: "BUILDINGS",
     emoji: "🏗️",
-    blurb: "Every colony building: construction time, mineral cost, production throughput by level and housing."
+    blurb: "Every colony building — construction time, mineral cost, throughput and housing — plus the strategic mineral catalogue and each colony's rolled deposits."
   },
   {
     id: "events",
@@ -89,7 +89,12 @@ const DEBUG_FIELD_META = {
   /* ---------- general ---------- */
   "config:startingResources.energy": { label: "Starting ⚡ energy", min: 0, max: 9999 },
   "config:startingResources.minerals": { label: "Starting ⛏ minerals", min: 0, max: 9999 },
-  "config:startingResources.research": { label: "Starting 🔬 research", min: 0, max: 9999 },
+  "config:startingResources.research": {
+    label: "Legacy starting 🔬",
+    min: 0,
+    max: 9999,
+    help: "Science is a per-turn flow now, so this old save field is ignored."
+  },
   "config:startingResources.influence": { label: "Starting 🏛 influence", min: 0, max: 9999 },
   "config:baseIncome.energy": { label: "Baseline ⚡ energy / turn", min: 0, max: 1000 },
   "config:baseIncome.minerals": { label: "Baseline ⛏ minerals / turn", min: 0, max: 1000 },
@@ -259,6 +264,80 @@ const DEBUG_FIELD_META = {
       return list.map(function (entry) { return { value: entry.id, label: entry.label || entry.id }; });
     }
   },
+  "config:minerals.mineMinLevel": {
+    label: "Mine level that unlocks deposits",
+    help: "A Mine below this level always mines standard minerals; from it upward the player may pin one deposit.",
+    min: 1,
+    max: 10,
+    step: 1
+  },
+  "config:minerals.depositsMin": {
+    label: "Deposits per planet · minimum",
+    help: "Raw minerals rolled on every planet. One is guaranteed so no world is barren.",
+    min: 0,
+    max: 4,
+    step: 1
+  },
+  "config:minerals.depositsMax": {
+    label: "Deposits per planet · maximum",
+    help: "The upper end of the roll. Two keeps a colony to one or two lucrative minerals.",
+    min: 0,
+    max: 4,
+    step: 1
+  },
+  "config:minerals.furnaceBatchesPerLevel": {
+    label: "Furnace batches per level",
+    help: "Crafted units a full-crew Furnace level completes per turn. Every batch eats the recipe's inputs.",
+    min: 0,
+    max: 10,
+    step: 1
+  },
+  "config:minerals.efficiencyStep": {
+    label: "Deposit efficiency step",
+    help: "Rolled efficiencies are rounded to this step, so 30% stays 30% wherever it is printed.",
+    min: 0.01,
+    max: 0.5,
+    step: 0.01
+  },
+  "config:minerals.types": {
+    addLabel: "ADD MINERAL",
+    minItems: 1,
+    template: function (list) {
+      return {
+        id: "mineral" + (list.length + 1),
+        name: "New mineral",
+        emoji: "◆",
+        kind: "raw",
+        weight: 10,
+        minEfficiency: 0.1,
+        maxEfficiency: 0.4,
+        description: "A new deposit."
+      };
+    }
+  },
+  "config:minerals.types.*.id": { label: "Mineral id" },
+  "config:minerals.types.*.name": { label: "Mineral name" },
+  "config:minerals.types.*.emoji": { label: "Mineral emoji" },
+  "config:minerals.types.*.kind": {
+    label: "Kind",
+    options: [
+      { value: "raw", label: "Raw · mine" },
+      { value: "crafted", label: "Crafted · furnace" }
+    ]
+  },
+  "config:minerals.types.*.weight": {
+    label: "Deposit weight",
+    help: "Relative chance this mineral is rolled on a planet. Higher is more common.",
+    min: 0,
+    max: 1000,
+    step: 1
+  },
+  "config:minerals.types.*.minEfficiency": { label: "Efficiency floor", min: 0, max: 1, step: 0.05 },
+  "config:minerals.types.*.maxEfficiency": { label: "Efficiency ceiling", min: 0, max: 1, step: 0.05 },
+  "config:minerals.types.*.description": { label: "Description" },
+  "config:minerals.types.*.recipe.*": { label: "Recipe input", min: 0, max: 100, step: 1 },
+  "config:minerals.types.*.output": { label: "Crafted units per batch", min: 0, max: 100, step: 1 },
+
   "config:planetSlots.sizes": {
     addLabel: "ADD SIZE",
     minItems: 1,
@@ -424,11 +503,31 @@ const DEBUG_FIELD_META = {
     step: 0.05
   },
   "config:diplomacy.wearinessPerLoss": { label: "Weariness per hull lost", min: 0, max: 1, step: 0.01 },
+  "config:diplomacy.peaceHopelessRatio": {
+    label: "Ceasefire: hopeless under siege",
+    help: "Player power divided by this power's power. At or above this ratio, with its capital under a player siege, it accepts a ceasefire outright.",
+    min: 1,
+    max: 20,
+    step: 0.1
+  },
+  "config:diplomacy.peaceOverwhelmingRatio": {
+    label: "Ceasefire: overwhelming fleet",
+    help: "Player power divided by this power's power. At or above this ratio it accepts a ceasefire outright, siege or not.",
+    min: 1,
+    max: 20,
+    step: 0.1
+  },
   "config:diplomacy.allyMinOpinion": { label: "Opinion to ally", min: -100, max: 100, step: 1 },
   "config:diplomacy.allyBreakOpinion": { label: "Opinion that breaks it", min: -100, max: 100, step: 1 },
   "config:diplomacy.allyJoinWarOpinion": { label: "Opinion to join a war", min: -100, max: 100, step: 1 },
   "config:diplomacy.pressWindowTurns": { label: "Turns a raid still counts", min: 0, max: 100, step: 1 },
   "config:diplomacy.opinionCeasefire": { label: "Opinion on ceasefire", min: -100, max: 100, step: 1 },
+  "config:diplomacy.opinionCeasefireBroken": {
+    label: "Opinion on breaking a truce",
+    min: -200,
+    max: 100,
+    step: 1
+  },
   "config:diplomacy.opinionAlliance": { label: "Opinion on alliance", min: -100, max: 100, step: 1 },
   "config:diplomacy.opinionAllianceBroken": { label: "Opinion on break", min: -200, max: 100, step: 1 },
   "config:diplomacy.opinionRefused": { label: "Opinion when refused", min: -100, max: 100, step: 1 },

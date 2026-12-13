@@ -938,6 +938,22 @@
   box-shadow:0 0 12px rgba(255,122,122,.12);
 }
 
+/* The two-tap promise before a truce becomes a war. It lives in the dossier
+   and in the rival sheet, so both surfaces use the same block. */
+.diplo-confirm{
+  display:flex;flex-direction:column;gap:5px;border:1px solid rgba(255,122,122,.34);
+  border-radius:10px;padding:8px;background:rgba(43,18,25,.4);
+}
+.diplo-confirm b{font-family:var(--mono);font-size:6.4px;letter-spacing:.06em;color:var(--red)}
+.diplo-confirm span{font-family:var(--mono);font-size:5.9px;line-height:1.5;color:var(--muted)}
+.diplo-confirm .primary-btn,
+.diplo-confirm .secondary-btn{min-height:36px;font-size:7.8px}
+.diplo-confirm .primary-btn.danger{
+  color:#ffdada;border-color:rgba(255,122,122,.48);
+  background:linear-gradient(135deg,rgba(112,30,40,.9),rgba(62,20,28,.92));
+  box-shadow:0 0 12px rgba(255,122,122,.12);
+}
+
 /* ---------- dedicated rival dossier ---------- */
 #view-empire.empire-detail-open .view-top,
 #view-empire.empire-detail-open .empire-tabs{display:none !important}
@@ -1081,6 +1097,18 @@
 }
 .dossier-pending b{font-family:var(--mono);font-size:6.4px;font-weight:800;letter-spacing:.06em;color:var(--gold)}
 .dossier-pending span{font-family:var(--mono);font-size:6.1px;line-height:1.5;color:var(--muted)}
+.dossier-answer{
+  display:flex;flex-direction:column;gap:5px;border:1px solid rgba(198,168,255,.28);
+  border-radius:9px;padding:7px 8px;background:rgba(31,26,48,.38);
+}
+.dossier-answer b{font-family:var(--mono);font-size:6.4px;font-weight:800;letter-spacing:.06em;color:var(--violet)}
+.dossier-answer span{font-family:var(--mono);font-size:6.1px;line-height:1.5;color:var(--muted)}
+.dossier-answer.accepted{border-color:rgba(142,230,163,.38);background:rgba(17,37,31,.46)}
+.dossier-answer.accepted b{color:var(--green)}
+.dossier-answer.refused{border-color:rgba(255,122,122,.34);background:rgba(44,18,25,.4)}
+.dossier-answer.refused b{color:#ffb9b9}
+.dossier-answer.expired{border-color:rgba(198,168,255,.24);background:rgba(31,26,48,.34)}
+.dossier-answer.expired b{color:var(--faint)}
 .dossier-alliance-meter{
   display:flex;flex-direction:column;gap:3px;
 }

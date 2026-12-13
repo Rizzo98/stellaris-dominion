@@ -182,6 +182,19 @@ function normalizeSavedSlotRefit(slot) {
   normalizeSavedConstruction(refit);
 }
 
+/* A carry map holds fractional progress per mineral (or per furnace). Every
+   value is a positive fraction; anything else is dropped. */
+function normalizeSavedMineralMap(raw) {
+  const map = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return map;
+  Object.keys(raw).forEach(function (key) {
+    const value = Number(raw[key]);
+    if (!isFinite(value) || value <= 0) return;
+    map[key] = Math.min(value, 1 - 1e-9);
+  });
+  return map;
+}
+
 function normalizeSavedSector(sector) {
   sector.explored = sector.explored || {};
   sector.fleets = sector.fleets || {};
@@ -201,6 +214,16 @@ function normalizeSavedSector(sector) {
   sector.landings = sector.landings || {};
   sector.economy = Object.assign({ energy: 0, minerals: 0 }, sector.economy || {});
   sector.carry = Object.assign({ energy: 0, minerals: 0 }, sector.carry || {});
+  /* Strategic mineral stock is part of the same ledger, so an older save
+     simply has no keys yet. The fractional carries are rebuilt as plain maps
+     only when they exist, so a save that never mined a deposit is not
+     rewritten with empty ones; junk values are dropped instead of trusted. */
+  if (sector.mineralCarry !== undefined) {
+    sector.mineralCarry = normalizeSavedMineralMap(sector.mineralCarry);
+  }
+  if (sector.furnaceCarry !== undefined) {
+    sector.furnaceCarry = normalizeSavedMineralMap(sector.furnaceCarry);
+  }
   Object.keys(sector.fleets).forEach(function (key) {
     normalizeSavedShips(sector.fleets[key]);
   });
@@ -280,10 +303,21 @@ function normalizeSavedSystem(system) {
     if (!slot || typeof slot !== "object" || Array.isArray(slot)) return null;
     if (typeof slot.type === "string" && slot.type && !BUILDINGS[slot.type]) return null;
     slot.underConstruction = !!slot.underConstruction;
+    /* Strategic minerals. A Mine may pin a raw deposit and a Furnace may pin
+       a crafted recipe; an unknown id is dropped so the building falls back to
+       its standard line (Mine) or idles (Furnace). Both fields are optional,
+       so a pre-mineral save keeps working without a format bump. */
+    if (slot.mineral && !isRawMineral(slot.mineral)) delete slot.mineral;
+    if (slot.recipe && !isCraftedMineral(slot.recipe)) delete slot.recipe;
     normalizeSavedConstruction(slot);
     normalizeSavedSlotRefit(slot);
     return slot;
   });
+
+  /* A world from an older save has no mineralProfile yet; it is rolled from
+     the planet id, which is stable across loads, so the same world always
+     reports the same deposits. */
+  normalizeColonyMineralProfile(system);
 
   /* v4 population grid. A pre-v4 save has no grid at all: give every colony
      its starting buildings and enough extra Housing Blocks to cover the
@@ -392,6 +426,18 @@ function normalizeSavedEmpires(game) {
       relation.opinion = isFinite(opinion) ? Math.round(opinion) : 0;
       const sinceTurn = Number(relation.sinceTurn);
       relation.sinceTurn = isFinite(sinceTurn) && sinceTurn > 0 ? Math.floor(sinceTurn) : 1;
+      /* A ceasefire mark only means something on a neutral standing. A war or
+         an alliance written over it leaves no truce behind to break. */
+      if (relation.stance === "neutral" && relation.ceasefireTurn != null) {
+        const ceasefireTurn = Number(relation.ceasefireTurn);
+        if (isFinite(ceasefireTurn) && ceasefireTurn > 0) {
+          relation.ceasefireTurn = Math.floor(ceasefireTurn);
+        } else {
+          delete relation.ceasefireTurn;
+        }
+      } else {
+        delete relation.ceasefireTurn;
+      }
     });
     if (!empire.memory || typeof empire.memory !== "object" || Array.isArray(empire.memory)) {
       empire.memory = { lossesBy: {}, lastOutcome: null };
@@ -509,7 +555,7 @@ function normalizeSavedDiplomacy(game) {
   const raw = game.diplomacy && typeof game.diplomacy === "object" && !Array.isArray(game.diplomacy)
     ? game.diplomacy
     : null;
-  const dip = { offers: [], offerSerial: 0, lastOfferTurn: {} };
+  const dip = { offers: [], offerSerial: 0, lastOfferTurn: {}, answers: {} };
   if (raw) {
     if (typeof raw.offerSerial === "number" && isFinite(raw.offerSerial) && raw.offerSerial > 0) {
       dip.offerSerial = Math.floor(raw.offerSerial);
@@ -520,6 +566,23 @@ function normalizeSavedDiplomacy(game) {
         if (typeof id === "string" && isFinite(offered) && offered > 0) {
           dip.lastOfferTurn[id] = Math.floor(offered);
         }
+      });
+    }
+    if (raw.answers && typeof raw.answers === "object" && !Array.isArray(raw.answers)) {
+      Object.keys(raw.answers).forEach(function (id) {
+        const answer = raw.answers[id];
+        if (typeof id !== "string" || !id) return;
+        if (!answer || typeof answer !== "object" || Array.isArray(answer)) return;
+        if (DIPLOMACY_OFFER_KINDS.indexOf(answer.kind) === -1) return;
+        const answered = Number(answer.turn);
+        if (!isFinite(answered) || answered <= 0) return;
+        dip.answers[id] = {
+          kind: answer.kind,
+          accepted: answer.accepted === true,
+          expired: answer.expired === true,
+          reason: typeof answer.reason === "string" ? answer.reason : "",
+          turn: Math.floor(answered)
+        };
       });
     }
     if (Array.isArray(raw.offers)) {

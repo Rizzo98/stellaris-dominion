@@ -71,6 +71,12 @@ function getPlanetBreakdown(system, reportOverride) {
   let buildingUpkeep = 0;
   let builtCount = 0;
   const activeBuildings = [];
+  /* Strategic minerals this colony contributes and works. income is the raw
+     per-turn extraction (after efficiency), mineSlots names each working
+     Mine, and furnaces carries the selected recipe and its batch rate. */
+  const mineralOutput = {};
+  const mineSlots = [];
+  const furnaceSlots = [];
   let report = reportOverride;
   if (!report) {
     const allocations = system && system.sectorId != null
@@ -94,6 +100,10 @@ function getPlanetBreakdown(system, reportOverride) {
       const upkeep = getBuildingUpkeep(slot.type);
       const ratio = !slot.underConstruction && planEntry ? planEntry.staffedRatio : 0;
       const multiplier = planEntry ? planEntry.specialistMultiplier || 1 : 1;
+      /* One reader for the real yield: a Mine on a deposit reports that
+         mineral instead of the standard line, and a Furnace reports its
+         recipe. The standard map is already scaled by crew and specialists. */
+      const yieldReport = getBuildingTurnOutput(system, slot, ratio, multiplier);
       const assigned = planEntry ? planEntry.workersAssigned : 0;
       const required = planEntry ? planEntry.workersRequired : getBuildingWorkers(slot.type, level);
       const minPopulation = planEntry ? planEntry.minPopulation : getBuildingMinPopulation(slot.type, level);
@@ -113,11 +123,42 @@ function getPlanetBreakdown(system, reportOverride) {
         specialistCounts: planEntry ? Object.assign({}, planEntry.specialistCounts) : {},
         minPopulation: minPopulation,
         output: out,
+        mineral: yieldReport.mineral,
+        efficiency: yieldReport.efficiency,
+        mineralAmount: yieldReport.mineralAmount,
+        recipe: yieldReport.recipe,
+        batches: yieldReport.batches,
         upkeep: upkeep
       });
       if (slot.underConstruction) return;
       builtCount += 1;
       counts[slot.type] = (counts[slot.type] || 0) + 1;
+
+      /* The deposits and recipes actually being worked, after the level gate
+         and the selection rules have had their say. */
+      if (yieldReport.mineral) {
+        mineralOutput[yieldReport.mineral] = (mineralOutput[yieldReport.mineral] || 0) +
+          yieldReport.mineralAmount;
+        mineSlots.push({
+          index: index,
+          mineral: yieldReport.mineral,
+          efficiency: yieldReport.efficiency,
+          amount: yieldReport.mineralAmount,
+          level: level
+        });
+      }
+      if (yieldReport.recipe) {
+        furnaceSlots.push({
+          index: index,
+          recipe: yieldReport.recipe,
+          level: level,
+          batches: yieldReport.batches,
+          crafted: yieldReport.crafted,
+          consumption: Object.assign({}, yieldReport.consumption),
+          staffedRatio: ratio,
+          specialistMultiplier: multiplier
+        });
+      }
 
       /* Completed buildings pay their energy upkeep even with no workers. */
       buildingUpkeep += upkeep;
@@ -146,8 +187,7 @@ function getPlanetBreakdown(system, reportOverride) {
       stat.minPopulation = Math.max(stat.minPopulation || 0, minPopulation);
       if (!slot.underConstruction && planEntry && !planEntry.eligible) stat.blocked += 1;
       ["energy", "minerals", "research", "influence"].forEach(function (key) {
-        const scaled = (out[key] || 0) * ratio * multiplier;
-        stat.output[key] += scaled;
+        stat.output[key] += yieldReport.standard[key] || 0;
       });
       typeStats[slot.type] = stat;
     });
@@ -214,6 +254,9 @@ function getPlanetBreakdown(system, reportOverride) {
     counts: counts,
     typeStats: typeStats,
     activeBuildings: activeBuildings,
+    mineralOutput: mineralOutput,
+    mineSlots: mineSlots,
+    furnaceSlots: furnaceSlots,
     builtCount: builtCount,
     population: report.population,
     populationGroups: populationGroups,
@@ -285,6 +328,166 @@ function getSectorCarry(sectorId) {
   if (!sector) return { energy: 0, minerals: 0 };
   if (!sector.carry) sector.carry = { energy: 0, minerals: 0 };
   return sector.carry;
+}
+
+/* ---------- strategic mineral ledgers ----------
+   Raw minerals are banked per sector like energy and minerals: fractional
+   extraction is carried until it pays a whole unit. Crafted minerals are
+   produced in whole batches by a Furnace; its fractional batch progress is
+   carried per building so a half-crewed furnace still pays eventually. The
+   carry records are plain maps on the sector, created lazily, so an older
+   save loads with empty carries. */
+
+function getSectorMineralCarry(sectorId) {
+  const sector = getSector(sectorId);
+  if (!sector) return {};
+  if (!sector.mineralCarry || typeof sector.mineralCarry !== "object" || Array.isArray(sector.mineralCarry)) {
+    sector.mineralCarry = {};
+  }
+  return sector.mineralCarry;
+}
+
+function applySectorMineralIncome(sectorId, mineralId, amount) {
+  if (!mineralId) return 0;
+  const value = Number(amount) || 0;
+  const sector = getSector(sectorId);
+  if (!sector) return 0;
+  const existing = sector.mineralCarry && typeof sector.mineralCarry === "object" &&
+    !Array.isArray(sector.mineralCarry) ? Number(sector.mineralCarry[mineralId]) || 0 : 0;
+  if (value === 0 && existing === 0) return 0;
+  const carry = getSectorMineralCarry(sectorId);
+  const total = value + existing;
+  const gain = Math.floor(total + 1e-9);
+  carry[mineralId] = Math.max(0, total - gain);
+  if (gain) addSectorStock(sectorId, mineralId, gain);
+  return gain;
+}
+
+function getSectorFurnaceCarryMap(sectorId) {
+  const sector = getSector(sectorId);
+  if (!sector) return {};
+  if (!sector.furnaceCarry || typeof sector.furnaceCarry !== "object" || Array.isArray(sector.furnaceCarry)) {
+    sector.furnaceCarry = {};
+  }
+  return sector.furnaceCarry;
+}
+
+function getFurnaceCarryKey(systemId, slotIndex) {
+  return String(systemId) + ":" + String(slotIndex);
+}
+
+function getFurnaceCarry(sectorId, systemId, slotIndex) {
+  const sector = getSector(sectorId);
+  if (!sector || !sector.furnaceCarry || typeof sector.furnaceCarry !== "object" ||
+      Array.isArray(sector.furnaceCarry)) {
+    return 0;
+  }
+  const value = Number(sector.furnaceCarry[getFurnaceCarryKey(systemId, slotIndex)]);
+  return isFinite(value) && value > 0 ? value : 0;
+}
+
+function setFurnaceCarry(sectorId, systemId, slotIndex, value) {
+  const carry = clamp(Number(value) || 0, 0, 1 - 1e-9);
+  const sector = getSector(sectorId);
+  if (!sector) return carry;
+  if (carry <= 0) {
+    if (sector.furnaceCarry && typeof sector.furnaceCarry === "object" &&
+        !Array.isArray(sector.furnaceCarry)) {
+      delete sector.furnaceCarry[getFurnaceCarryKey(systemId, slotIndex)];
+    }
+    return carry;
+  }
+  const map = getSectorFurnaceCarryMap(sectorId);
+  map[getFurnaceCarryKey(systemId, slotIndex)] = carry;
+  return carry;
+}
+
+/* One sector's strategic mineral ledger: what it holds, what its mines and
+   furnaces produce per turn, and what the selected recipes would eat. The
+   numbers are projections, not a resolved turn; resolveSectorMinerals() is
+   what actually writes the ledger. */
+function getSectorMineralLedger(sectorId) {
+  const sector = getSector(sectorId);
+  if (!sector) return null;
+  return getSectorEconomy(sector.id).strategic;
+}
+
+/* Resolve one sector's strategic minerals for the turn:
+     1. every working Mine pays its extraction into the ledger (banked), then
+     2. every Furnace spends whole batches from the ledger and pays its output.
+   A Furnace with a short recipe simply stalls: it consumes nothing and keeps
+   one ready batch, so the sector never goes negative. */
+function resolveSectorMinerals(sectorId, sectorEcon) {
+  const sector = getSector(sectorId);
+  const summary = {
+    sectorId: sector ? sector.id : sectorId,
+    income: {},
+    crafted: {},
+    consumed: {},
+    stalled: []
+  };
+  if (!sector) return summary;
+  /* The caller may hand over the sector report it already built this turn; the
+     strategic projection does not depend on the energy/mineral income applied
+     in between, so one report serves the whole pass. */
+  const report = sectorEcon && sectorEcon.strategic ? sectorEcon : getSectorEconomy(sector.id);
+  const strategic = report.strategic;
+  Object.keys(strategic.income).forEach(function (id) {
+    const gain = applySectorMineralIncome(sector.id, id, strategic.income[id]);
+    if (gain) summary.income[id] = (summary.income[id] || 0) + gain;
+  });
+  strategic.furnaces.forEach(function (furnace) {
+    const recipe = getMineralRecipe(furnace.recipe);
+    /* A debug edit can empty a recipe. An empty one crafts nothing rather than
+       paying free output for ever. */
+    if (!Object.keys(recipe).length) return;
+    const output = getMineralRecipeOutput(furnace.recipe);
+    let pending = getFurnaceCarry(sector.id, furnace.systemId, furnace.index) + furnace.batches;
+    let batches = 0;
+    const affordable = function () {
+      return Object.keys(recipe).every(function (id) {
+        return getSectorStock(sector.id, id) + 1e-9 >= recipe[id];
+      });
+    };
+    while (pending >= 1 && batches < 100 && affordable()) {
+      Object.keys(recipe).forEach(function (id) {
+        addSectorStock(sector.id, id, -recipe[id]);
+        summary.consumed[id] = (summary.consumed[id] || 0) + recipe[id];
+      });
+      addSectorStock(sector.id, furnace.recipe, output);
+      summary.crafted[furnace.recipe] = (summary.crafted[furnace.recipe] || 0) + output;
+      pending -= 1;
+      batches += 1;
+    }
+    if (pending >= 1) {
+      summary.stalled.push({
+        systemId: furnace.systemId,
+        index: furnace.index,
+        recipe: furnace.recipe,
+        waiting: pending
+      });
+    }
+    setFurnaceCarry(sector.id, furnace.systemId, furnace.index, pending - batches);
+  });
+  return summary;
+}
+
+function resolveSectorMineralProduction(sectorReports) {
+  const sectors = [];
+  const summary = { sectors: sectors, income: {}, crafted: {}, consumed: {}, stalled: [] };
+  if (!state || !state.galaxy) return summary;
+  state.galaxy.sectors.forEach(function (sector) {
+    const provided = sectorReports && sectorReports[sector.id] ? sectorReports[sector.id] : null;
+    const report = resolveSectorMinerals(sector.id, provided);
+    sectors.push(report);
+    ["income", "crafted", "consumed"].forEach(function (key) {
+      Object.keys(report[key]).forEach(function (id) {
+        summary[key][id] = (summary[key][id] || 0) + report[key][id];
+      });
+    });
+    report.stalled.forEach(function (entry) { summary.stalled.push(entry); });
+  });
+  return summary;
 }
 
 function canSectorAfford(sectorId, cost) {
@@ -452,6 +655,15 @@ function getSectorEconomy(sectorId) {
   let idleJobs = 0;
   let idleBuildings = 0;
   let blockedBuildings = 0;
+  /* Strategic minerals: sector-wide extraction, furnace load and stock. */
+  const strategic = {
+    income: {},
+    crafted: {},
+    consumption: {},
+    furnaces: [],
+    stock: {},
+    net: {}
+  };
   const allocations = sector ? getSectorColonyAllocations(sector.id) : null;
 
   if (sector) {
@@ -460,10 +672,11 @@ function getSectorEconomy(sectorId) {
       colonyCount += 1;
       const planet = getPlanetBreakdown(system, allocations ? allocations.byId[system.id] : null);
       planets.push({ system: system, planet: planet });
-      counts.mine += planet.counts.mine;
-      counts.power += planet.counts.power;
-      counts.lab += planet.counts.lab;
-      counts.embassy += planet.counts.embassy;
+      /* Every production type counts, so a new building's upkeep and its
+         ledger rows appear without another line here. */
+      Object.keys(planet.counts).forEach(function (type) {
+        counts[type] = (counts[type] || 0) + planet.counts[type];
+      });
       raw.energy += planet.output.energy;
       raw.minerals += planet.output.minerals;
       raw.research += planet.output.research;
@@ -480,8 +693,23 @@ function getSectorEconomy(sectorId) {
       idleJobs += planet.idleJobs;
       idleBuildings += planet.idleBuildings;
       blockedBuildings += planet.blockedBuildings;
+      Object.keys(planet.mineralOutput || {}).forEach(function (id) {
+        strategic.income[id] = (strategic.income[id] || 0) + planet.mineralOutput[id];
+      });
+      (planet.furnaceSlots || []).forEach(function (furnace) {
+        strategic.furnaces.push(Object.assign({ systemId: system.id }, furnace));
+        strategic.crafted[furnace.recipe] = (strategic.crafted[furnace.recipe] || 0) + furnace.crafted;
+        Object.keys(furnace.consumption || {}).forEach(function (id) {
+          strategic.consumption[id] = (strategic.consumption[id] || 0) + furnace.consumption[id];
+        });
+      });
     });
   }
+  getMineralOrder().forEach(function (id) {
+    strategic.stock[id] = Math.max(0, getSectorStock(sector ? sector.id : sectorId, id));
+    strategic.net[id] = (strategic.income[id] || 0) + (strategic.crafted[id] || 0) -
+      (strategic.consumption[id] || 0);
+  });
 
   /* Orbital works pay upkeep in the sector that hosts them. */
   const structureCounts = {};
@@ -622,6 +850,7 @@ function getSectorEconomy(sectorId) {
     trade: tradeFlow,
     net: net,
     sources: sources,
+    strategic: strategic,
     mineralMult: mineralMult,
     researchMult: researchMult,
     mods: {
@@ -674,8 +903,8 @@ function getEconomy() {
   sectors.forEach(function (sectorEcon) {
     const sectorName = sectorEcon.sector ? sectorEcon.sector.name : sectorEcon.sectorId;
     colonyCount += sectorEcon.colonyCount;
-    ["mine", "power", "lab", "embassy"].forEach(function (key) {
-      counts[key] += sectorEcon.counts[key];
+    BUILDING_ORDER.forEach(function (key) {
+      counts[key] = (counts[key] || 0) + (sectorEcon.counts[key] || 0);
     });
     ["energy", "minerals", "research", "influence"].forEach(function (key) {
       raw[key] += sectorEcon.raw[key];
@@ -844,7 +1073,9 @@ function applySectorIncome(sectorId, key, amount) {
 }
 
 /* Empire-wide income for research and influence. Energy and minerals are
-   routed to the sector ledger so the old call sites keep working. */
+   routed to the sector ledger so the old call sites keep working. Research is
+   not banked: each whole point is invested into the active project at once
+   and discarded when no project is running. */
 function applyResourceIncome(key, amount) {
   if (key === "energy" || key === "minerals") {
     return applySectorIncome(getEconomySectorId(), key, amount);
@@ -854,18 +1085,27 @@ function applyResourceIncome(key, amount) {
   const total = amount + carry;
   const gain = Math.floor(total + 1e-9);
   state.resourceCarry[key] = Math.max(0, total - gain);
+  if (key === "research") {
+    gainResearch(gain);
+    return gain;
+  }
   state.resources[key] = Math.max(0, (state.resources[key] || 0) + gain);
   return gain;
 }
 
 /* Snapshot used by the topbar and the end-of-turn number animation: local
-   energy and minerals, empire-wide research and influence. */
+   energy and minerals, empire-wide influence, and the points invested in the
+   active research project together with its cost (science itself never forms
+   a stock). The cost travels with the snapshot so the animation can keep the
+   progress/cost pair intact when a project completes mid-turn. */
 function getDisplayResources() {
   const sectorId = getEconomySectorId();
+  const activeTech = state.tech && state.tech.active ? TECHS[state.tech.active] : null;
   return {
     energy: sectorId ? getSectorStock(sectorId, "energy") : 0,
     minerals: sectorId ? getSectorStock(sectorId, "minerals") : 0,
-    research: state.resources.research || 0,
+    research: getActiveResearchProgressPoints(),
+    researchCost: activeTech ? activeTech.cost : 0,
     influence: state.resources.influence || 0
   };
 }

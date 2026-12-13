@@ -463,6 +463,67 @@ function setColonyEdictPace(systemId, paceId) {
   return true;
 }
 
+/* ---------- strategic mineral orders ----------
+   A Mine works one deposit and a Furnace runs one recipe. Both are free
+   orders on a completed building: the choice is saved on the slot and the
+   turn pipeline picks it up. The picker closes back onto the building sheet
+   it was opened from, exactly like the population build picker. */
+
+function selectMineMineral(systemId, slotIndex, mineralId) {
+  if (state.phase !== "actions") return false;
+  const system = getSystem(systemId);
+  if (!system || !system.colonized) return false;
+  const result = setMineMineral(system, slotIndex, mineralId);
+  if (!result.ok) {
+    toast(result.reason);
+    return false;
+  }
+  renderAll();
+  const slot = (system.slots || [])[slotIndex];
+  if (typeof openProductionBuildingSheet === "function") {
+    openProductionBuildingSheet(system.id, slotIndex);
+  }
+  if (!result.mineral) {
+    toast(system.name + " Mine back on the standard minerals line.");
+    return true;
+  }
+  const efficiency = getColonyMineralEfficiency(system, result.mineral);
+  const level = slot ? getBuildingLevel(slot) : 1;
+  const rate = slot ? getMineDepositRate(system, slot, efficiency, 1, 1) : 0;
+  toast("Mine working " + getMineralName(result.mineral) + " · " +
+    Math.round(efficiency * 100) + "% efficiency · full crew pays " +
+    formatAmount(rate) + " " + getMineralIcon(result.mineral) + " / turn.");
+  return true;
+}
+
+function selectFurnaceRecipe(systemId, slotIndex, recipeId) {
+  if (state.phase !== "actions") return false;
+  const system = getSystem(systemId);
+  if (!system || !system.colonized) return false;
+  const wanted = recipeId === "none" ? null : recipeId;
+  const result = setFurnaceRecipe(system, slotIndex, wanted);
+  if (!result.ok) {
+    toast(result.reason);
+    return false;
+  }
+  renderAll();
+  if (typeof openProductionBuildingSheet === "function") {
+    openProductionBuildingSheet(system.id, slotIndex);
+  }
+  if (!result.recipe) {
+    toast(system.name + " Furnace set to idle.");
+    return true;
+  }
+  const inputs = getMineralRecipe(result.recipe);
+  const cost = Object.keys(inputs).map(function (id) {
+    return inputs[id] + " " + getMineralIcon(id);
+  }).join(" · ");
+  toast("Furnace running " + getMineralName(result.recipe) + " · eats " + cost +
+    " per batch · pays " + getMineralRecipeOutput(result.recipe) + " " +
+    getMineralIcon(result.recipe) + ".");
+  return true;
+}
+
 /* Explicit crew orders. Pressing + or − on a facility pins every completed
    building's current crew and then moves one worker, so the player's
    allocation is deterministic and the rest of the colony does not silently
@@ -891,17 +952,24 @@ function moveResearchInQueue(id, direction) {
   return true;
 }
 
-/* Research stock flows into the active project. When that project completes,
-   the next ready queue entry starts immediately and receives any points left
-   over in the same turn. The loop is bounded because each pass either spends
-   points, starts a project or completes one. */
-function investResearchStock() {
+/* Science is a flow, not a stock. Every point is invested into the active
+   project as it is produced; a turn with no active project loses its science.
+   When a project completes, points left over in the same gain start the next
+   ready queue entry, and any remainder after that is lost. The loop is
+   bounded because each pass either spends points, starts a project or
+   completes one. */
+function gainResearch(amount) {
+  /* Old saves and tests may still carry a research stock. It is never a bank
+     under the flow rule, so drop it before investing the new points. */
+  state.resources.research = 0;
+  let points = Math.max(0, Math.floor(amount || 0));
+  let invested = 0;
   let guard = 0;
   while (guard < 256) {
     guard += 1;
-    if (state.phase === "ended") return;
+    if (state.phase === "ended") break;
     if (!state.tech.active) {
-      if (!startNextQueuedResearch()) return;
+      if (!startNextQueuedResearch()) break;
     }
     const id = state.tech.active;
     const tech = TECHS[id];
@@ -915,17 +983,27 @@ function investResearchStock() {
       completeTech(id);
       continue;
     }
-    const available = Math.max(0, state.resources.research || 0);
-    if (available <= 0) return;
-    const spend = Math.min(need, available);
-    state.resources.research -= spend;
+    /* A project promoted just now still becomes active even when this gain
+       has no points left; it simply waits for the next turn's science. */
+    if (points <= 0) break;
+    const spend = Math.min(need, points);
+    points -= spend;
+    invested += spend;
     state.tech.progress[id] = current + spend;
     if (state.tech.progress[id] >= tech.cost) {
       completeTech(id);
       continue;
     }
-    return;
+    break;
   }
+  return invested;
+}
+
+/* Legacy entry point: a stock that an older save left behind is spent once
+   and then dropped. It cannot be used to finish a project from nowhere. */
+function investResearchStock() {
+  const available = Math.max(0, Math.floor(state.resources.research || 0));
+  return gainResearch(available);
 }
 
 function completeTech(id) {
@@ -956,13 +1034,17 @@ function completeTech(id) {
   toast("Researched: " + tech.name + ".");
 }
 
-/* The card action. With no project running the technology starts at once and
-   spends the banked stock; otherwise it joins the queue. A click therefore
-   always means "work on this next", whether the directorate is idle or busy. */
+/* The card action. With no project running the technology starts at once;
+   otherwise it joins the queue. Starting costs no stored science because
+   there is no research bank: this turn's science is already spent or lost. A
+   click therefore always means "work on this next", whether the directorate
+   is idle or busy. */
 function startResearch(id) {
   if (state.phase !== "actions") return;
   const tech = TECHS[id];
   if (!tech || hasTech(id)) return;
+  /* A research stock from an older save is not spendable. */
+  state.resources.research = 0;
   if (state.tech.active === id) {
     toast("Already researching " + tech.name + ".");
     return;
@@ -989,9 +1071,8 @@ function startResearch(id) {
     refreshResearchQueueSheet();
     return;
   }
-  const wasIdle = !state.tech.active;
   getResearchQueue().push(id);
-  if (wasIdle) investResearchStock();
+  if (!state.tech.active) startNextQueuedResearch();
   if (state.phase === "ended") return;
   renderAll();
   refreshResearchQueueSheet();

@@ -167,6 +167,7 @@ function openRivalSheet(empireId) {
   if (state.phase === "start" || state.phase === "ended") return;
   const empire = getEmpire(empireId);
   if (!empire) return;
+  state.ui.diploConfirm = null;
   showSheet({
     kind: "rival",
     empireId: empire.id,
@@ -242,6 +243,43 @@ function openProductionBuildingSheet(systemId, slotIndex) {
   });
 }
 
+/* A Mine's deposit picker. It is a second sheet, so the building sheet is one
+   BACK press away after the choice. Opening it on a level-1 Mine is refused:
+   the deposit gate lives in core/colony.js and the sheet only reports it. */
+function openMineMineralSheet(systemId, slotIndex) {
+  if (state.phase !== "actions") return;
+  const system = getSystem(systemId);
+  if (!system || !system.colonized) return;
+  const slot = (system.slots || [])[slotIndex];
+  if (!slot || slot.type !== "mine" || slot.underConstruction) return;
+  if (getBuildingLevel(slot) < getMineMineralMinLevel()) return;
+  showSheet({
+    kind: "mine-mineral",
+    systemId: system.id,
+    slotIndex: slotIndex,
+    kicker: system.name.toUpperCase() + " · SLOT " + (slotIndex + 1),
+    title: "Deposit",
+    body: mineMineralSheetHTML(system, slotIndex)
+  });
+}
+
+/* A Furnace's recipe picker, the same second-sheet pattern. */
+function openFurnaceRecipeSheet(systemId, slotIndex) {
+  if (state.phase !== "actions") return;
+  const system = getSystem(systemId);
+  if (!system || !system.colonized) return;
+  const slot = (system.slots || [])[slotIndex];
+  if (!slot || slot.type !== "furnace" || slot.underConstruction) return;
+  showSheet({
+    kind: "furnace-recipe",
+    systemId: system.id,
+    slotIndex: slotIndex,
+    kicker: system.name.toUpperCase() + " · SLOT " + (slotIndex + 1),
+    title: "Recipe",
+    body: furnaceRecipeSheetHTML(system, slotIndex)
+  });
+}
+
 /* An empty population block opens this picker. It is a second sheet, so the
    population menu is one BACK press away after the order. */
 function openHousingBuildSheet(systemId, blockIndex) {
@@ -282,6 +320,10 @@ function refreshOpenSheet(options) {
     body = productionBuildingsSheetHTML(system);
   } else if (sheet.kind === "building") {
     body = buildingDetailSheetHTML(system, sheet.slotIndex);
+  } else if (sheet.kind === "mine-mineral") {
+    body = mineMineralSheetHTML(system, sheet.slotIndex);
+  } else if (sheet.kind === "furnace-recipe") {
+    body = furnaceRecipeSheetHTML(system, sheet.slotIndex);
   } else if (sheet.kind === "research-queue") {
     body = researchQueueSheetHTML();
   } else if (sheet.kind === "rival") {

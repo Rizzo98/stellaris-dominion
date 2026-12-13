@@ -638,11 +638,24 @@ function setEmpireRelation(empire, otherId, stance, options) {
   const opts = options || {};
   if (!empire.relations || typeof empire.relations !== "object") empire.relations = {};
   const current = getEmpireRelation(empire, otherId) || { stance: "neutral", opinion: 0 };
+  const nextStance = ["war", "neutral", "ally"].indexOf(stance) === -1 ? current.stance : stance;
   const relation = {
-    stance: ["war", "neutral", "ally"].indexOf(stance) === -1 ? current.stance : stance,
+    stance: nextStance,
     opinion: typeof opts.opinion === "number" ? opts.opinion : current.opinion,
     sinceTurn: typeof opts.sinceTurn === "number" ? opts.sinceTurn : (state ? state.turn : 1)
   };
+  /* A ceasefire is a neutral standing that remembers it came from a peace.
+     The mark is what lets the dossier name the truce and offer to break it;
+     an opinion nudge keeps it, while a declaration or an alliance writes a
+     fresh relation without it. */
+  if (nextStance === "neutral") {
+    if (typeof opts.ceasefireTurn === "number" && opts.ceasefireTurn > 0) {
+      relation.ceasefireTurn = Math.floor(opts.ceasefireTurn);
+    } else if (current.stance === "neutral" &&
+        typeof current.ceasefireTurn === "number" && current.ceasefireTurn > 0) {
+      relation.ceasefireTurn = Math.floor(current.ceasefireTurn);
+    }
+  }
   empire.relations[otherId] = relation;
   return relation;
 }
@@ -787,19 +800,46 @@ function declareWar(idA, idB, options) {
   return true;
 }
 
+/* A war that ends cannot leave a live siege behind. Clearing the pair's
+   siege records is stronger than letting them decay: the blockade belongs to
+   the war, not to the hex. */
+function clearSiegesBetween(idA, idB) {
+  if (!state || !Array.isArray(state.systems)) return 0;
+  let cleared = 0;
+  state.systems.forEach(function (system) {
+    const siege = getSystemSiege(system);
+    if (!siege) return;
+    const ownerId = getColonyOwnerId(system);
+    if (!ownerId) return;
+    const pair = (ownerId === idA && siege.by === idB) ||
+      (ownerId === idB && siege.by === idA);
+    if (!pair) return;
+    clearSystemSiege(system);
+    cleared += 1;
+  });
+  return cleared;
+}
+
 function makePeace(idA, idB, options) {
   const opts = options || {};
   const cfg = getWarConfig();
   const opinion = typeof opts.opinion === "number"
     ? opts.opinion
     : (typeof cfg.opinionPeace === "number" ? cfg.opinionPeace : -10);
-  if (!setEmpirePairRelation(idA, idB, "neutral", { opinion: opinion })) return false;
+  /* The mark outlives the answer: it is how the empire tab knows the pair is
+     under a ceasefire rather than merely neutral, and how BREAK CEASEFIRE
+     finds the truce it is allowed to tear up. */
+  if (!setEmpirePairRelation(idA, idB, "neutral", {
+    opinion: opinion,
+    ceasefireTurn: state ? state.turn : 1
+  })) return false;
   [idA, idB].forEach(function (id) {
     const empire = id === "player" ? null : getEmpire(id);
     if (empire && empire.campaign && empire.campaign.enemyId === (id === idA ? idB : idA)) {
       clearCampaign(empire);
     }
   });
+  clearSiegesBetween(idA, idB);
   return true;
 }
 
@@ -1027,14 +1067,66 @@ function areOwnersAllied(a, b) {
   return getEmpireRelation(empire, b).stance === "ally";
 }
 
+/* An accepted answer is stored as a clause, not a sentence: every surface
+   that prints it can lead with "because" and keep the receipt readable. */
+function getOfferReasonLine(reason) {
+  if (!reason) return "";
+  return "because " + reason;
+}
+
+/* A neutral pair is not always a ceasefire: it can be two powers that never
+   fought, or an alliance that was dissolved. The mark written by makePeace()
+   is the difference. Older saves written before the mark can still prove the
+   truce with the accepted peace receipt. */
+function getPlayerCeasefire(empire) {
+  if (!empire || !empire.id) return null;
+  const relation = getEmpireRelation(empire, "player");
+  if (!relation || relation.stance !== "neutral") return null;
+  let sinceTurn = Number(relation.ceasefireTurn);
+  if (!isFinite(sinceTurn) || sinceTurn <= 0) {
+    const answer = getLastOfferAnswer(empire.id);
+    if (answer && answer.kind === "peace" && answer.accepted && !answer.expired) {
+      sinceTurn = Number(answer.turn);
+    }
+  }
+  if (!isFinite(sinceTurn) || sinceTurn <= 0) return null;
+  const turn = Math.floor(sinceTurn);
+  return {
+    sinceTurn: turn,
+    age: state ? Math.max(0, state.turn - turn) : 0
+  };
+}
+
+/* Every met power under a live ceasefire, for the envoy inbox. A pact is a
+   stronger promise and gets its own treaty row, so a pacted pair is left to
+   the treaty desk instead of appearing twice. */
+function getActiveCeasefires() {
+  if (!state || !Array.isArray(state.empires)) return [];
+  const out = [];
+  state.empires.forEach(function (empire) {
+    /* A dormant scenario power still holds a standing. The inbox names the
+       truce even when the power takes no economic or fleet turn. */
+    if (!empire || !empire.met) return;
+    if (hasNonAggressionPact(empire)) return;
+    const ceasefire = getPlayerCeasefire(empire);
+    if (!ceasefire) return;
+    out.push({ empire: empire, ceasefire: ceasefire });
+  });
+  return out;
+}
+
 /* The one-word treaty label for a rival card. At war is the standing default,
    so it prints nothing: only a change is worth a chip. A pact is a narrower
-   promise than an alliance, so it gets its own word. */
+   promise than an alliance, so it gets its own word; a truce is a ceasefire
+   until somebody breaks it. */
 function getPlayerTreatyLabel(empire) {
   if (!empire) return "";
   const stance = getEmpireRelation(empire, "player").stance;
   if (stance === "ally") return "ALLIED";
-  if (stance === "neutral") return hasNonAggressionPact(empire) ? "PACTED" : "NEUTRAL";
+  if (stance === "neutral") {
+    if (hasNonAggressionPact(empire)) return "PACTED";
+    return getPlayerCeasefire(empire) ? "CEASEFIRE" : "NEUTRAL";
+  }
   return "";
 }
 
@@ -1060,12 +1152,15 @@ function getAllianceOpinionOnSign() {
 function getDiplomacyState() {
   if (!state) return null;
   if (!state.diplomacy || typeof state.diplomacy !== "object" || Array.isArray(state.diplomacy)) {
-    state.diplomacy = { offers: [], offerSerial: 0, lastOfferTurn: {} };
+    state.diplomacy = { offers: [], offerSerial: 0, lastOfferTurn: {}, answers: {} };
   }
   const dip = state.diplomacy;
   if (!Array.isArray(dip.offers)) dip.offers = [];
   if (!dip.lastOfferTurn || typeof dip.lastOfferTurn !== "object" || Array.isArray(dip.lastOfferTurn)) {
     dip.lastOfferTurn = {};
+  }
+  if (!dip.answers || typeof dip.answers !== "object" || Array.isArray(dip.answers)) {
+    dip.answers = {};
   }
   if (typeof dip.offerSerial !== "number" || !isFinite(dip.offerSerial)) dip.offerSerial = 0;
   return dip;
@@ -1113,6 +1208,54 @@ function getPlayerOffers() {
 /* Offers the player has made and nobody has answered yet. */
 function getOutgoingOffers() {
   return getDiplomacyOffers().filter(function (offer) { return offer.fromId === "player"; });
+}
+
+/* The receipt for the last question the player put to a power. It lives on
+   the diplomacy state rather than only in the military log so the dossier,
+   the inbox and the debug panel can all report the same answer after the
+   toast has gone. */
+function recordOfferAnswer(empire, offer, decision, expired) {
+  if (!empire || !offer) return null;
+  const dip = getDiplomacyState();
+  if (!dip) return null;
+  const entry = {
+    kind: offer.kind,
+    accepted: !expired && !!(decision && decision.accept),
+    expired: !!expired,
+    reason: expired
+      ? "the offer expired unanswered"
+      : ((decision && decision.reason) || ""),
+    turn: state ? state.turn : 1
+  };
+  dip.answers[empire.id] = entry;
+  return entry;
+}
+
+function getLastOfferAnswer(empireId) {
+  const dip = getDiplomacyState();
+  if (!dip || !empireId) return null;
+  const answer = dip.answers[empireId];
+  return answer && typeof answer === "object" ? answer : null;
+}
+
+/* Answers recent enough to belong in the envoy inbox. The dossier keeps the
+   latest answer until the next question, so this is only the notification
+   window, not the record itself. */
+function getRecentOfferAnswers(maxTurns) {
+  const dip = getDiplomacyState();
+  if (!dip || !state) return [];
+  const limit = Math.max(1, Math.floor(maxTurns == null ? 3 : maxTurns));
+  const out = [];
+  Object.keys(dip.answers).forEach(function (id) {
+    const answer = dip.answers[id];
+    const empire = getEmpire(id);
+    if (!empire || !answer || typeof answer !== "object") return;
+    const age = state.turn - answer.turn;
+    if (!isFinite(age) || age < 0 || age > limit) return;
+    out.push({ empire: empire, answer: answer });
+  });
+  out.sort(function (a, b) { return b.answer.turn - a.answer.turn; });
+  return out;
 }
 
 function getEmpireOffers(empire) {
@@ -1211,6 +1354,22 @@ function expireDiplomacyOffers() {
     if (offer.expiresTurn > state.turn) return;
     if (!removeOffer(offer.id)) return;
     expired += 1;
+    if (offer.fromId === "player") {
+      const target = getEmpire(offer.toId);
+      if (target) {
+        const label = getOfferKindLabel(offer.kind);
+        recordOfferAnswer(target, offer, {
+          accept: false,
+          reason: "it went unanswered"
+        }, true);
+        logDiplomacy(target, "diplo",
+          target.name + " never answered your " + label + " · it lapses");
+        if (typeof toast === "function") {
+          toast("⚖ " + target.short + " never answered your " + label);
+        }
+      }
+      return;
+    }
     if (offer.toId !== "player") return;
     const empire = getEmpire(offer.fromId);
     if (!empire) return;
@@ -1267,6 +1426,47 @@ function getPeaceChance(empire) {
   return clamp(base + getEmpireWarWeariness(empire) * weight + opinion / 200, 0.02, 0.95);
 }
 
+/* A power does not need to believe it can win when the arithmetic says it
+   cannot. Two facts decide that: the player's power compared with its own,
+   and whether its capital is actually under a player siege. A capital siege
+   at a modest disadvantage is hopeless; an overwhelming fleet is hopeless
+   even without one. The result is a deterministic acceptance, not a roll. */
+function getPeaceOutlook(empire) {
+  if (!empire) return null;
+  const playerPower = getPlayerEmpirePower();
+  const empirePower = getEmpirePower(empire);
+  const ratio = empirePower > 0
+    ? playerPower / empirePower
+    : (playerPower > 0 ? 99 : 1);
+  const sieges = getEmpireColoniesUnderSiege(empire, "player");
+  const capitalSiege = sieges.find(function (entry) {
+    return entry.system.id === empire.capitalSystemId;
+  }) || null;
+  const cfg = getDiplomacyConfig();
+  const siegeRatioRaw = Number(cfg.peaceHopelessRatio);
+  const overwhelmingRaw = Number(cfg.peaceOverwhelmingRatio);
+  const siegeRatio = isFinite(siegeRatioRaw) ? Math.max(1, siegeRatioRaw) : 1.5;
+  const overwhelmingRatio = isFinite(overwhelmingRaw) ? Math.max(1, overwhelmingRaw) : 2.5;
+  let hopeless = false;
+  let reason = "";
+  if (capitalSiege && ratio >= siegeRatio) {
+    hopeless = true;
+    reason = "your fleet held its capital and it could not break the siege";
+  } else if (ratio >= overwhelmingRatio) {
+    hopeless = true;
+    reason = "it could not match your fleet";
+  }
+  return {
+    playerPower: playerPower,
+    empirePower: empirePower,
+    ratio: ratio,
+    capitalSiege: !!capitalSiege,
+    sieges: sieges.length,
+    hopeless: hopeless,
+    reason: reason
+  };
+}
+
 /* Would this power say yes right now? Deterministic except for the ceasefire
    roll, which is the one place a war's ending is a gamble; a power with no
    worlds left always says yes, and an alliance is a plain opinion bar. */
@@ -1296,14 +1496,22 @@ function evaluateOffer(empire, kind, termsInput) {
     if (!getEmpireColonyCount(empire)) {
       decision.accept = true;
       decision.chance = 1;
-      decision.reason = "it holds no worlds left to defend";
+      decision.reason = "it had no worlds left to defend";
+      return decision;
+    }
+    const outlook = getPeaceOutlook(empire);
+    decision.outlook = outlook;
+    if (outlook && outlook.hopeless) {
+      decision.accept = true;
+      decision.chance = 1;
+      decision.reason = outlook.reason;
       return decision;
     }
     decision.chance = getPeaceChance(empire);
     decision.accept = state.military.rng() < decision.chance;
     decision.reason = decision.accept
-      ? "it has had enough of this war"
-      : "it still believes it can win";
+      ? "the war had worn it down"
+      : "it still believed it could win";
     return decision;
   }
 
@@ -1593,6 +1801,78 @@ function playerBreakAlliance(empireId) {
   return true;
 }
 
+/* A ceasefire is a promise the player can tear up. It is a declaration of war
+   in all but name: the relation flips, the truce mark dies with it, standing
+   trade is cancelled and the power remembers the broken word. A non-aggression
+   pact is stronger paper and has its own break in the treaty desk. */
+function playerBreakCeasefire(empireId) {
+  const empire = getEmpire(empireId);
+  if (!empire || !canPlayDiplomacy()) return false;
+  if (!getPlayerCeasefire(empire)) return false;
+  if (hasNonAggressionPact(empire)) {
+    if (typeof toast === "function") toast("A non-aggression pact still binds the peace.");
+    return false;
+  }
+  const cfg = getDiplomacyConfig();
+  const penalty = cfg.opinionCeasefireBroken == null ? -30 : cfg.opinionCeasefireBroken;
+  const opinion = clamp(getEmpireOpinion(empire, "player") + penalty,
+    DIPLOMACY_OPINION_MIN, DIPLOMACY_OPINION_MAX);
+  if (!declareWar("player", empire.id, { opinion: opinion })) {
+    if (typeof toast === "function") toast("War could not be declared.");
+    return false;
+  }
+  /* The question dies with the peace: an alliance or research offer addressed
+     to a power you just attacked is no longer on the table. */
+  removeOffersBetween("player", empire.id);
+  empire.lastAction = "You broke the ceasefire";
+  empire.lastActionTurn = state.turn;
+  pushMilitaryLog({
+    tone: "war",
+    empireId: empire.id,
+    text: "You break the ceasefire with " + empire.name + " · war resumes"
+  });
+  if (typeof toast === "function") toast("⚔ Ceasefire broken · war with " + empire.short);
+  if (state.ui) state.ui.diploConfirm = null;
+  refreshDiplomacyView(empire.id);
+  return true;
+}
+
+/* Breaking a truce is a two-tap action so a stray thumb cannot restart a war.
+   The pending question lives in the UI state and the dossier/sheet render the
+   confirmation in place of the ordinary diplomacy buttons. */
+function isBreakingCeasefire(empireId) {
+  const confirm = state && state.ui ? state.ui.diploConfirm : null;
+  return !!confirm && confirm.kind === "break-ceasefire" && confirm.empireId === empireId;
+}
+
+function requestBreakCeasefire(empireId) {
+  const empire = getEmpire(empireId);
+  if (!empire || !canPlayDiplomacy()) return false;
+  if (!getPlayerCeasefire(empire)) return false;
+  if (hasNonAggressionPact(empire)) {
+    if (typeof toast === "function") toast("A non-aggression pact still binds the peace.");
+    return false;
+  }
+  if (!state.ui) return false;
+  state.ui.diploConfirm = { kind: "break-ceasefire", empireId: empire.id };
+  refreshDiplomacyView(empire.id);
+  return true;
+}
+
+function cancelBreakCeasefire() {
+  if (!state || !state.ui) return false;
+  if (!state.ui.diploConfirm) return false;
+  state.ui.diploConfirm = null;
+  refreshDiplomacyView();
+  return true;
+}
+
+function confirmBreakCeasefire(empireId) {
+  const empire = getEmpire(empireId);
+  if (!empire || !isBreakingCeasefire(empire.id)) return false;
+  return playerBreakCeasefire(empire.id);
+}
+
 /* ---------- commerce: the exchange table ---------- */
 
 /* The barter table is physical on both sides. The player and the power can
@@ -1698,14 +1978,16 @@ function formatExchangeValue(value) {
 
 /* ---------- the player's stockpile ---------- */
 
-/* Energy and minerals are per-sector ledgers; research and influence are the
-   empire stockpile. A standing agreement pays from the specific sectors its
+/* Energy and minerals are per-sector ledgers; influence is the empire
+   stockpile. Research is a per-turn flow and cannot be paid or held, so it
+   reads as zero here. A standing agreement pays from the specific sectors its
    route names, so these helpers are for pricing, offers and the legacy purse,
    not for settlement. getPlayerStock() still totals the empire for a
    readiness check at signing. */
 function getPlayerStock(resource) {
   if (!state) return 0;
-  if (resource === "research" || resource === "influence") {
+  if (resource === "research") return 0;
+  if (resource === "influence") {
     return Math.max(0, Math.floor(state.resources ? (state.resources[resource] || 0) : 0));
   }
   if (resource !== "energy" && resource !== "minerals") return 0;
@@ -1739,7 +2021,9 @@ function getSectorDrawOrder() {
 function spendPlayerStock(resource, amount) {
   const want = Math.max(0, Math.floor(amount || 0));
   if (!want || !state) return 0;
-  if (resource === "research" || resource === "influence") {
+  /* Research has no stock to spend; influence does. */
+  if (resource === "research") return 0;
+  if (resource === "influence") {
     const have = Math.max(0, Math.floor(state.resources[resource] || 0));
     const paid = Math.min(want, have);
     state.resources[resource] = have - paid;
@@ -1763,7 +2047,12 @@ function spendPlayerStock(resource, amount) {
 function grantPlayerStock(resource, amount) {
   const gain = Math.max(0, Math.floor(amount || 0));
   if (!gain || !state) return 0;
-  if (resource === "research" || resource === "influence") {
+  if (resource === "research") {
+    /* A receipt is still science: it is invested at once or lost. */
+    gainResearch(gain);
+    return gain;
+  }
+  if (resource === "influence") {
     state.resources[resource] = Math.max(0, Math.floor(state.resources[resource] || 0) + gain);
     return gain;
   }
@@ -3437,6 +3726,24 @@ function getEmpireSieges(empire) {
     const siege = getSystemSiege(system);
     if (!siege || siege.by !== empire.id) return;
     out.push({ system: system, siege: siege, info: getColonySiegeInfo(system) });
+  });
+  return out;
+}
+
+/* The other side of getEmpireSieges: colonies this power owns that somebody
+   is actually pressing right now. A siege record with no live besiegers is
+   decaying, not a threat, so it is left out. */
+function getEmpireColoniesUnderSiege(empire, besiegerId) {
+  const out = [];
+  if (!empire || !empire.id || !state || !Array.isArray(state.systems)) return out;
+  state.systems.forEach(function (system) {
+    if (getColonyOwnerId(system) !== empire.id) return;
+    const siege = getSystemSiege(system);
+    if (!siege) return;
+    const info = getColonySiegeInfo(system);
+    if (!info || !info.active || info.hulls <= 0) return;
+    if (besiegerId && info.besiegerId !== besiegerId) return;
+    out.push({ system: system, siege: siege, info: info });
   });
   return out;
 }

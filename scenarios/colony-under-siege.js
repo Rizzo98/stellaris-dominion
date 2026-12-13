@@ -4,7 +4,7 @@
   root.SCENARIO_SAVES["colony-under-siege"] = {
   "format": "stellar-dominion-save",
   "version": 8,
-  "savedAt": "2026-12-11T14:41:16.744Z",
+  "savedAt": "2026-12-13T16:31:01.038Z",
   "rules": {
     "version": 1,
     "config": {
@@ -486,6 +486,92 @@
           "outerRadius": 308,
           "radiusCurve": 0.6
         }
+      },
+      "minerals": {
+        "mineMinLevel": 2,
+        "depositsMin": 1,
+        "depositsMax": 2,
+        "furnaceBatchesPerLevel": 1,
+        "efficiencyStep": 0.05,
+        "types": [
+          {
+            "id": "iridium",
+            "name": "Iridium",
+            "emoji": "💠",
+            "kind": "raw",
+            "weight": 40,
+            "minEfficiency": 0.4,
+            "maxEfficiency": 0.75,
+            "description": "A dense catalytic metal, the most common deposit in charted space."
+          },
+          {
+            "id": "niobium",
+            "name": "Niobium",
+            "emoji": "🔩",
+            "kind": "raw",
+            "weight": 30,
+            "minEfficiency": 0.3,
+            "maxEfficiency": 0.6,
+            "description": "A tough alloying metal. Common, but rarely generous."
+          },
+          {
+            "id": "voidite",
+            "name": "Voidite",
+            "emoji": "🌑",
+            "kind": "raw",
+            "weight": 20,
+            "minEfficiency": 0.2,
+            "maxEfficiency": 0.45,
+            "description": "Dark ore that drinks light. Thin lodes are the norm."
+          },
+          {
+            "id": "exonite",
+            "name": "Exonite",
+            "emoji": "☄️",
+            "kind": "raw",
+            "weight": 10,
+            "minEfficiency": 0.15,
+            "maxEfficiency": 0.35,
+            "description": "Comet-forged crystal. The rarest deposit on any world."
+          },
+          {
+            "id": "lumite",
+            "name": "Lumite",
+            "emoji": "✨",
+            "kind": "crafted",
+            "recipe": {
+              "iridium": 2,
+              "niobium": 1
+            },
+            "output": 1,
+            "description": "A radiant alloy. One batch takes 2 Iridium and 1 Niobium."
+          },
+          {
+            "id": "voidium",
+            "name": "Voidium",
+            "emoji": "🌌",
+            "kind": "crafted",
+            "recipe": {
+              "niobium": 1,
+              "voidite": 1
+            },
+            "output": 1,
+            "description": "Metal folded around a pocket of nothing. 1 Niobium and 1 Voidite."
+          },
+          {
+            "id": "xenite",
+            "name": "Xenite",
+            "emoji": "🔮",
+            "kind": "crafted",
+            "recipe": {
+              "exonite": 1,
+              "voidite": 1,
+              "niobium": 1
+            },
+            "output": 1,
+            "description": "An alien lattice: 1 Exonite, 1 Voidite and 1 Niobium."
+          }
+        ]
       }
     },
     "events": {
@@ -840,6 +926,21 @@
           "workers": 4,
           "specialization": "engineer",
           "specialistBonus": 0.1
+        },
+        "furnace": {
+          "id": "furnace",
+          "name": "Furnace",
+          "emoji": "🔥",
+          "desc": "Refines the colony's minerals into crafted alloys. Pick one recipe; every batch eats its inputs.",
+          "cost": {
+            "minerals": 10
+          },
+          "buildTime": 3,
+          "facility": true,
+          "maxLevel": 4,
+          "energyUpkeep": 2,
+          "workers": 4,
+          "crafting": true
         },
         "lab": {
           "id": "lab",
@@ -1446,6 +1547,52 @@
           "buildingLevel": 4,
           "effect": "Unlocks Embassy level 4: 5 🏛 per building instead of 4 🏛.",
           "detail": "More attachés, more languages, more favours owed."
+        },
+        "furnaceTech1": {
+          "id": "furnaceTech1",
+          "name": "Refractory Lining I",
+          "emoji": "🔥",
+          "category": "building",
+          "group": "furnace",
+          "tier": 1,
+          "cost": 22,
+          "requiresTech": [],
+          "building": "furnace",
+          "buildingLevel": 2,
+          "effect": "Unlocks Furnace level 2 (Industrial): 2 batches per turn instead of 1 · 6 workers · needs 15 population.",
+          "detail": "Hotter bricks and a longer burn let one Furnace run more batches at once."
+        },
+        "furnaceTech2": {
+          "id": "furnaceTech2",
+          "name": "Refractory Lining II",
+          "emoji": "🔥",
+          "category": "building",
+          "group": "furnace",
+          "tier": 2,
+          "cost": 38,
+          "requiresTech": [
+            "furnaceTech1"
+          ],
+          "building": "furnace",
+          "buildingLevel": 3,
+          "effect": "Unlocks Furnace level 3 (Advanced): 3 batches per turn instead of 2 · 9 workers · needs 40 population.",
+          "detail": "Hotter bricks and a longer burn let one Furnace run more batches at once."
+        },
+        "furnaceTech3": {
+          "id": "furnaceTech3",
+          "name": "Refractory Lining III",
+          "emoji": "🔥",
+          "category": "building",
+          "group": "furnace",
+          "tier": 3,
+          "cost": 58,
+          "requiresTech": [
+            "furnaceTech2"
+          ],
+          "building": "furnace",
+          "buildingLevel": 4,
+          "effect": "Unlocks Furnace level 4 (Megastructural): 4 batches per turn instead of 3 · 14 workers · needs 100 population.",
+          "detail": "Hotter bricks and a longer burn let one Furnace run more batches at once."
         },
         "destroyerHull": {
           "id": "destroyerHull",
@@ -2074,7 +2221,7 @@
     }
   },
   "state": {
-    "runId": 2,
+    "runId": 3,
     "phase": "actions",
     "turn": 7,
     "ethic": "militarist",
@@ -4317,6 +4464,10 @@
         "blurb": "The cradle world. Its temperate belt and old mines keep the capital alive.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.7,
+          "niobium": 0.55
+        },
         "colonized": true,
         "foundedTurn": 1,
         "population": 3,
@@ -4493,6 +4644,9 @@
         "blurb": "A temperate world with a breathable atmosphere and shallow seas.",
         "planetSize": "large",
         "bonusSlots": 2,
+        "mineralProfile": {
+          "iridium": 0.55
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -4541,6 +4695,9 @@
         "blurb": "The dunes hide glass plains from a war nobody remembers.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.35
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -4584,6 +4741,10 @@
         "blurb": "The dunes hide glass plains from a war nobody remembers.",
         "planetSize": "large",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "exonite": 0.2,
+          "niobium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -4631,6 +4792,10 @@
         "blurb": "Its bands shift every season; its moons are the real prize.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.35,
+          "iridium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -4674,6 +4839,9 @@
         "blurb": "Its biosphere is young, noisy and unusually cooperative.",
         "planetSize": "small",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "niobium": 0.35
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -4718,6 +4886,10 @@
         "blurb": "Something ancient sleeps under the regolith. The survey team is excited.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.35,
+          "iridium": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -4761,6 +4933,9 @@
         "blurb": "The canopy is older than most civilisations and twice as stubborn.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.55
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -4804,6 +4979,9 @@
         "blurb": "Its biosphere is young, noisy and unusually cooperative.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "exonite": 0.2
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -4848,6 +5026,9 @@
         "blurb": "Dry, bright and rich in rare minerals beneath the dust.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.7
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -4894,6 +5075,9 @@
         "blurb": "Dense forests, fast rivers, and a biosphere that has never met a mower.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.35
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -4940,6 +5124,9 @@
         "blurb": "A volcanic world with a thin, mineral-rich crust and very little patience.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.45
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -4986,6 +5173,10 @@
         "blurb": "A world of unbroken ocean, broken only by storm belts.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.6,
+          "voidite": 0.2
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5030,6 +5221,10 @@
         "blurb": "A temperate world with a breathable atmosphere and shallow seas.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "exonite": 0.15,
+          "iridium": 0.65
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5076,6 +5271,10 @@
         "blurb": "Its biosphere is young, noisy and unusually cooperative.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.3,
+          "iridium": 0.45
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5120,6 +5319,10 @@
         "blurb": "Tidal flexing keeps the surface molten and the mines honest.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.6,
+          "voidite": 0.35
+        },
         "owner": "emp-1",
         "rivalSinceTurn": 1,
         "rivalCapital": true,
@@ -5167,6 +5370,9 @@
         "blurb": "A world of unbroken ocean, broken only by storm belts.",
         "planetSize": "medium",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "niobium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5212,6 +5418,9 @@
         "blurb": "A volcanic world with a thin, mineral-rich crust and very little patience.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.45
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5256,6 +5465,10 @@
         "blurb": "A temperate world with a breathable atmosphere and shallow seas.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.6,
+          "voidite": 0.25
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5302,6 +5515,9 @@
         "blurb": "Its biosphere is young, noisy and unusually cooperative.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5348,6 +5564,9 @@
         "blurb": "A temperate world with a breathable atmosphere and shallow seas.",
         "planetSize": "large",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "iridium": 0.55
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5395,6 +5614,9 @@
         "blurb": "Tidal flexing keeps the surface molten and the mines honest.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "exonite": 0.3
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5439,6 +5661,9 @@
         "blurb": "Its bands shift every season; its moons are the real prize.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.25
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5482,6 +5707,10 @@
         "blurb": "The dunes hide glass plains from a war nobody remembers.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.35,
+          "niobium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5525,6 +5754,10 @@
         "blurb": "A volcanic world with a thin, mineral-rich crust and very little patience.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.4,
+          "niobium": 0.35
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5568,6 +5801,10 @@
         "blurb": "A volcanic world with a thin, mineral-rich crust and very little patience.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.3,
+          "niobium": 0.55
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5612,6 +5849,9 @@
         "blurb": "A ringed gas giant hiding a chain of mineral-rich moons in its shadow.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.7
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5656,6 +5896,10 @@
         "blurb": "Dense forests, fast rivers, and a biosphere that has never met a mower.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.45,
+          "iridium": 0.75
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5700,6 +5944,9 @@
         "blurb": "The dunes hide glass plains from a war nobody remembers.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.55
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5746,6 +5993,10 @@
         "blurb": "A temperate world with a breathable atmosphere and shallow seas.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.55,
+          "iridium": 0.55
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5790,6 +6041,9 @@
         "blurb": "A cold world of glacial plateaus and geothermal seams.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.55
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5834,6 +6088,10 @@
         "blurb": "Its biosphere is young, noisy and unusually cooperative.",
         "planetSize": "small",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "niobium": 0.4,
+          "iridium": 0.75
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5878,6 +6136,9 @@
         "blurb": "The dunes hide glass plains from a war nobody remembers.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.3
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5924,6 +6185,9 @@
         "blurb": "Its biosphere is young, noisy and unusually cooperative.",
         "planetSize": "large",
         "bonusSlots": 2,
+        "mineralProfile": {
+          "iridium": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -5972,6 +6236,10 @@
         "blurb": "Dense forests, fast rivers, and a biosphere that has never met a mower.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.4,
+          "iridium": 0.6
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6015,6 +6283,9 @@
         "blurb": "Dry, bright and rich in rare minerals beneath the dust.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.55
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6061,6 +6332,9 @@
         "blurb": "A temperate world with a breathable atmosphere and shallow seas.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "exonite": 0.35
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6105,6 +6379,10 @@
         "blurb": "A ringed gas giant hiding a chain of mineral-rich moons in its shadow.",
         "planetSize": "medium",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "iridium": 0.7,
+          "voidite": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6150,6 +6428,9 @@
         "blurb": "A volcanic world with a thin, mineral-rich crust and very little patience.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.65
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6194,6 +6475,10 @@
         "blurb": "Tidal flexing keeps the surface molten and the mines honest.",
         "planetSize": "medium",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "niobium": 0.4,
+          "exonite": 0.25
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6239,6 +6524,10 @@
         "blurb": "Warm currents circle the globe beneath permanent cloud cover.",
         "planetSize": "medium",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "voidite": 0.2,
+          "iridium": 0.7
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6284,6 +6573,10 @@
         "blurb": "Warm currents circle the globe beneath permanent cloud cover.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.6,
+          "niobium": 0.45
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6328,6 +6621,10 @@
         "blurb": "Something ancient sleeps under the regolith. The survey team is excited.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.75,
+          "niobium": 0.45
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6372,6 +6669,9 @@
         "blurb": "The canopy is older than most civilisations and twice as stubborn.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.65
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6416,6 +6716,10 @@
         "blurb": "The dunes hide glass plains from a war nobody remembers.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.4,
+          "iridium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6460,6 +6764,10 @@
         "blurb": "A world of unbroken ocean, broken only by storm belts.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.5,
+          "niobium": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6503,6 +6811,9 @@
         "blurb": "The canopy is older than most civilisations and twice as stubborn.",
         "planetSize": "medium",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "iridium": 0.75
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6548,6 +6859,10 @@
         "blurb": "A volcanic world with a thin, mineral-rich crust and very little patience.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.55,
+          "voidite": 0.35
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6592,6 +6907,10 @@
         "blurb": "The canopy is older than most civilisations and twice as stubborn.",
         "planetSize": "large",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "exonite": 0.25,
+          "iridium": 0.6
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6639,6 +6958,9 @@
         "blurb": "A cold world of glacial plateaus and geothermal seams.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6683,6 +7005,10 @@
         "blurb": "A ringed gas giant hiding a chain of mineral-rich moons in its shadow.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.7,
+          "niobium": 0.55
+        },
         "owner": "emp-2",
         "rivalSinceTurn": 1,
         "rivalCapital": true,
@@ -6730,6 +7056,10 @@
         "blurb": "Its bands shift every season; its moons are the real prize.",
         "planetSize": "large",
         "bonusSlots": 2,
+        "mineralProfile": {
+          "voidite": 0.35,
+          "exonite": 0.15
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6778,6 +7108,10 @@
         "blurb": "The canopy is older than most civilisations and twice as stubborn.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.4,
+          "iridium": 0.65
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6821,6 +7155,9 @@
         "blurb": "A volcanic world with a thin, mineral-rich crust and very little patience.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.3
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6865,6 +7202,9 @@
         "blurb": "Its biosphere is young, noisy and unusually cooperative.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6911,6 +7251,9 @@
         "blurb": "Its bands shift every season; its moons are the real prize.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.35
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6954,6 +7297,9 @@
         "blurb": "A volcanic world with a thin, mineral-rich crust and very little patience.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -6998,6 +7344,10 @@
         "blurb": "A ringed gas giant hiding a chain of mineral-rich moons in its shadow.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "exonite": 0.3,
+          "niobium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7044,6 +7394,9 @@
         "blurb": "Warm currents circle the globe beneath permanent cloud cover.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.35
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7088,6 +7441,9 @@
         "blurb": "Something ancient sleeps under the regolith. The survey team is excited.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.45
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7134,6 +7490,9 @@
         "blurb": "Its bands shift every season; its moons are the real prize.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7178,6 +7537,9 @@
         "blurb": "Dense forests, fast rivers, and a biosphere that has never met a mower.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.6
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7224,6 +7586,9 @@
         "blurb": "A volcanic world with a thin, mineral-rich crust and very little patience.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.55
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7268,6 +7633,10 @@
         "blurb": "A world of unbroken ocean, broken only by storm belts.",
         "planetSize": "medium",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "voidite": 0.45,
+          "iridium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7313,6 +7682,9 @@
         "blurb": "Its thin air is clean, its ore is deep, and its winters are absolute.",
         "planetSize": "medium",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "niobium": 0.45
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7358,6 +7730,9 @@
         "blurb": "A world of unbroken ocean, broken only by storm belts.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7401,6 +7776,9 @@
         "blurb": "A temperate world with a breathable atmosphere and shallow seas.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7447,6 +7825,10 @@
         "blurb": "A ringed gas giant hiding a chain of mineral-rich moons in its shadow.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.6,
+          "exonite": 0.25
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7491,6 +7873,10 @@
         "blurb": "A ringed gas giant hiding a chain of mineral-rich moons in its shadow.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.2,
+          "iridium": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7535,6 +7921,9 @@
         "blurb": "A cold world of glacial plateaus and geothermal seams.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7578,6 +7967,9 @@
         "blurb": "The dunes hide glass plains from a war nobody remembers.",
         "planetSize": "medium",
         "bonusSlots": 2,
+        "mineralProfile": {
+          "iridium": 0.75
+        },
         "owner": "emp-3",
         "rivalSinceTurn": 1,
         "rivalCapital": true,
@@ -7627,6 +8019,10 @@
         "blurb": "The canopy is older than most civilisations and twice as stubborn.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.2,
+          "iridium": 0.7
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7670,6 +8066,10 @@
         "blurb": "The dunes hide glass plains from a war nobody remembers.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.5,
+          "exonite": 0.3
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7713,6 +8113,10 @@
         "blurb": "A volcanic world with a thin, mineral-rich crust and very little patience.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.55,
+          "iridium": 0.6
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7756,6 +8160,9 @@
         "blurb": "Dry, bright and rich in rare minerals beneath the dust.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.2
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7800,6 +8207,9 @@
         "blurb": "A volcanic world with a thin, mineral-rich crust and very little patience.",
         "planetSize": "small",
         "bonusSlots": 2,
+        "mineralProfile": {
+          "niobium": 0.45
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7845,6 +8255,10 @@
         "blurb": "Its bands shift every season; its moons are the real prize.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.7,
+          "niobium": 0.45
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7888,6 +8302,10 @@
         "blurb": "A cold world of glacial plateaus and geothermal seams.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.75,
+          "voidite": 0.35
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7932,6 +8350,10 @@
         "blurb": "Dense forests, fast rivers, and a biosphere that has never met a mower.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.2,
+          "iridium": 0.75
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -7976,6 +8398,9 @@
         "blurb": "Dry, bright and rich in rare minerals beneath the dust.",
         "planetSize": "small",
         "bonusSlots": 2,
+        "mineralProfile": {
+          "voidite": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8021,6 +8446,10 @@
         "blurb": "The dunes hide glass plains from a war nobody remembers.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.45,
+          "exonite": 0.2
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8065,6 +8494,10 @@
         "blurb": "Its thin air is clean, its ore is deep, and its winters are absolute.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.45,
+          "exonite": 0.2
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8109,6 +8542,9 @@
         "blurb": "Warm currents circle the globe beneath permanent cloud cover.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.45
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8155,6 +8591,9 @@
         "blurb": "Dry, bright and rich in rare minerals beneath the dust.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.7
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8201,6 +8640,10 @@
         "blurb": "Its bands shift every season; its moons are the real prize.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "exonite": 0.35,
+          "voidite": 0.3
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8245,6 +8688,9 @@
         "blurb": "Its biosphere is young, noisy and unusually cooperative.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.6
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8291,6 +8737,9 @@
         "blurb": "A temperate world with a breathable atmosphere and shallow seas.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8337,6 +8786,9 @@
         "blurb": "Warm currents circle the globe beneath permanent cloud cover.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.55
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8381,6 +8833,10 @@
         "blurb": "Dense forests, fast rivers, and a biosphere that has never met a mower.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.55,
+          "iridium": 0.7
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8425,6 +8881,10 @@
         "blurb": "A ringed gas giant hiding a chain of mineral-rich moons in its shadow.",
         "planetSize": "small",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "voidite": 0.45,
+          "exonite": 0.35
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8469,6 +8929,9 @@
         "blurb": "A dead civilisation's orbital debris still hums with power.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8513,6 +8976,9 @@
         "blurb": "A world of unbroken ocean, broken only by storm belts.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8557,6 +9023,9 @@
         "blurb": "A world of unbroken ocean, broken only by storm belts.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.7
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8600,6 +9069,10 @@
         "blurb": "The dunes hide glass plains from a war nobody remembers.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.45,
+          "niobium": 0.3
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8644,6 +9117,10 @@
         "blurb": "Its biosphere is young, noisy and unusually cooperative.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.55,
+          "exonite": 0.2
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8690,6 +9167,10 @@
         "blurb": "A cold world of glacial plateaus and geothermal seams.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.7,
+          "exonite": 0.35
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8733,6 +9214,10 @@
         "blurb": "A cold world of glacial plateaus and geothermal seams.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "exonite": 0.2,
+          "iridium": 0.7
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8776,6 +9261,10 @@
         "blurb": "Warm currents circle the globe beneath permanent cloud cover.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.4,
+          "niobium": 0.55
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8819,6 +9308,10 @@
         "blurb": "A dead civilisation's orbital debris still hums with power.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.4,
+          "iridium": 0.45
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8863,6 +9356,10 @@
         "blurb": "Its thin air is clean, its ore is deep, and its winters are absolute.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.35,
+          "iridium": 0.7
+        },
         "owner": "emp-6",
         "rivalSinceTurn": 1,
         "rivalCapital": true,
@@ -8910,6 +9407,10 @@
         "blurb": "Its bands shift every season; its moons are the real prize.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.4,
+          "voidite": 0.25
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8956,6 +9457,9 @@
         "blurb": "Its bands shift every season; its moons are the real prize.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -8999,6 +9503,9 @@
         "blurb": "Its thin air is clean, its ore is deep, and its winters are absolute.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9043,6 +9550,9 @@
         "blurb": "A cold world of glacial plateaus and geothermal seams.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9089,6 +9599,9 @@
         "blurb": "The dunes hide glass plains from a war nobody remembers.",
         "planetSize": "large",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "iridium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9136,6 +9649,9 @@
         "blurb": "Dry, bright and rich in rare minerals beneath the dust.",
         "planetSize": "large",
         "bonusSlots": 2,
+        "mineralProfile": {
+          "iridium": 0.55
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9184,6 +9700,10 @@
         "blurb": "Its biosphere is young, noisy and unusually cooperative.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.4,
+          "exonite": 0.25
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9227,6 +9747,10 @@
         "blurb": "Dense forests, fast rivers, and a biosphere that has never met a mower.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.3,
+          "iridium": 0.55
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9271,6 +9795,9 @@
         "blurb": "A world of unbroken ocean, broken only by storm belts.",
         "planetSize": "medium",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "iridium": 0.6
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9316,6 +9843,10 @@
         "blurb": "Dry, bright and rich in rare minerals beneath the dust.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.3,
+          "iridium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9360,6 +9891,10 @@
         "blurb": "Its biosphere is young, noisy and unusually cooperative.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.35,
+          "iridium": 0.5
+        },
         "owner": "emp-7",
         "rivalSinceTurn": 1,
         "rivalCapital": true,
@@ -9409,6 +9944,9 @@
         "blurb": "The dunes hide glass plains from a war nobody remembers.",
         "planetSize": "medium",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "iridium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9454,6 +9992,10 @@
         "blurb": "Dense forests, fast rivers, and a biosphere that has never met a mower.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.5,
+          "iridium": 0.65
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9498,6 +10040,10 @@
         "blurb": "The dunes hide glass plains from a war nobody remembers.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.55,
+          "niobium": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9541,6 +10087,10 @@
         "blurb": "Something ancient sleeps under the regolith. The survey team is excited.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.6,
+          "niobium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9587,6 +10137,10 @@
         "blurb": "A volcanic world with a thin, mineral-rich crust and very little patience.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.35,
+          "exonite": 0.25
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9631,6 +10185,10 @@
         "blurb": "A temperate world with a breathable atmosphere and shallow seas.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.45,
+          "exonite": 0.2
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9677,6 +10235,9 @@
         "blurb": "Dense forests, fast rivers, and a biosphere that has never met a mower.",
         "planetSize": "medium",
         "bonusSlots": 2,
+        "mineralProfile": {
+          "voidite": 0.45
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9723,6 +10284,9 @@
         "blurb": "Its thin air is clean, its ore is deep, and its winters are absolute.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.25
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9766,6 +10330,9 @@
         "blurb": "A volcanic world with a thin, mineral-rich crust and very little patience.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.55
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9809,6 +10376,9 @@
         "blurb": "Its biosphere is young, noisy and unusually cooperative.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.5
+        },
         "owner": "emp-4",
         "rivalSinceTurn": 1,
         "rivalCapital": true,
@@ -9856,6 +10426,10 @@
         "blurb": "A ringed gas giant hiding a chain of mineral-rich moons in its shadow.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.75,
+          "niobium": 0.35
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9899,6 +10473,10 @@
         "blurb": "Its bands shift every season; its moons are the real prize.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.3,
+          "niobium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9942,6 +10520,9 @@
         "blurb": "A world of unbroken ocean, broken only by storm belts.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -9986,6 +10567,9 @@
         "blurb": "Tidal flexing keeps the surface molten and the mines honest.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.3
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10032,6 +10616,9 @@
         "blurb": "Dry, bright and rich in rare minerals beneath the dust.",
         "planetSize": "medium",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "iridium": 0.7
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10077,6 +10664,9 @@
         "blurb": "A world of unbroken ocean, broken only by storm belts.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.45
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10123,6 +10713,10 @@
         "blurb": "Dry, bright and rich in rare minerals beneath the dust.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.4,
+          "iridium": 0.75
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10169,6 +10763,10 @@
         "blurb": "Dense forests, fast rivers, and a biosphere that has never met a mower.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.6,
+          "exonite": 0.25
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10212,6 +10810,10 @@
         "blurb": "The canopy is older than most civilisations and twice as stubborn.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.6,
+          "niobium": 0.3
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10255,6 +10857,10 @@
         "blurb": "Its thin air is clean, its ore is deep, and its winters are absolute.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.65,
+          "voidite": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10301,6 +10907,10 @@
         "blurb": "The dunes hide glass plains from a war nobody remembers.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.6,
+          "iridium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10344,6 +10954,9 @@
         "blurb": "A temperate world with a breathable atmosphere and shallow seas.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.35
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10388,6 +11001,10 @@
         "blurb": "A temperate world with a breathable atmosphere and shallow seas.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.35,
+          "iridium": 0.7
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10434,6 +11051,9 @@
         "blurb": "Its biosphere is young, noisy and unusually cooperative.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.6
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10477,6 +11097,9 @@
         "blurb": "Warm currents circle the globe beneath permanent cloud cover.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "exonite": 0.3
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10521,6 +11144,9 @@
         "blurb": "Dense forests, fast rivers, and a biosphere that has never met a mower.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.35
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10564,6 +11190,9 @@
         "blurb": "A dead civilisation's orbital debris still hums with power.",
         "planetSize": "small",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.4
+        },
         "owner": "emp-5",
         "rivalSinceTurn": 1,
         "rivalCapital": true,
@@ -10610,6 +11239,9 @@
         "blurb": "Its biosphere is young, noisy and unusually cooperative.",
         "planetSize": "medium",
         "bonusSlots": 2,
+        "mineralProfile": {
+          "niobium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10656,6 +11288,9 @@
         "blurb": "A cold world of glacial plateaus and geothermal seams.",
         "planetSize": "medium",
         "bonusSlots": 2,
+        "mineralProfile": {
+          "niobium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10702,6 +11337,9 @@
         "blurb": "A world of unbroken ocean, broken only by storm belts.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.7
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10748,6 +11386,10 @@
         "blurb": "Its biosphere is young, noisy and unusually cooperative.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.6,
+          "niobium": 0.35
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10792,6 +11434,10 @@
         "blurb": "A temperate world with a breathable atmosphere and shallow seas.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.3,
+          "iridium": 0.5
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10838,6 +11484,10 @@
         "blurb": "Dry, bright and rich in rare minerals beneath the dust.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.35,
+          "niobium": 0.45
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10882,6 +11532,9 @@
         "blurb": "Warm currents circle the globe beneath permanent cloud cover.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "niobium": 0.6
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10926,6 +11579,9 @@
         "blurb": "Dense forests, fast rivers, and a biosphere that has never met a mower.",
         "planetSize": "large",
         "bonusSlots": 1,
+        "mineralProfile": {
+          "voidite": 0.4
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -10973,6 +11629,10 @@
         "blurb": "The canopy is older than most civilisations and twice as stubborn.",
         "planetSize": "large",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "voidite": 0.45,
+          "exonite": 0.35
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -11019,6 +11679,10 @@
         "blurb": "Tidal flexing keeps the surface molten and the mines honest.",
         "planetSize": "medium",
         "bonusSlots": 0,
+        "mineralProfile": {
+          "iridium": 0.5,
+          "voidite": 0.3
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -11063,6 +11727,9 @@
         "blurb": "A cold world of glacial plateaus and geothermal seams.",
         "planetSize": "medium",
         "bonusSlots": 2,
+        "mineralProfile": {
+          "voidite": 0.25
+        },
         "colonized": false,
         "foundedTurn": null,
         "population": 0,
@@ -11586,6 +12253,9 @@
         "embassyTech1": 0,
         "embassyTech2": 0,
         "embassyTech3": 0,
+        "furnaceTech1": 0,
+        "furnaceTech2": 0,
+        "furnaceTech3": 0,
         "corvettePower1": 0,
         "corvetteHull1": 0,
         "corvetteSpeed1": 0,

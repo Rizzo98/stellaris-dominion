@@ -6,10 +6,10 @@
 
        node tests/economy-harness.js
 
-   It covers the local energy/mineral stockpiles, empire-wide research and
-   influence, sector upkeep, local construction costs, the trading center
-   gate requirement and reach, per-turn transfers, trade upkeep and the
-   turn pipeline that applies all of it.
+   It covers the local energy/mineral stockpiles, the empire-wide research
+   flow and influence stockpile, sector upkeep, local construction costs, the
+   trading center gate requirement and reach, per-turn transfers, trade
+   upkeep and the turn pipeline that applies all of it.
    ============================================================ */
 
 const fs = require("fs");
@@ -261,7 +261,7 @@ function testStartingLedgers() {
   const other = run("state.galaxy.sectors.find(s => !s.home)");
   eq(other.economy.energy, 0, "every other sector starts with no energy");
   eq(other.economy.minerals, 0, "every other sector starts with no minerals");
-  eq(run("state.resources.research"), 0, "research starts in the empire stockpile");
+  eq(run("state.resources.research"), 0, "research starts with no stockpile");
   eq(run("state.resources.influence"), 5, "influence starts in the empire stockpile");
   eq(run("state.resources.energy"), undefined, "energy no longer lives in the empire stockpile");
   eq(run("state.resources.minerals"), undefined, "minerals no longer live in the empire stockpile");
@@ -271,7 +271,8 @@ function testStartingLedgers() {
     "the topbar snapshot reads the current sector's energy");
   eq(display.minerals, run("CONFIG.startingResources.minerals"),
     "the topbar snapshot reads the current sector's minerals");
-  eq(display.research, 0, "the topbar snapshot reads the global research");
+  eq(display.research, 0, "the topbar snapshot starts with no research progress");
+  eq(display.researchCost, 0, "and no active project cost");
   eq(display.influence, 5, "the topbar snapshot reads the global influence");
 
   const homeSystem = run("state.systems.find(function (system) { return system.home; })");
@@ -512,7 +513,7 @@ function testTurnPipeline() {
     "the third sector pays its own 2 energy upkeep from its own stock");
   eq(run("getSectorStock(" + JSON.stringify(ids.bId) + ", 'minerals')"), 10,
     "the third sector's minerals are untouched");
-  eq(run("state.resources.research"), 6, "research from every sector lands in the shared stockpile");
+  eq(run("state.resources.research"), 0, "an idle turn loses its science instead of pooling it");
   eq(run("state.resources.influence"), 6, "influence lands in the shared stockpile");
   near(run("state.stability"), 49, 1e-9,
     "the unfunded fixture colonies pull stability from 70 toward their 0% happiness");
@@ -593,8 +594,18 @@ function testSectorEffects() {
   eq(run("getSectorStock(" + JSON.stringify(neighbor) + ", 'energy')"), 4, "event energy lands in the target sector");
   eq(run("getSectorStock(" + JSON.stringify(neighbor) + ", 'minerals')"), 6, "event minerals land in the target sector");
   eq(run("getSectorStock('sec-core', 'minerals')"), 0, "the current sector is not credited when a sector is given");
-  eq(run("state.resources.research"), 3, "event research is empire-wide");
+  eq(run("state.resources.research"), 0, "event research is not banked while nothing is active");
+  eq(run("state.tech.progress['mineTech1']"), 0, "the idle research reward reaches no project");
   eq(run("state.resources.influence"), 7, "event influence is empire-wide");
+
+  run("startResearch('mineTech1')");
+  run("applyEffects({ research: 3 }, " + JSON.stringify(neighbor) + ")");
+  eq(run("state.tech.progress['mineTech1']"), 3, "event research is invested while a project runs");
+  eq(run("state.resources.research"), 0, "invested research leaves no stock behind");
+  const activeDisplay = run("getDisplayResources()");
+  eq(activeDisplay.research, 3, "the topbar snapshot reads the active project's progress");
+  eq(activeDisplay.researchCost, run("TECHS.mineTech1.cost"),
+    "and carries the cost for the progress/cost readout");
 
   run("applyEffects({ energy: 2, minerals: 1 })");
   eq(run("getSectorStock('sec-core', 'energy')"), 2, "an event without a sector credits the current sector");

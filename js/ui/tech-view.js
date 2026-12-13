@@ -41,10 +41,7 @@ function countCompletedTechs(ids) {
 function getResearchProgressInfo(id) {
   const tech = TECHS[id];
   if (!tech) return null;
-  const stored = state.tech.progress && typeof state.tech.progress[id] === "number"
-    ? state.tech.progress[id]
-    : 0;
-  const progress = clamp(stored, 0, tech.cost);
+  const progress = getTechProgressPoints(id);
   return {
     tech: tech,
     progress: progress,
@@ -53,19 +50,16 @@ function getResearchProgressInfo(id) {
   };
 }
 
-/* A rough end-turn countdown for the banner and queue sheet. The banked
-   stockpile is spent before the next income arrives, so it is discounted from
-   the remaining points first; the rest is divided by the current science rate.
-   A stockpile that covers the project reads as ready next turn. */
+/* A rough end-turn countdown for the banner and queue sheet. Science is never
+   banked, so the remaining points are divided by the current science rate. A
+   project within one turn's income reads as ready next turn. */
 function getResearchEtaText(id, income) {
   const info = getResearchProgressInfo(id);
   if (!info) return "";
   if (info.remaining <= 0) return "READY TO COMPLETE";
-  const banked = Math.max(0, state.resources.research || 0);
-  const remaining = Math.max(0, info.remaining - banked);
-  if (remaining <= 0) return "READY NEXT TURN";
   if (!(income > 0)) return "NO SCIENCE INCOME";
-  const turns = Math.max(1, Math.ceil(remaining / income));
+  if (info.remaining <= income) return "READY NEXT TURN";
+  const turns = Math.ceil(info.remaining / income);
   return "~" + turns + (turns === 1 ? " TURN LEFT" : " TURNS LEFT");
 }
 
@@ -170,7 +164,7 @@ function techCardHTML(id) {
     cards.push('<span class="tech-lock-reason text-good">Researched</span>');
     cards.push('<button class="tech-button done" disabled>COMPLETE</button>');
   } else if (active) {
-    cards.push('<span class="tech-lock-reason">Points auto-invested</span>');
+    cards.push('<span class="tech-lock-reason">Spent as produced</span>');
     cards.push('<button class="tech-button active" disabled>RESEARCHING</button>');
   } else if (queued) {
     cards.push('<span class="tech-lock-reason' + (lockReason ? "" : " text-cyan") + '">' +
@@ -237,16 +231,19 @@ function renderTechView() {
   const categoryId = getActiveTechCategory();
   const category = TECH_CATEGORIES.find(function (entry) { return entry.id === categoryId; });
   const queueCount = getResearchQueue().length;
+  const activeInfo = activeTech ? getResearchProgressInfo(activeTech.id) : null;
   const banner = [];
 
   banner.push(
     '<div class="banner-top">' +
-      '<span class="banner-label">RESEARCH STOCKPILE</span>' +
-      '<span class="banner-value">🔬 ' + state.resources.research + " · " + formatSigned(econ.income.research) + "/TURN</span>" +
+      '<span class="banner-label">RESEARCH FLOW</span>' +
+      '<span class="banner-value">' + (activeTech
+        ? "🔬 " + activeInfo.progress + "/" + activeTech.cost + " · " + formatSigned(econ.income.research) + "/TURN"
+        : "🔬 " + formatSigned(econ.income.research) + "/TURN · IDLE") + "</span>" +
     "</div>"
   );
   if (activeTech) {
-    const info = getResearchProgressInfo(activeTech.id);
+    const info = activeInfo;
     const upkeep = getTechEnergyUpkeep(activeTech.id);
     banner.push('<div class="active-line">ACTIVE · ' + activeTech.name +
       '<span class="tech-upkeep">⚡ ' + upkeep + " / TURN</span></div>");
@@ -273,14 +270,13 @@ function renderTechView() {
       ? " It sits under " + activeCategory.label + "."
       : "";
     banner.push(
-      '<div class="banner-note">' + info.progress + " / " + activeTech.cost +
-      " points invested. This project draws " + upkeep + " energy upkeep from the capital sector each turn until it completes. New research flows here automatically; when it finishes, the first ready queued project starts on the same turn." +
+      '<div class="banner-note">Spent as produced; idle science is lost.' +
       elsewhere + "</div>"
     );
   } else {
     banner.push('<div class="active-line">NO ACTIVE PROJECT</div>');
     banner.push(researchQueueButtonHTML());
-    banner.push('<div class="banner-note">Research is banked until you start a project. Click a ready technology to start it, or queue it for later; starting has no action cost, but an active project adds an energy upkeep on the capital sector each turn.' +
+    banner.push('<div class="banner-note">This turn\'s science is lost. Start or queue a technology to spend it.' +
       (queueCount ? " The queue is waiting for a prerequisite to unlock." : "") + "</div>");
   }
   els.researchBanner.innerHTML = banner.join("");

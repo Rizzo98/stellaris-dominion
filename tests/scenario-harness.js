@@ -2,8 +2,10 @@
 /* ============================================================
    SCENARIO HARNESS — the committed home-page fixtures
    The app has no build step, so this harness loads the same classic scripts
-   in a Node VM. It validates the manifest, the generated save files, both
-   siege cards, the turn-by-turn ticks and the loader's focus hand-off.
+   in a Node VM. It validates the manifest, the six generated save files, the
+   three siege fixtures (the defended assault's opening battle and its hopeless
+   ceasefire branch), the three treaty sequences (pact and research expiry, the
+   chart funding turn and purchase) and the loader's focus hand-off.
 
        node tests/scenario-harness.js
    ============================================================ */
@@ -49,6 +51,9 @@ const files = [
   "js/core/scenarios.js",
   "js/ui/planet-screen.js",
   "js/ui/start-screen.js",
+  "js/game/planet-nav.js",
+  "js/game/actions.js",
+  "js/game/turn.js",
   "js/game/scenario-actions.js"
 ];
 
@@ -112,7 +117,13 @@ function createContext() {
   files.forEach(function (file) {
     vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context, { filename: file });
   });
-  ["scenarios/index.js", "scenarios/siege-enemy-colony.js", "scenarios/colony-under-siege.js"].forEach(function (file) {
+  ["scenarios/index.js",
+    "scenarios/siege-enemy-colony.js",
+    "scenarios/siege-defended-colony.js",
+    "scenarios/colony-under-siege.js",
+    "scenarios/non-aggression-pact.js",
+    "scenarios/research-agreement.js",
+    "scenarios/star-charts.js"].forEach(function (file) {
     vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context, { filename: file });
   });
   return context;
@@ -141,21 +152,51 @@ function systemAt(id) {
 
 function testManifest() {
   const entries = run("getScenarioEntries()");
-  eq(entries.length, 2, "the manifest publishes two scenarios");
-  eq(entries[0].name, "Siege an enemy colony", "the assault scenario keeps its requested name");
-  eq(entries[1].name, "A colony is sieged", "the defence scenario keeps its requested name");
-  eq(entries[0].id, "siege-enemy-colony", "the assault file id is stable");
-  eq(entries[1].id, "colony-under-siege", "the defence file id is stable");
-  eq(entries[0].tag, "ASSAULT", "the assault row is tagged");
-  eq(entries[1].tag, "DEFENCE", "the defence row is tagged");
-  eq(entries[0].turn, 7, "the assault row names the turn");
-  eq(entries[1].turn, 7, "the defence row names the turn");
+  eq(entries.length, 6, "the manifest publishes six scenarios");
+  const names = [
+    "Siege an enemy colony",
+    "Break the orbital guard",
+    "A colony is sieged",
+    "The pact runs out",
+    "The labs go quiet",
+    "One turn from the charts"
+  ];
+  const ids = [
+    "siege-enemy-colony",
+    "siege-defended-colony",
+    "colony-under-siege",
+    "non-aggression-pact",
+    "research-agreement",
+    "star-charts"
+  ];
+  const tags = ["ASSAULT", "ASSAULT", "DEFENCE", "PACT", "SCIENCE", "CHARTS"];
+  const turns = [7, 7, 7, 19, 19, 19];
+  const focuses = ["sec-r1-3-s1", "sec-r1-3-s1", "sec-core-home", "sec-core-home", "sec-core-home", "sec-core-home"];
+  entries.forEach(function (entry, index) {
+    eq(entry.name, names[index], "scenario " + index + " keeps its name");
+    eq(entry.id, ids[index], "scenario " + index + " keeps its id");
+    eq(entry.tag, tags[index], "scenario " + index + " keeps its tag");
+    eq(entry.turn, turns[index], "scenario " + index + " names the turn");
+    eq(entry.focus, focuses[index], "scenario " + index + " names its focus colony");
+    eq(entry.file, ids[index] + ".js", "scenario " + index + " is a sibling script");
+    eq(entry.summary, saveFor(ids[index]).scenario.summary, "scenario " + index + " summary comes from its save");
+  });
   ok(entries[0].summary.indexOf("Deneb") !== -1, "the assault summary names the world");
-  ok(entries[1].summary.indexOf("Solara") !== -1, "the defence summary names the world");
   ok(entries[0].summary.indexOf("2 turns") !== -1, "the assault summary counts down");
-  ok(entries[1].summary.indexOf("2 turns") !== -1, "the defence summary counts down");
-  eq(entries[0].file, "siege-enemy-colony.js", "the assault file is a sibling script");
-  eq(entries[1].file, "colony-under-siege.js", "the defence file is a sibling script");
+  const guarded = entryFor("siege-defended-colony");
+  includes(guarded.summary, "Deneb", "the defended assault summary names the world");
+  includes(guarded.summary, "2 ships guard it", "the defended assault summary names the guard");
+  includes(guarded.summary, "2 turns", "the defended assault summary counts down");
+  ok(entries[2].summary.indexOf("Solara") !== -1, "the defence summary names the world");
+  ok(entries[2].summary.indexOf("2 turns") !== -1, "the defence summary counts down");
+  ok(entries[3].summary.indexOf("Rigel") !== -1, "the pact summary names the power");
+  ok(entries[3].summary.indexOf("2 turns") !== -1, "the pact summary counts down");
+  ok(entries[4].summary.indexOf("research agreement") !== -1, "the research summary names the treaty");
+  ok(entries[4].summary.indexOf("1🔬") !== -1, "the research summary names the share");
+  ok(entries[4].summary.indexOf("2 turns") !== -1, "the research summary counts down");
+  ok(entries[5].summary.indexOf("charts") !== -1, "the chart summary names the product");
+  ok(entries[5].summary.indexOf("4 sectors") !== -1, "the chart summary names the stock");
+  ok(entries[5].summary.indexOf("7 ⛏ short") !== -1, "the chart summary names the gap");
   ok(run("getScenarioIndexVersion()").length > 0, "the index has a cache-busting version");
   eq(run("getScenarioEntry(\"missing\")"), null, "an unknown scenario resolves to null");
 }
@@ -164,13 +205,25 @@ function testMenuMarkup() {
   const entries = run("getScenarioEntries()");
   const plain = run("scenarioListHTML")(entries, null);
   includes(plain, 'data-scenario="siege-enemy-colony"', "the assault card is a load button");
+  includes(plain, 'data-scenario="siege-defended-colony"', "the defended assault card is a load button");
   includes(plain, 'data-scenario="colony-under-siege"', "the defence card is a load button");
+  includes(plain, 'data-scenario="non-aggression-pact"', "the pact card is a load button");
+  includes(plain, 'data-scenario="research-agreement"', "the research card is a load button");
+  includes(plain, 'data-scenario="star-charts"', "the chart card is a load button");
   includes(plain, "Siege an enemy colony", "the assault name is in the menu");
+  includes(plain, "Break the orbital guard", "the defended assault name is in the menu");
   includes(plain, "A colony is sieged", "the defence name is in the menu");
+  includes(plain, "The pact runs out", "the pact name is in the menu");
+  includes(plain, "The labs go quiet", "the research name is in the menu");
+  includes(plain, "One turn from the charts", "the chart name is in the menu");
   includes(plain, "ASSAULT · T7", "the assault card carries its tag and turn");
   includes(plain, "DEFENCE · T7", "the defence card carries its tag and turn");
+  includes(plain, "PACT · T19", "the pact card carries its tag and turn");
+  includes(plain, "SCIENCE · T19", "the research card carries its tag and turn");
+  includes(plain, "CHARTS · T19", "the chart card carries its tag and turn");
   includes(plain, "LOAD", "a card says how it opens");
   includes(plain, 'aria-label="Load scenario: Siege an enemy colony"', "a card is keyboard-labelled");
+  includes(plain, 'aria-label="Load scenario: Break the orbital guard"', "the defended card is keyboard-labelled");
   const loading = run("scenarioCardHTML")(entries[0], entries[0].id);
   includes(loading, "disabled", "a loading card cannot be clicked twice");
   includes(loading, "…", "a loading card shows progress");
@@ -187,36 +240,73 @@ function testMenuMarkup() {
 
 /* ---------- the generated files ---------- */
 
+const scenarioExpectations = {
+  "siege-enemy-colony": { turn: 7, eventTurn: 12, active: [], met: "all" },
+  "siege-defended-colony": { turn: 7, eventTurn: 12, active: [], met: "all" },
+  "colony-under-siege": { turn: 7, eventTurn: 12, active: [], met: "all" },
+  "non-aggression-pact": { turn: 19, eventTurn: 30, active: ["emp-1"], met: ["emp-1"] },
+  "research-agreement": { turn: 19, eventTurn: 30, active: ["emp-1"], met: ["emp-1"] },
+  "star-charts": { turn: 19, eventTurn: 30, active: ["emp-1"], met: ["emp-1"] }
+};
+
 function testFiles() {
-  ["siege-enemy-colony", "colony-under-siege"].forEach(function (id) {
+  Object.keys(scenarioExpectations).forEach(function (id) {
+    const expected = scenarioExpectations[id];
     const raw = saveFor(id);
     ok(raw, id + " registers a save");
     const save = run("readScenarioSnapshot")(id, raw);
     eq(save.format, "stellar-dominion-save", id + " is a normal save");
     eq(save.version, 8, id + " uses the current save version");
     eq(save.state.phase, "actions", id + " starts on a playable turn");
-    eq(save.state.turn, 7, id + " starts on turn 7");
+    eq(save.state.turn, expected.turn, id + " starts on its opening turn");
     eq(save.scenario.id, id, id + " carries its own metadata");
-    eq(save.scenario.turn, 7, id + " metadata names the turn");
+    eq(save.scenario.turn, expected.turn, id + " metadata names the turn");
     ok(!!save.rules && !!save.rules.config, id + " carries its rulebook");
     const focus = save.scenario.focusSystemId;
     ok(save.state.systems.some(function (system) { return system.id === focus; }),
       id + " names a system that is in the save");
-    eq(save.state.empires.every(function (empire) { return empire.active === false; }), true,
-      id + " freezes the other powers");
-    eq(save.state.empires.every(function (empire) { return empire.met === true; }), true,
-      id + " puts the involved power on the map");
-    eq(save.state.events.nextTurn, 12, id + " parks the encounter deck");
+    const active = save.state.empires.filter(function (empire) { return empire.active !== false; })
+      .map(function (empire) { return empire.id; });
+    eq(active.join(","), expected.active.join(","), id + " leaves exactly the needed powers awake");
+    const met = save.state.empires.filter(function (empire) { return empire.met === true; })
+      .map(function (empire) { return empire.id; });
+    const wantedMet = expected.met === "all"
+      ? save.state.empires.map(function (empire) { return empire.id; })
+      : expected.met;
+    eq(met.join(","), wantedMet.join(","), id + " puts the involved power on the map");
+    eq(save.state.events.nextTurn, expected.eventTurn, id + " parks the encounter deck");
     eq(save.state.stability, 100, id + " parks civil unrest");
   });
   const assault = saveFor("siege-enemy-colony");
   eq(assault.scenario.focusSystemId, "sec-r1-3-s1", "the assault focuses Deneb");
   eq(assault.state.systems.find(function (system) { return system.id === "sec-r1-3-s1"; }).owner,
     "emp-1", "Deneb belongs to Rigel");
+  const guarded = saveFor("siege-defended-colony");
+  const guardedSystem = guarded.state.systems.find(function (system) { return system.id === "sec-r1-3-s1"; });
+  eq(guarded.scenario.focusSystemId, "sec-r1-3-s1", "the defended assault focuses Deneb");
+  eq(guardedSystem.owner, "emp-1", "the defended world still belongs to Rigel");
+  eq(guardedSystem.siege.progress, 3, "the defended assault opens mid-siege");
+  const guardedSector = guarded.state.galaxy.sectors.find(function (sector) {
+    return sector.id === guardedSystem.sectorId;
+  });
+  eq((guardedSector.fleets["0,2"] || []).length, 3, "three player hulls press the world");
+  eq((guardedSector.rivalFleets["0,2"] || []).length, 2, "two rival hulls guard it");
+  eq(guardedSector.rivalFleets["0,2"][0].owner, "emp-1", "the guard belongs to Rigel");
   const defence = saveFor("colony-under-siege");
   eq(defence.scenario.focusSystemId, "sec-core-home", "the defence focuses Solara");
   eq(defence.state.systems.find(function (system) { return system.id === "sec-core-home"; }).siege.by,
     "emp-1", "Rigel is pressing Solara");
+  const pact = saveFor("non-aggression-pact");
+  eq(pact.scenario.focusSystemId, "sec-core-home", "the pact focuses the capital it protects");
+  eq(pact.state.pacts["emp-1"].nap.untilTurn, 20, "the pact runs through turn 20");
+  const research = saveFor("research-agreement");
+  eq(research.scenario.focusSystemId, "sec-core-home", "the agreement focuses the capital that earns the share");
+  eq(research.state.systems.find(function (system) { return system.home; }).slots[2].type,
+    "lab", "the capital carries the laboratory the share pays on");
+  const charts = saveFor("star-charts");
+  eq(charts.scenario.focusSystemId, "sec-core-home", "the chart fixture focuses the chancellery capital");
+  eq(charts.state.pacts["emp-1"].chartsSectors.join(","), "sec-r1-3",
+    "the chart fixture starts with the seller's home sector already bought");
 }
 
 /* ---------- the player's assault card ---------- */
@@ -283,6 +373,129 @@ function testAssaultTicks() {
   eq(run("siegeSectionHTML")(target), "", "the siege card clears after capture");
   includes(run("state.military.log[state.military.log.length - 1].text"),
     "Deneb taken from Rigel Directorate · +2 pop", "the capture dispatch names the spoils");
+}
+
+/* ---------- the defended assault ---------- */
+
+function testDefendedLoad() {
+  loadScenarioState("siege-defended-colony");
+  const target = systemAt("sec-r1-3-s1");
+  eq(getOwner(target), "emp-1", "the guarded world opens as a rival colony");
+  eq(target.siege.by, "player", "the player is the besieger");
+  eq(target.siege.progress, 3, "the assault opens at 3 progress");
+  eq(target.siege.lastTickTurn, 7, "the next end-turn is the next tick");
+  eq(run("state.stability"), 100, "the fixture starts at full stability");
+  eq(run("isEventDue(8)"), false, "the battle end-turn draws no encounter card");
+  eq(run("isEventDue(9)"), false, "the capture end-turn draws no encounter card");
+  const info = run("getColonySiegeInfo")(target);
+  eq(info.ownerId, "emp-1", "the card sees the rival owner");
+  eq(info.active, true, "the assault is live");
+  eq(info.needed, 7, "a ring-1 capital needs 7 progress");
+  eq(info.percent, 43, "the card reads 43 percent");
+  eq(info.turnsLeft, 2, "two turns are left");
+  eq(info.hulls, 3, "three hulls press the world");
+  eq(info.loot.minerals, 3, "the card promises three minerals");
+  eq(info.capture.population, 2, "capture keeps two people");
+
+  const sector = run("getSector(" + JSON.stringify(target.sectorId) + ")");
+  const guard = sector.rivalFleets["0,2"] || [];
+  eq(guard.length, 2, "two ships guard the colony");
+  eq(guard[0].owner, "emp-1", "the guard belongs to Rigel");
+  eq(run("getShipHull")(guard[0]), 5, "the guard opens at full hull");
+  eq(run("getShipHull")(guard[1]), 5, "the second guard opens at full hull");
+  eq((sector.fleets["0,2"] || []).length, 3, "three siege hulls hold the hex");
+  const battle = run("getHexBattleReadout")("sec-r1-3", 0, 2);
+  ok(!!battle, "the shared hex is a live battle");
+  eq(battle.player.totals.ships, 3, "the forecast sees the siege fleet");
+  eq(battle.rival.totals.ships, 2, "the forecast sees the guard");
+  eq(battle.rival.empires[0].id, "emp-1", "the forecast names Rigel");
+  eq(battle.inHex, true, "both fleets are in the colony hex");
+
+  const card = run("siegeSectionHTML")(target);
+  includes(card, "ASSAULT", "the card is an assault");
+  includes(card, "Deneb", "the card names the world");
+  includes(card, "RIVAL CAPITAL · RING 1", "the card names the owner kind and ring");
+  includes(card, "43%", "the card shows the percentage");
+  includes(card, "2T LEFT", "the card shows the timer");
+  includes(card, "YOUR FLEET · 3 HULLS", "the card names the attacker");
+  includes(card, "RIVAL COVERAGE LIFTS", "the card names the guard's counter");
+  const log = run("state.military.log");
+  eq(log.length, 1, "one prior dispatch explains the guard");
+  eq(log[0].turn, 7, "the relief arrives on the opening turn");
+  includes(log[0].text, "Rigel relief squadron reaches Deneb", "the dispatch names the relief");
+  includes(log[0].text, "siege at 3/7", "the dispatch names the standing siege");
+}
+
+function testDefendedTicks() {
+  loadScenarioState("siege-defended-colony");
+  const target = systemAt("sec-r1-3-s1");
+  const reserveBefore = run("getEmpire(\"emp-1\").minerals");
+  run("state.phase = 'actions'; state.currentEvent = null; endTurn();");
+  eq(run("state.turn"), 8, "the first end-turn advances the run");
+  eq(run("state.currentEvent"), null, "the battle is not interrupted by an event");
+  eq(run("getEmpire(\"emp-1\").minerals"), reserveBefore - 3, "the tick takes three from the rival reserve");
+  eq(target.siege.progress, 6, "the battle clears the orbit and the siege reaches 6/7");
+  const guardAfter = run("getSector(\"sec-r1-3\").rivalFleets[\"0,2\"] || []");
+  eq(guardAfter.length, 0, "the defending squadron is destroyed");
+  const fleet = run("getSector(\"sec-r1-3\").fleets[\"0,2\"] || []");
+  eq(fleet.length, 3, "all three siege hulls survive the battle");
+  ok(fleet.every(function (ship) { return run("getShipHull")(ship) > 0; }), "no siege hull is destroyed");
+  const report = run("state.military.lastReport");
+  eq(report.playerKills, 2, "the volley destroys both guards");
+  eq(report.playerLosses, 0, "the siege fleet loses no hull");
+  eq(report.sieges.length, 1, "the report carries the siege tick");
+  eq(report.sieges[0].systemName, "Deneb", "the report names the world");
+  const card = run("siegeSectionHTML")(target);
+  includes(card, "86%", "the card follows the progress");
+  includes(card, "1T LEFT", "the card follows the timer");
+  includes(card, "YOUR FLEET · 3 HULLS", "the card still names the siege fleet");
+  includes(run("state.military.log[state.military.log.length - 1].text"),
+    "Your fleet presses Deneb · 6/7 · +3 ⛏", "the dispatch names the tick");
+
+  run("state.phase = 'actions'; state.currentEvent = null; endTurn();");
+  eq(run("state.turn"), 9, "the second end-turn advances the run");
+  eq(run("state.currentEvent"), null, "the capture is not interrupted by an event");
+  eq(target.owner, undefined, "the rival flag is gone");
+  eq(target.colonized, true, "the world is a player colony");
+  eq(target.capturedTurn, 9, "the capture turn is stamped");
+  eq(target.capturedPopulation, 2, "the kept population is stamped");
+  eq(run("getColonyPopulation")(target), 2, "the colony keeps two people");
+  eq(run("getColonyOwnerId")(target), "player", "the player owns the world");
+  eq(run("siegeSectionHTML")(target), "", "the siege card clears after capture");
+  includes(run("capturedNoteHTML")(target), "TAKEN T9", "the receipt names the turn");
+  includes(run("state.military.log[state.military.log.length - 1].text"),
+    "Deneb taken from Rigel Directorate · +2 pop", "the capture dispatch names the spoils");
+}
+
+function testDefendedCeasefire() {
+  loadScenarioState("siege-defended-colony");
+  const target = systemAt("sec-r1-3-s1");
+  run("scenarioToastMessages = []; toast = function (text) { scenarioToastMessages.push(text); };");
+  eq(run("playerOfferDiplomacy('emp-1', 'peace')"), true, "the signed-offer path accepts a ceasefire");
+  eq(run("getOutgoingOffers().length"), 1, "the ceasefire waits in the inbox");
+  run("state.phase = 'actions'; state.currentEvent = null; endTurn();");
+  eq(run("state.turn"), 8, "the end-turn answers the offer");
+  eq(run("getOutgoingOffers().length"), 0, "the answer clears the pending offer");
+  eq(run("getEmpireRelation(getEmpire('emp-1'), 'player').stance"), "neutral",
+    "the outmatched guard accepts the ceasefire");
+  eq(target.siege, undefined, "the ceasefire lifts the siege");
+  eq(run("getHexBattleReadout('sec-r1-3', 0, 2)"), null,
+    "the ceasefire ends the battle readout over the shared hex");
+  includes(run("getPlayerTreatyLabel(getEmpire('emp-1'))"), "CEASEFIRE",
+    "the truce is a standing the dossier can name");
+  eq(run("getSector('sec-r1-3').rivalFleets['0,2'] || []").length, 2,
+    "the guard survives because no battle is fought");
+  eq(run("getSector('sec-r1-3').fleets['0,2'] || []").length, 3,
+    "the player fleet still holds the hex");
+  const answer = run("getLastOfferAnswer('emp-1')");
+  eq(answer.accepted, true, "the acceptance is stored as a receipt");
+  includes(answer.reason, "capital", "the receipt names the siege that decided it");
+  const log = run("state.military.log").map(function (entry) { return entry.text; }).join(" | ");
+  includes(log, "You propose a ceasefire to Rigel Directorate", "the proposal is dispatched");
+  includes(log, "agrees to a ceasefire", "the acceptance is dispatched");
+  includes(run("scenarioToastMessages").join(" | "), "Ceasefire with Rigel Directorate",
+    "the acceptance raises a notification");
+  eq(run("siegeSectionHTML")(target), "", "the siege card clears with the war");
 }
 
 /* ---------- the player's defence card ---------- */
@@ -370,6 +583,145 @@ function testDefenceTicks() {
     "Solara falls to Rigel Directorate · CAPITAL LOST", "the fall is dispatched");
 }
 
+/* ---------- the non-aggression pact ---------- */
+
+function testPactLoad() {
+  loadScenarioState("non-aggression-pact");
+  const partner = run("getEmpire('emp-1')");
+  const home = systemAt("sec-core-home");
+  eq(run("getColonyOwnerId")(home), "player", "the pact fixture opens on the capital it protects");
+  eq(partner.active, true, "the partner can still answer");
+  eq(partner.met, true, "the partner is on the map");
+  eq(run("getPactTurnsLeft")(partner, "nap"), 2, "the pact has two turns left");
+  eq(run("getEmpireRelation")(partner, "player").stance, "neutral", "the pact is a neutral standing");
+  eq(run("getEmpireOpinion")(partner, "player"), 18, "the goodwill is enough to sign again");
+  eq(run("hasNonAggressionPact")(partner), true, "the pact is live");
+  eq(run("declareWar")("player", "emp-1"), false, "the pact refuses a declaration from the player's side");
+  eq(run("getPactLabel")("nap"), "Non-aggression pact", "the treaty row names the paper");
+  eq(run("getPactOpinionThreshold")(partner, "nap"), 10, "it takes ten goodwill to sign");
+  const log = run("state.military.log");
+  eq(log.length, 1, "one prior dispatch explains the pact");
+  eq(log[0].turn, 1, "the signature is stamped on the pact's birthday");
+  includes(log[0].text, "Non-aggression pact signed with Rigel Directorate", "the dispatch is the signature");
+  includes(log[0].text, "until turn 20", "the dispatch names the last turn it binds");
+}
+
+function testPactTicks() {
+  loadScenarioState("non-aggression-pact");
+  const partner = run("getEmpire('emp-1')");
+  run("state.turn = 20; runRivalTurn();");
+  eq(run("getPactTurnsLeft")(partner, "nap"), 1, "the first end-turn leaves one turn");
+  ok(run("getEmpirePact")(partner, "nap"), "the pact still holds through its last turn");
+  run("state.turn = 21; runRivalTurn();");
+  eq(run("getEmpirePact")(partner, "nap"), null, "the second end-turn lapses the pact");
+  eq(run("getPactBlocker")(partner, "nap"), null, "with goodwill left the pact can be signed again");
+  eq(run("getEmpireRelation")(partner, "player").stance, "neutral", "without the pact the pair is still neutral");
+  const log = run("state.military.log");
+  includes(log[log.length - 1].text, "Non-aggression pact with Rigel Directorate lapses",
+    "the dispatch names the lapse");
+  eq(run("declareWar")("player", "emp-1"), true, "with the pact gone the declaration lands");
+}
+
+/* ---------- the research agreement ---------- */
+
+function testResearchLoad() {
+  loadScenarioState("research-agreement");
+  const partner = run("getEmpire('emp-1')");
+  const home = systemAt("sec-core-home");
+  eq(run("getColonyOwnerId")(home), "player", "the agreement fixture opens on the capital that earns the share");
+  eq(partner.active, true, "the partner pays its share");
+  eq(run("getPactTurnsLeft")(partner, "research"), 2, "the agreement has two turns left");
+  eq(run("getPactLabel")("research"), "Research agreement", "the treaty row names the paper");
+  eq(run("getResearchTreatyBonus")().empires.length, 1, "one agreement pays");
+  eq(run("getResearchTreatyBonus")().share, 0.25, "it pays a quarter");
+  const sources = run("getEconomy().sources.research");
+  const line = sources.find(function (source) {
+    return source.label.indexOf("Research agreement · Rigel Directorate") === 0;
+  });
+  ok(!!line, "the ledger names the agreement that pays");
+  eq(line.amount, 1, "the agreement adds one science");
+  eq(run("getEconomy().income.research"), 3, "the income line carries the share");
+  eq(home.slots[2].type, "lab", "the capital carries the laboratory the share pays on");
+  const log = run("state.military.log");
+  eq(log.length, 1, "one prior dispatch explains the agreement");
+  eq(log[0].turn, 1, "the signature is stamped on the agreement's birthday");
+  includes(log[0].text, "Research agreement signed with Rigel Directorate", "the dispatch is the signature");
+  includes(log[0].text, "until turn 20", "the dispatch names the last turn it binds");
+}
+
+function testResearchTicks() {
+  loadScenarioState("research-agreement");
+  const partner = run("getEmpire('emp-1')");
+  run("state.turn = 20; runRivalTurn();");
+  eq(run("getPactTurnsLeft")(partner, "research"), 1, "the first end-turn leaves one turn");
+  eq(run("getEconomy().income.research"), 3, "the share still pays on the last turn");
+  run("state.turn = 21; runRivalTurn();");
+  eq(run("getEmpirePact")(partner, "research"), null, "the second end-turn lapses the agreement");
+  eq(run("getResearchTreatyBonus")().share, 0, "no agreement, no share");
+  eq(run("getEconomy().income.research"), 2, "the income drops back to the laboratories");
+  eq(run("getEconomy().sources.research").some(function (source) {
+    return source.label.indexOf("Research agreement") === 0;
+  }), false, "the ledger no longer names the agreement");
+  const log = run("state.military.log");
+  includes(log[log.length - 1].text, "Research agreement with Rigel Directorate lapses",
+    "the dispatch names the lapse");
+  eq(run("getPactBlocker")(partner, "research"), null, "with goodwill left it can be signed again");
+}
+
+/* ---------- the star charts ---------- */
+
+function testChartsLoad() {
+  loadScenarioState("star-charts");
+  const partner = run("getEmpire('emp-1')");
+  const home = systemAt("sec-core-home");
+  eq(run("getColonyOwnerId")(home), "player", "the chart fixture opens on the chancellery capital");
+  eq(partner.active, true, "the chart seller can still answer");
+  eq(run("hasEmpireCharts")(partner), true, "one purchase is already on the map");
+  eq(run("getChartsPurchasedSectorIds")(partner).join(","), "sec-r1-3", "the home charts were bought first");
+  eq(run("isSectorFullyCharted")("sec-r1-3"), true, "the bought sector is fully charted");
+  eq(run("getEmpirePacts")(partner).chartsTurn, 19, "the purchase is dated");
+  const availability = run("getEmpireChartAvailability")(partner);
+  eq(availability.owned.length, 1, "one sector is on the map");
+  eq(availability.available.length, 4, "four sectors are still for sale");
+  eq(run("getPlayerStock")("minerals"), 93, "the purse is short of the price");
+  eq(run("getChartPurchaseBlocker")(partner, [availability.available[0].id]),
+    "not enough minerals (need 100 ⛏)", "the quote names the shortfall");
+  eq(run("getChartsBlocker")(partner), null, "the office is otherwise open");
+  eq(run("getChartsCost")(1), 100, "a sector costs one hundred ore");
+  const log = run("state.military.log");
+  eq(log.length, 1, "one prior dispatch explains the purchase");
+  eq(log[0].turn, 19, "the purchase is stamped on the opening turn");
+  includes(log[0].text, "Charts of Rigel Directorate bought", "the dispatch is the first purchase");
+  includes(log[0].text, "1 sector for 100 ⛏", "the dispatch names the price");
+  includes(log[0].text, "24 hexes charted", "the first purchase charted a whole sector");
+}
+
+function testChartsTicks() {
+  loadScenarioState("star-charts");
+  const partner = run("getEmpire('emp-1')");
+  const target = "sec-r1-2";
+  eq(run("isSectorFullyCharted")(target), false, "the target sector is still fogged");
+  eq(run("getChartPurchaseBlocker")(partner, [target]), "not enough minerals (need 100 ⛏)",
+    "the purse is short at the opening");
+  run("state.phase = 'actions'; state.currentEvent = null; endTurn();");
+  eq(run("state.turn"), 20, "the end-turn advances the run");
+  ok(run("getPlayerStock")("minerals") >= 100, "the turn's ore covers the price");
+  eq(run("getChartPurchaseBlocker")(partner, [target]), null, "the buy button is live");
+  run("state.phase = 'actions';");
+  eq(run("playerBuyCharts")("emp-1", [target]), true, "the sector is bought");
+  eq(run("isSectorFullyCharted")(target), true, "the whole sector is on the map");
+  eq(run("getEmpireChartAvailability")(partner).available.some(function (sector) {
+    return sector.id === target;
+  }), false, "the bought sector is no longer for sale");
+  eq(run("getEmpireChartAvailability")(partner).owned.some(function (sector) {
+    return sector.id === target;
+  }), true, "and it is on the player's map");
+  const log = run("state.military.log");
+  includes(log[log.length - 1].text, "Charts of Rigel Directorate bought", "the purchase is dispatched");
+  includes(log[log.length - 1].text, "1 sector for 100 ⛏", "the dispatch names the price");
+  includes(log[log.length - 1].text, "24 hexes charted", "the dispatch names the reveal");
+}
+
 /* ---------- the loader's focus hand-off ---------- */
 
 function testApplyScenario() {
@@ -392,6 +744,20 @@ function testApplyScenario() {
   eq(run("applyScenarioSave")(saveFor("colony-under-siege"), defence), true,
     "the loader accepts the defence save");
   eq(run("scenarioOpened")[1], "sec-core-home", "the loader opens the besieged capital");
+
+  const pact = entryFor("non-aggression-pact");
+  eq(run("applyScenarioSave")(saveFor("non-aggression-pact"), pact), true,
+    "the loader accepts the pact save");
+  eq(run("scenarioOpened")[2], "sec-core-home", "the loader opens the pact's focus capital");
+  eq(run("state.ui.activeSector"), "sec-core", "the pact loads on the home sector");
+  includes(run("scenarioToasts")[2], "END TURN", "the pact tells the player how to advance");
+
+  const guarded = entryFor("siege-defended-colony");
+  eq(run("applyScenarioSave")(saveFor("siege-defended-colony"), guarded), true,
+    "the loader accepts the defended assault save");
+  eq(run("scenarioOpened")[3], "sec-r1-3-s1", "the loader opens the guarded colony");
+  eq(run("state.ui.activeSector"), "sec-r1-3", "the defended assault loads on the target sector");
+  includes(run("scenarioToasts")[3], "END TURN", "the defended assault tells the player how to advance");
 }
 
 function getOwner(system) {
@@ -406,8 +772,17 @@ function main() {
   testFiles();
   testAssaultLoad();
   testAssaultTicks();
+  testDefendedLoad();
+  testDefendedTicks();
+  testDefendedCeasefire();
   testDefenceLoad();
   testDefenceTicks();
+  testPactLoad();
+  testPactTicks();
+  testResearchLoad();
+  testResearchTicks();
+  testChartsLoad();
+  testChartsTicks();
   testApplyScenario();
   console.log("scenario harness: " + checks + " checks passed");
 }

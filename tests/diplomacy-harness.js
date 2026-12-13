@@ -8,9 +8,10 @@
 
    It covers the offer inbox and its three-turn expiry, the opinion model
    (drift, shared enemies, alliance warmth), ceasefires decided by war
-   weariness, the alliance gates and archetype bias, shared vision, allied
-   colony coverage, mutual defence, the break conditions, the player actions,
-   the save round-trip and the empire-tab/dossier surfaces.
+   weariness or a hopeless power gap, the answer receipts and notifications,
+   the alliance gates and archetype bias, shared vision, allied colony
+   coverage, mutual defence, the break conditions, the player actions, the
+   save round-trip and the empire-tab/dossier surfaces.
    ============================================================ */
 
 const fs = require("fs");
@@ -146,11 +147,14 @@ function resetConfig() {
     "  d.peaceChance = 0.15;" +
     "  d.peaceWeariness = 0.75;" +
     "  d.wearinessPerLoss = 0.1;" +
+    "  d.peaceHopelessRatio = 1.5;" +
+    "  d.peaceOverwhelmingRatio = 2.5;" +
     "  d.allyMinOpinion = 25;" +
     "  d.allyBreakOpinion = 5;" +
     "  d.allyJoinWarOpinion = 15;" +
     "  d.pressWindowTurns = 10;" +
     "  d.opinionCeasefire = 15;" +
+    "  d.opinionCeasefireBroken = -30;" +
     "  d.opinionAlliance = 10;" +
     "  d.opinionAllianceBroken = -20;" +
     "  d.opinionRefused = -8;" +
@@ -224,6 +228,31 @@ function placeRivalShip(empireId, row, col, sectorId, id, patrol) {
 }
 function siegeOf(systemId) {
   return run("state.systems.find(function (s) { return s.id === " + JSON.stringify(systemId) + "; }).siege");
+}
+/* Put one player destroyer over the power's capital and a live siege on it.
+   The starting player fleet stays home, so the power is outmatched but not
+   annihilated; the capital siege is what makes the difference. */
+function stageCapitalSiege(id, progress) {
+  run("(function () {" +
+    "  const empire = getEmpire(" + JSON.stringify(id) + ");" +
+    "  const capital = getSystem(empire.capitalSystemId);" +
+    "  const sector = getSector(capital.sectorId);" +
+    "  const key = hexKey(capital.row, capital.col);" +
+    "  sector.fleets[key] = (sector.fleets[key] || []).concat(createShip('destroyer', { id: 'test-siege-dd' }));" +
+    "  capital.siege = { by: 'player', sinceTurn: state.turn - 1, progress: " + (progress || 2) +
+      ", lastTickTurn: state.turn, attritionDone: false };" +
+    "  capital.raidIntercepted = false;" +
+    "})()");
+}
+function addPlayerDestroyers(count) {
+  run("(function () {" +
+    "  const sector = getSector('" + homeSector() + "');" +
+    "  const key = hexKey(" + homeRow() + ", " + homeCol() + ");" +
+    "  for (let i = 0; i < " + count + "; i += 1) {" +
+    "    sector.fleets[key] = (sector.fleets[key] || []).concat(" +
+    "      createShip('destroyer', { id: 'test-overwhelm-' + i }));" +
+    "  }" +
+    "})()");
 }
 function logText() {
   return run("state.military.log.map(function (e) { return e.text; }).join(' | ')");
@@ -447,6 +476,7 @@ function testPeaceOffers() {
 
   let decision = run("evaluateOffer(getEmpire('" + id + "'), 'peace')");
   ok(!decision.accept, "an unhurt power will not stop fighting");
+  eq(decision.reason, "it still believed it could win", "the refusal is a historical clause");
 
   standing(id, "neutral", 20);
   decision = run("evaluateOffer(getEmpire('" + id + "'), 'peace')");
@@ -458,7 +488,7 @@ function testPeaceOffers() {
   decision = run("evaluateOffer(getEmpire('" + id + "'), 'peace')");
   ok(decision.accept, "a power with no worlds left always accepts");
   eq(decision.chance, 1, "its acceptance is certain");
-  eq(decision.reason, "it holds no worlds left to defend", "the reason names its collapse");
+  eq(decision.reason, "it had no worlds left to defend", "the reason names its collapse");
 
   /* Weariness is the gate, and it is losses that raise it. */
   reset();
@@ -473,6 +503,44 @@ function testPeaceOffers() {
     "weariness is capped well below certainty");
   decision = run("evaluateOffer(getEmpire('" + id + "'), 'peace')");
   ok(decision.accept, "losses alone can bring a power to the table");
+  eq(decision.reason, "the war had worn it down", "the weariness reason reads as the cause");
+
+  /* A capital under a player siege is proof, not a die roll. */
+  reset();
+  meet(id);
+  stubRng(0.999);
+  stageCapitalSiege(id);
+  let outlook = run("getPeaceOutlook(getEmpire('" + id + "'))");
+  eq(outlook.capitalSiege, true, "the outlook sees the capital siege");
+  ok(outlook.hopeless, "a besieged capital at a real power gap is hopeless");
+  decision = run("evaluateOffer(getEmpire('" + id + "'), 'peace')");
+  ok(decision.accept, "a hopeless power accepts");
+  eq(decision.chance, 1, "its acceptance is certain");
+  eq(decision.reason, "your fleet held its capital and it could not break the siege",
+    "the reason names the siege that decided it");
+
+  /* An overwhelming fleet is enough without a siege. */
+  reset();
+  meet(id);
+  stubRng(0.999);
+  addPlayerDestroyers(3);
+  outlook = run("getPeaceOutlook(getEmpire('" + id + "'))");
+  eq(outlook.capitalSiege, false, "no siege is staged");
+  ok(outlook.ratio >= 2.5, "the player has an overwhelming power lead");
+  ok(outlook.hopeless, "the power cannot match the fleet");
+  decision = run("evaluateOffer(getEmpire('" + id + "'), 'peace')");
+  ok(decision.accept, "the outmatched power accepts");
+  eq(decision.chance, 1, "no roll is needed");
+  eq(decision.reason, "it could not match your fleet", "the reason names the fleet gap");
+
+  /* A peace clears the siege that the war was holding. */
+  reset();
+  meet(id);
+  stageCapitalSiege(id);
+  const capitalId = run("getEmpire('" + id + "').capitalSystemId");
+  ok(!!siegeOf(capitalId), "the fixture holds a live siege");
+  run("makePeace('player', '" + id + "')");
+  eq(siegeOf(capitalId), undefined, "a ceasefire lifts the siege with the war");
 
   /* The answer arrives on the power's own tick. */
   reset();
@@ -494,8 +562,125 @@ function testPeaceOffers() {
   run("createOffer('player', '" + id + "', 'peace')");
   eq(run("answerPlayerOffers(getEmpire('" + id + "'))"), true, "the power still answers");
   accuse(id, "war");
-  includes(logText(), "refuses your ceasefire offer · it still believes it can win",
+  includes(logText(), "refuses your ceasefire offer · because it still believed it could win",
     "a refusal is logged with the reason");
+
+  /* The refusal also leaves a receipt and a notification. */
+  reset();
+  meet(id);
+  stubRng(0.999);
+  run("toastMessages = []; toast = function (message) { toastMessages.push(message); };");
+  run("createOffer('player', '" + id + "', 'peace')");
+  eq(run("answerPlayerOffers(getEmpire('" + id + "'))"), true, "the refusal is answered");
+  const answer = run("getLastOfferAnswer('" + id + "')");
+  eq(answer.accepted, false, "the refusal is stored");
+  eq(answer.expired, false, "a refusal is not an expiry");
+  eq(answer.kind, "peace", "the receipt names the question");
+  eq(answer.turn, run("state.turn"), "the receipt is dated");
+  includes(answer.reason, "still believed", "the receipt keeps the reason");
+  includes(run("toastMessages").join(" | "), "refuses your ceasefire", "the refusal raises a toast");
+  const dossier = run("empireDossierHTML(getEmpire('" + id + "'))");
+  includes(dossier, "CEASEFIRE · REFUSED", "the dossier shows the refusal");
+  includes(dossier, "still believed it could win", "the dossier keeps the reason");
+  const sheet = run("rivalSheetHTML(getEmpire('" + id + "'))");
+  includes(sheet, "Last answer", "the bottom sheet labels the receipt");
+  includes(sheet, "CEASEFIRE · REFUSED", "the bottom sheet shows the refusal");
+
+  /* An offer nobody answers leaves an expiry receipt too. */
+  reset();
+  meet(id);
+  run("createOffer('player', '" + id + "', 'peace')");
+  const pending = run("getOutgoingOffers()[0]");
+  run("state.turn = " + pending.expiresTurn + "; expireDiplomacyOffers();");
+  const expired = run("getLastOfferAnswer('" + id + "')");
+  eq(expired.expired, true, "the lapsed offer is marked expired");
+  includes(expired.reason, "unanswered", "the receipt says it went unanswered");
+  includes(logText(), "never answered your ceasefire", "the dispatch names the silence");
+
+  /* A frozen scenario power still reads its mail, even without a fleet turn. */
+  reset();
+  meet(id);
+  stubRng(0.999);
+  run("state.empires.forEach(function (e) { e.active = false; });");
+  run("createOffer('player', '" + id + "', 'peace')");
+  run("runRivalTurn();");
+  eq(run("getOutgoingOffers().length"), 0, "the frozen power still answers");
+  eq(run("getLastOfferAnswer('" + id + "').accepted"), false, "the frozen answer is recorded");
+}
+
+/* ---------- breaking a ceasefire ---------- */
+
+function testCeasefireBreak() {
+  reset();
+  const id = empireId(0);
+  meet(id);
+  run("state.turn = 8; makePeace('player', '" + id + "', { opinion: 20 });");
+  const ceasefire = run("getPlayerCeasefire(getEmpire('" + id + "'))");
+  ok(ceasefire, "a signed peace leaves a ceasefire mark");
+  eq(ceasefire.sinceTurn, 8, "the mark is dated");
+  eq(run("getPlayerTreatyLabel(getEmpire('" + id + "'))"), "CEASEFIRE",
+    "the treaty label names the truce");
+  eq(run("getActiveCeasefires().length"), 1, "the inbox can find the truce");
+
+  /* A frozen scenario power still signs and still shows its standing. */
+  reset();
+  meet(id);
+  run("getEmpire('" + id + "').active = false; state.turn = 8; makePeace('player', '" + id + "');");
+  eq(run("getActiveCeasefires().length"), 1, "a dormant power still shows its truce");
+  reset();
+  meet(id);
+  run("state.turn = 8; makePeace('player', '" + id + "', { opinion: 20 });");
+  const dossier = run("empireDossierHTML(getEmpire('" + id + "'))");
+  includes(dossier, "CEASEFIRE", "the dossier names the standing");
+  includes(dossier, "since turn 8", "the dossier dates the truce");
+  includes(dossier, "BREAK CEASEFIRE", "the dossier offers to break it");
+  const sheet = run("rivalSheetHTML(getEmpire('" + id + "'))");
+  includes(sheet, "CEASEFIRE", "the rival sheet names the standing");
+  includes(sheet, "BREAK CEASEFIRE", "the rival sheet offers to break it");
+
+  eq(run("requestBreakCeasefire('" + id + "')"), true, "the break asks for confirmation");
+  eq(run("isBreakingCeasefire('" + id + "')"), true, "the confirmation is pending");
+  const confirmDossier = run("empireDossierHTML(getEmpire('" + id + "'))");
+  includes(confirmDossier, "BREAK THE CEASEFIRE?", "the dossier asks before restarting the war");
+  includes(confirmDossier, "YES, DECLARE WAR", "the dossier offers the confirmation");
+  includes(confirmDossier, "KEEP THE PEACE", "the dossier offers the way out");
+  const confirmSheet = run("rivalSheetHTML(getEmpire('" + id + "'))");
+  includes(confirmSheet, "BREAK THE CEASEFIRE?", "the rival sheet asks too");
+
+  eq(run("cancelBreakCeasefire()"), true, "the confirmation can be cancelled");
+  eq(run("isBreakingCeasefire('" + id + "')"), false, "cancelling clears the question");
+  eq(run("getEmpireRelation(getEmpire('" + id + "'), 'player').stance"), "neutral",
+    "cancelling keeps the peace");
+
+  run("toastMessages = []; toast = function (message) { toastMessages.push(message); };");
+  eq(run("requestBreakCeasefire('" + id + "')"), true, "the break can be asked again");
+  eq(run("confirmBreakCeasefire('" + id + "')"), true, "the confirmation declares war");
+  eq(run("getEmpireRelation(getEmpire('" + id + "'), 'player').stance"), "war",
+    "the truce becomes a war");
+  eq(run("getPlayerCeasefire(getEmpire('" + id + "'))"), null,
+    "the ceasefire mark dies with the truce");
+  eq(run("getEmpire('" + id + "').relations.player.ceasefireTurn"), undefined,
+    "no stale ceasefire date survives");
+  eq(run("getEmpireOpinion(getEmpire('" + id + "'), 'player')"), -10,
+    "breaking the word costs thirty goodwill");
+  includes(logText(), "You break the ceasefire", "the dispatch names the broken word");
+  includes(run("toastMessages").join(" | "), "Ceasefire broken", "the break raises a toast");
+  const warDossier = run("empireDossierHTML(getEmpire('" + id + "'))");
+  includes(warDossier, "OFFER CEASEFIRE", "the dossier returns to the war footing");
+  eq(warDossier.indexOf("BREAK CEASEFIRE"), -1, "the broken truce cannot be broken twice");
+
+  /* A non-aggression pact is stronger paper: the truce cannot be torn up
+     under it, and the treaty desk is where that promise is broken. */
+  reset();
+  meet(id);
+  run("state.turn = 8; makePeace('player', '" + id + "', { opinion: 50 });");
+  run("signEmpirePact(getEmpire('" + id + "'), 'nap');");
+  eq(run("hasNonAggressionPact(getEmpire('" + id + "'))"), true, "the pact is live");
+  eq(run("getActiveCeasefires().length"), 0, "a pacted pair is left to the treaty desk");
+  run("toastMessages = []; toast = function (message) { toastMessages.push(message); };");
+  eq(run("requestBreakCeasefire('" + id + "')"), false, "the pact blocks the break");
+  includes(run("toastMessages").join(" | "), "non-aggression pact",
+    "the refusal names the paper that binds");
 }
 
 /* ---------- alliance gates ---------- */
@@ -831,6 +1016,8 @@ function testSaveRoundTrip() {
   run("createOffer('player', '" + id + "', 'peace')");
   run("createOffer('" + empireId(1) + "', 'player', 'alliance')");
   run("state.diplomacy.lastOfferTurn['" + empireId(1) + "'] = 7");
+  run("recordOfferAnswer(getEmpire('" + id + "'), { kind: 'peace' }," +
+    " { accept: false, reason: 'it still believed it could win' }, false)");
   context.__dipSave = run("JSON.stringify(createSaveSnapshot(state))");
   const restored = run("restoreSaveSnapshot(parseSaveText(__dipSave))");
   eq(restored.diplomacy.offers.length, 2, "offers survive a save round-trip");
@@ -840,6 +1027,9 @@ function testSaveRoundTrip() {
   eq(outgoing.expiresTurn, 11, "an outgoing offer keeps its expiry");
   eq(incoming.kind, "alliance", "an incoming offer keeps its kind");
   eq(restored.diplomacy.lastOfferTurn[empireId(1)], 7, "the envoy cooldowns survive");
+  eq(restored.diplomacy.answers[id].accepted, false, "an answer survives a save round-trip");
+  includes(restored.diplomacy.answers[id].reason, "still believed",
+    "an answer keeps the clause it gave");
   ok(restored.diplomacy.offerSerial >= 2, "the offer serial is lifted past the inbox");
 
   /* A corrupted inbox is filtered, not trusted. */
@@ -862,6 +1052,21 @@ function testSaveRoundTrip() {
   eq(brokenRestored.diplomacy.offers[0].expiresTurn, 12, "a missing expiry gets the shipped lifespan");
   eq(brokenRestored.diplomacy.offerSerial, 11, "the serial is lifted past a stored id");
 
+  /* A malformed receipt is dropped, not rendered as a status. */
+  const brokenAnswers = run("(function () {" +
+    "  const copy = JSON.parse(JSON.stringify(state));" +
+    "  copy.diplomacy.answers = {" +
+    "    '" + id + "': { kind: 'peace', accepted: false, reason: 'kept', turn: 8 }," +
+    "    'bad': { kind: 'unknown', accepted: true, turn: 8 }," +
+    "    'bad-turn': { kind: 'peace', accepted: true, turn: 0 }" +
+    "  };" +
+    "  return JSON.stringify(copy);" +
+    "})()");
+  context.__dipBrokenAnswers = brokenAnswers;
+  const answersRestored = run("restoreSaveSnapshot({ format: 'stellar-dominion-save', version: SAVE_VERSION, state: JSON.parse(__dipBrokenAnswers), rngStreams: {} })");
+  eq(Object.keys(answersRestored.diplomacy.answers).length, 1, "only the well-formed receipt survives");
+  eq(answersRestored.diplomacy.answers[id].reason, "kept", "the receipt keeps its readable clause");
+
   /* A legacy save predates the inbox entirely. */
   const legacy = run("(function () {" +
     "  const copy = JSON.parse(JSON.stringify(state));" +
@@ -874,6 +1079,52 @@ function testSaveRoundTrip() {
   eq(legacyRestored.diplomacy.offerSerial, 0, "a legacy save opens at serial zero");
   eq(Object.keys(legacyRestored.diplomacy.lastOfferTurn).length, 0,
     "a legacy save opens with no envoy cooldowns");
+  eq(Object.keys(legacyRestored.diplomacy.answers).length, 0,
+    "a legacy save opens with no answer receipts");
+}
+
+/* ---------- the ceasefire mark survives a save ---------- */
+
+function testCeasefireSave() {
+  reset();
+  const id = empireId(0);
+  meet(id);
+  run("state.turn = 8; makePeace('player', '" + id + "', { opinion: 20 });");
+  context.__truceSave = run("JSON.stringify(createSaveSnapshot(state))");
+  const restored = run("restoreSaveSnapshot(parseSaveText(__truceSave))");
+  eq(restored.empires.find(function (empire) { return empire.id === id; })
+    .relations.player.ceasefireTurn, 8, "the ceasefire date survives a save");
+  eq(run("getPlayerCeasefire(getEmpire('" + id + "'))").sinceTurn, 8,
+    "the restored truce still names its first turn");
+  eq(run("getPlayerTreatyLabel(getEmpire('" + id + "'))"), "CEASEFIRE",
+    "the restored truce still labels the standing");
+
+  const broken = run("(function () {" +
+    "  const copy = JSON.parse(JSON.stringify(state));" +
+    "  copy.empires.forEach(function (empire) {" +
+    "    if (empire.id === '" + id + "' && empire.relations.player) empire.relations.player.ceasefireTurn = 0;" +
+    "  });" +
+    "  return JSON.stringify(copy);" +
+    "})()");
+  context.__truceBroken = broken;
+  const brokenRestored = run("restoreSaveSnapshot({ format: 'stellar-dominion-save', version: SAVE_VERSION, state: JSON.parse(__truceBroken), rngStreams: {} })");
+  eq(brokenRestored.empires.find(function (empire) { return empire.id === id; })
+    .relations.player.ceasefireTurn, undefined, "a malformed ceasefire date is dropped");
+
+  const stray = run("(function () {" +
+    "  const copy = JSON.parse(JSON.stringify(state));" +
+    "  copy.empires.forEach(function (empire) {" +
+    "    if (empire.id === '" + id + "' && empire.relations.player) {" +
+    "      empire.relations.player.stance = 'war';" +
+    "      empire.relations.player.ceasefireTurn = 8;" +
+    "    }" +
+    "  });" +
+    "  return JSON.stringify(copy);" +
+    "})()");
+  context.__truceStray = stray;
+  const strayRestored = run("restoreSaveSnapshot({ format: 'stellar-dominion-save', version: SAVE_VERSION, state: JSON.parse(__truceStray), rngStreams: {} })");
+  eq(strayRestored.empires.find(function (empire) { return empire.id === id; })
+    .relations.player.ceasefireTurn, undefined, "a war cannot carry a ceasefire date");
 }
 
 /* ---------- surfaces ---------- */
@@ -941,6 +1192,39 @@ function testUi() {
   includes(pendingSheet, "Your offer", "the dossier reports the player's own offer");
   includes(pendingSheet, "WITHDRAW OFFER", "a pending offer can be withdrawn");
   includes(pendingSheet, "expires turn " + offer.expiresTurn, "the dossier dates the offer");
+
+  /* The envoy inbox carries the outgoing question and its receipt. */
+  run("els.empireEnvoyInbox = { innerHTML: '' }; els.empireEnvoyLabel = { hidden: false };" +
+    " els.empireEnvoyCount = { textContent: '' }; renderEnvoyInbox();");
+  const outgoingInbox = run("els.empireEnvoyInbox.innerHTML");
+  includes(outgoingInbox, "YOUR CEASEFIRE", "the inbox shows the player's question");
+  includes(outgoingInbox, "waiting for an answer", "the inbox says the answer is pending");
+  includes(outgoingInbox, "WITHDRAW", "the inbox can withdraw the question");
+  run("removeOffer('" + offer.id + "');" +
+    " recordOfferAnswer(getEmpire('" + id + "'), { kind: 'peace' }," +
+    " { accept: false, reason: 'it still believed it could win' }, false);" +
+    " renderEnvoyInbox();");
+  const answeredInbox = run("els.empireEnvoyInbox.innerHTML");
+  includes(answeredInbox, "REFUSED your CEASEFIRE", "the inbox shows the refusal");
+  includes(answeredInbox, "still believed it could win", "the inbox keeps the reason");
+  includes(answeredInbox, "because it still believed it could win", "the inbox reads the reason as a clause");
+  includes(run("els.empireEnvoyCount.textContent"), "1 ANSWER", "the inbox counts the answer");
+
+  /* A live truce replaces its receipt with a standing card and a way in. */
+  run("recordOfferAnswer(getEmpire('" + id + "'), { kind: 'peace' }," +
+    " { accept: true, reason: 'it could not match your fleet' }, false);" +
+    " makePeace('player', '" + id + "', { opinion: 20 });" +
+    " renderEnvoyInbox();");
+  const truceInbox = run("els.empireEnvoyInbox.innerHTML");
+  includes(truceInbox, "CEASEFIRE IN FORCE", "the inbox names the standing truce");
+  includes(truceInbox, "SINCE T" + run("state.turn"), "the inbox dates the truce");
+  includes(truceInbox, "because it could not match your fleet", "the truce keeps the clause that won it");
+  includes(truceInbox, "MANAGE", "the truce card opens the dossier");
+  eq(String(run("els.empireEnvoyCount.textContent")).indexOf("ANSWER"), -1,
+    "the live truce replaces its own acceptance receipt");
+  includes(run("els.empireEnvoyCount.textContent"), "1 CEASEFIRE", "the inbox counts the truce");
+  run("renderRivalList();");
+  includes(run("els.empireRivalList.innerHTML"), "🕊 CEASEFIRE", "the rival card wears the truce");
 }
 
 /* ---------- a long run ---------- */
@@ -989,6 +1273,7 @@ function main() {
   testEnvoySending();
   testOpinionModel();
   testPeaceOffers();
+  testCeasefireBreak();
   testAllianceGates();
   testAllianceEffects();
   testAllianceBreaks();
@@ -996,6 +1281,7 @@ function main() {
   testAllianceBringsPlayerIn();
   testPlayerActions();
   testSaveRoundTrip();
+  testCeasefireSave();
   testUi();
   testLongRun();
   console.log("diplomacy harness: " + checks + " checks passed");

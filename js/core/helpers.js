@@ -678,6 +678,21 @@ function getTechEnergyUpkeep(id) {
     : 0;
 }
 
+/* The points already invested in one technology. Science is a flow: it is
+   spent as it is produced and never carried in a bank, so progress is the
+   only research number a screen can read. */
+function getTechProgressPoints(id) {
+  const tech = TECHS[id];
+  if (!tech || !state || !state.tech || !state.tech.progress) return 0;
+  const stored = state.tech.progress[id];
+  return clamp(typeof stored === "number" && isFinite(stored) ? stored : 0, 0, tech.cost);
+}
+
+function getActiveResearchProgressPoints() {
+  if (!state || !state.tech || !state.tech.active) return 0;
+  return getTechProgressPoints(state.tech.active);
+}
+
 function getEthic() {
   return state.ethic ? ETHICS[state.ethic] : null;
 }
@@ -913,6 +928,117 @@ function getBuildingLevelName(type, level) {
   if (!def || !def.facility) return "";
   const levelDef = getBuildingFacilityLevelDef(type, level == null ? 1 : level);
   return levelDef ? levelDef.name : "";
+}
+
+/* ---------- strategic minerals ----------
+   The mineral catalogue lives in CONFIG.minerals.types so the debug console
+   can retune it like any other rule. Everything here reads that list live:
+   names, icons, weights, efficiency bands and furnace recipes all follow a
+   debug edit without a reload. */
+
+function getMineralConfig() {
+  const cfg = CONFIG && CONFIG.minerals;
+  return cfg && typeof cfg === "object" ? cfg : {};
+}
+
+function getMineralTypes() {
+  const list = getMineralConfig().types;
+  return Array.isArray(list) ? list.filter(function (type) {
+    return type && typeof type.id === "string" && type.id;
+  }) : [];
+}
+
+function getMineralOrder(kind) {
+  return getMineralTypes().filter(function (type) {
+    return !kind || type.kind === kind;
+  }).map(function (type) { return type.id; });
+}
+
+function getMineralDef(id) {
+  if (!id) return null;
+  return getMineralTypes().find(function (type) { return type.id === id; }) || null;
+}
+
+function getMineralName(id) {
+  const def = getMineralDef(id);
+  if (def) return def.name || id;
+  return id === "minerals" ? RESOURCE_META.minerals.name : String(id || "");
+}
+
+function getMineralIcon(id) {
+  const def = getMineralDef(id);
+  if (def) return def.emoji || "◆";
+  return id === "minerals" ? RESOURCE_META.minerals.icon : "◆";
+}
+
+function isRawMineral(id) {
+  const def = getMineralDef(id);
+  return !!def && def.kind === "raw";
+}
+
+function isCraftedMineral(id) {
+  const def = getMineralDef(id);
+  return !!def && def.kind === "crafted";
+}
+
+/* A crafted mineral's inputs, normalised to known raw mineral ids. A debug
+   edit that names an unknown mineral simply drops that line instead of
+   poisoning the turn pipeline. */
+function getMineralRecipe(id) {
+  const def = getMineralDef(id);
+  if (!def || def.kind !== "crafted") return {};
+  const source = def.recipe && typeof def.recipe === "object" ? def.recipe : {};
+  const recipe = {};
+  Object.keys(source).forEach(function (key) {
+    if (!isRawMineral(key)) return;
+    const amount = Math.max(0, Math.ceil(Number(source[key]) || 0));
+    if (amount > 0) recipe[key] = amount;
+  });
+  return recipe;
+}
+
+/* Units a recipe returns per batch. Whole numbers keep the ledger legible. */
+function getMineralRecipeOutput(id) {
+  const def = getMineralDef(id);
+  if (!def || def.kind !== "crafted") return 0;
+  const output = Math.max(0, Math.ceil(Number(def.output) || 1));
+  return output > 0 ? output : 1;
+}
+
+/* The level a Mine must reach before the player may work a deposit. */
+function getMineMineralMinLevel() {
+  const raw = Math.floor(Number(getMineralConfig().mineMinLevel));
+  return isFinite(raw) && raw > 0 ? raw : 2;
+}
+
+/* Crafted units a full-crew Furnace level produces per turn before crew and
+   specialist scaling. */
+function getFurnaceBatchesPerLevel() {
+  const raw = Number(getMineralConfig().furnaceBatchesPerLevel);
+  return isFinite(raw) && raw > 0 ? raw : 1;
+}
+
+/* "💠 2 🔩 1" — a compact recipe line for buttons, tooltips and toasts. */
+function formatMineralCost(cost) {
+  const map = cost || {};
+  const parts = Object.keys(map).filter(function (key) {
+    return Number(map[key]) > 0;
+  }).map(function (key) {
+    return getMineralIcon(key) + " " + formatAmount(map[key]);
+  });
+  return parts.join(" · ");
+}
+
+/* Per-turn mineral map to a signed chip line: "💠 +2.4 · ✨ +1". */
+function formatMineralFlow(map, sign) {
+  const prefix = sign || "+";
+  const entries = Object.keys(map || {}).filter(function (key) {
+    return Math.abs(Number(map[key]) || 0) > 1e-9;
+  });
+  return entries.map(function (key) {
+    const value = Number(map[key]) || 0;
+    return getMineralIcon(key) + " " + (value > 0 ? prefix : "") + formatAmount(value);
+  }).join(" · ");
 }
 
 /* "Half the value of the building itself": a share of its mineral build

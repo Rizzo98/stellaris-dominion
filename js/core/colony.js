@@ -816,6 +816,10 @@ function initializeColonyState(system, population) {
   system.edict = null;
   system.edictPace = EDICT_PACE_DEFAULT;
   system.completedNow = false;
+  /* Geology survives colonisation and capture. A world built outside the
+     galaxy generator (a fixture or a hand-made system) gets its hashed
+     deposits on the spot. */
+  normalizeColonyMineralProfile(system);
   /* A settled world is no longer a ruin, whatever happened to it before. */
   delete system.razedTurn;
   createStartingPopulationBlocks(system);
@@ -843,6 +847,280 @@ function initializeCapturedColony(system) {
   initializeColonyState(system, population);
   system.ruinedTurn = state ? state.turn : null;
   return system;
+}
+
+/* ---------- strategic mineral deposits ----------
+   Every planet owns a geology record in system.mineralProfile: one or two raw
+   minerals, each with the efficiency a Mine works it at (0.3 = 30% of the
+   Mine's output). The map is generated from the planet id with a stable hash,
+   so the same world always offers the same deposits whether it was rolled at
+   galaxy generation, restored from an old save or rebuilt by a scenario
+   fixture. The debug console can then overwrite a single colony's percentages.
+
+   A Mine leaves the standard minerals line only when the player pins a
+   deposit on it (slot.mineral). Below CONFIG.minerals.mineMinLevel the
+   selection is ignored, so a level-1 Mine always mines minerals. A Furnace
+   runs one crafted recipe (slot.recipe); without one it idles and consumes
+   nothing. Both selections are plain fields on the slot, so they travel with
+   the save without a migration. */
+
+function getColonyMineralRng(system) {
+  const text = "minerals|" + (system && system.id ? system.id : "planet");
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  hash ^= hash >>> 13;
+  hash = Math.imul(hash, 0x5bd1e995);
+  hash ^= hash >>> 15;
+  let seed = hash >>> 0;
+  return function () {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+}
+
+function roundMineralEfficiency(value) {
+  const step = Number(getMineralConfig().efficiencyStep);
+  const stepValue = isFinite(step) && step > 0 ? step : 0.05;
+  const rounded = Math.round((Number(value) || 0) / stepValue) * stepValue;
+  return clamp(Math.round(rounded * 10000) / 10000, 0, 1);
+}
+
+/* Roll a fresh geology from the planet id: depositsMin..depositsMax raw
+   minerals chosen by weight, each with its own efficiency band. */
+function rollColonyMineralProfile(system) {
+  const cfg = getMineralConfig();
+  const rawTypes = getMineralTypes().filter(function (type) { return type.kind === "raw"; });
+  const profile = {};
+  if (!rawTypes.length) return profile;
+  const floor = function (value, fallback) {
+    const number = Math.floor(Number(value));
+    return isFinite(number) ? number : fallback;
+  };
+  let minDeposits = clamp(floor(cfg.depositsMin, 1), 0, rawTypes.length);
+  let maxDeposits = clamp(floor(cfg.depositsMax, 2), minDeposits, rawTypes.length);
+  const rng = getColonyMineralRng(system);
+  const count = minDeposits + Math.floor(rng() * (maxDeposits - minDeposits + 1));
+  const pool = rawTypes.map(function (type) {
+    return { id: type.id, def: type, weight: Math.max(0, Number(type.weight) || 0) };
+  });
+  for (let picked = 0; picked < count && pool.length; picked += 1) {
+    const total = pool.reduce(function (sum, entry) { return sum + entry.weight; }, 0);
+    let roll = rng() * (total > 0 ? total : pool.length);
+    let chosen = pool.length - 1;
+    for (let i = 0; i < pool.length; i += 1) {
+      roll -= total > 0 ? pool[i].weight : 1;
+      if (roll < 0) {
+        chosen = i;
+        break;
+      }
+    }
+    const entry = pool.splice(chosen, 1)[0];
+    const def = entry.def;
+    const low = Math.max(0, Number(def.minEfficiency) || 0);
+    const high = Math.max(low, Number(def.maxEfficiency) || low);
+    const efficiency = roundMineralEfficiency(low + rng() * (high - low));
+    if (efficiency > 0) profile[entry.id] = efficiency;
+  }
+  return profile;
+}
+
+/* A stored geology is validated against the live catalogue: unknown minerals
+   are dropped, an efficiency is coerced into 0..1 and rounded to the configured
+   step. A missing record is rolled from the planet id; an explicitly empty one
+   is respected (the debug console may want a barren test world). */
+function normalizeColonyMineralProfile(system) {
+  if (!system || typeof system !== "object") return {};
+  const source = system.mineralProfile;
+  if (!source || typeof source !== "object" || Array.isArray(source)) {
+    system.mineralProfile = rollColonyMineralProfile(system);
+    return system.mineralProfile;
+  }
+  const profile = {};
+  Object.keys(source).forEach(function (id) {
+    if (!isRawMineral(id)) return;
+    const efficiency = roundMineralEfficiency(source[id]);
+    if (efficiency > 0) profile[id] = efficiency;
+  });
+  system.mineralProfile = profile;
+  return profile;
+}
+
+function getColonyMineralProfile(system) {
+  return normalizeColonyMineralProfile(system);
+}
+
+/* Every raw mineral, present or not, in catalogue order. The picker renders
+   this so a zero deposit reads as NO DEPOSIT instead of vanishing. */
+function getColonyMineralDeposits(system) {
+  const profile = getColonyMineralProfile(system);
+  return getMineralOrder("raw").map(function (id) {
+    return {
+      id: id,
+      def: getMineralDef(id),
+      efficiency: profile[id] || 0,
+      present: (profile[id] || 0) > 0
+    };
+  });
+}
+
+function getColonyMineralEfficiency(system, mineralId) {
+  if (!isRawMineral(mineralId)) return 0;
+  const profile = getColonyMineralProfile(system);
+  return profile[mineralId] || 0;
+}
+
+/* Debug-console write path. Clamped and rounded like a generated deposit. */
+function setColonyMineralEfficiency(system, mineralId, value) {
+  if (!system || !isRawMineral(mineralId)) return null;
+  const profile = getColonyMineralProfile(system);
+  const efficiency = roundMineralEfficiency(value);
+  if (efficiency > 0) profile[mineralId] = efficiency;
+  else delete profile[mineralId];
+  system.mineralProfile = profile;
+  return efficiency;
+}
+
+/* The deposit a completed Mine works, or null for the standard minerals line.
+   A selection that the level gate no longer allows is ignored rather than
+   deleted, so a debug edit of mineMinLevel does not destroy the order. */
+function getMineSelection(system, slot) {
+  if (!slot || slot.type !== "mine") return null;
+  const mineralId = slot.mineral;
+  if (!mineralId || !isRawMineral(mineralId)) return null;
+  if (getBuildingLevel(slot) < getMineMineralMinLevel()) return null;
+  return mineralId;
+}
+
+/* One Mine's extraction of one deposit this turn: level output × crew ratio ×
+   specialist multiplier × deposit efficiency. efficiency 1 is the standard
+   minerals line. */
+function getMineDepositRate(system, slot, efficiency, staffedRatio, multiplier) {
+  const base = getBuildingOutput("mine", getBuildingLevel(slot)).minerals || 0;
+  return base * Math.max(0, Number(staffedRatio) || 0) *
+    (typeof multiplier === "number" && multiplier > 0 ? multiplier : 1) *
+    Math.max(0, Number(efficiency) || 0);
+}
+
+function getMineMineralChangeReason(system, slotIndex, mineralId) {
+  if (!system || !system.colonized) return "Only a colony works a mine.";
+  const slot = (system.slots || [])[slotIndex];
+  if (!slot || slot.type !== "mine") return "That slot is not a Mine.";
+  if (slot.underConstruction) return "This Mine is still under construction.";
+  const wanted = mineralId && mineralId !== "minerals" ? mineralId : null;
+  if (!wanted) return null;
+  if (!isRawMineral(wanted)) return "That is not a raw mineral.";
+  const gate = getMineMineralMinLevel();
+  if (getBuildingLevel(slot) < gate) {
+    return "A Mine works deposits from level " + gate + ".";
+  }
+  if (getColonyMineralEfficiency(system, wanted) <= 0) {
+    return "No " + getMineralName(wanted) + " deposit on " + system.name + ".";
+  }
+  return null;
+}
+
+/* Pin a deposit on one Mine, or "minerals" to go back to the standard line. */
+function setMineMineral(system, slotIndex, mineralId) {
+  const wanted = mineralId && mineralId !== "minerals" ? mineralId : null;
+  const reason = getMineMineralChangeReason(system, slotIndex, wanted);
+  if (reason) return { ok: false, reason: reason };
+  const slot = system.slots[slotIndex];
+  if (wanted) slot.mineral = wanted;
+  else delete slot.mineral;
+  return { ok: true, mineral: wanted, slot: slot };
+}
+
+/* The crafted recipe a completed Furnace runs, or null while it idles. */
+function getFurnaceRecipeId(slot) {
+  if (!slot || slot.type !== "furnace") return null;
+  return isCraftedMineral(slot.recipe) ? slot.recipe : null;
+}
+
+function getFurnaceRecipeChangeReason(system, slotIndex, recipeId) {
+  if (!system || !system.colonized) return "Only a colony runs a furnace.";
+  const slot = (system.slots || [])[slotIndex];
+  if (!slot || slot.type !== "furnace") return "That slot is not a Furnace.";
+  if (slot.underConstruction) return "This Furnace is still under construction.";
+  const wanted = recipeId || null;
+  if (!wanted) return null;
+  if (!isCraftedMineral(wanted)) return "That is not a crafted mineral.";
+  if (!Object.keys(getMineralRecipe(wanted)).length) {
+    return getMineralName(wanted) + " has no valid recipe.";
+  }
+  return null;
+}
+
+function setFurnaceRecipe(system, slotIndex, recipeId) {
+  const wanted = recipeId || null;
+  const reason = getFurnaceRecipeChangeReason(system, slotIndex, wanted);
+  if (reason) return { ok: false, reason: reason };
+  const slot = system.slots[slotIndex];
+  if (wanted) slot.recipe = wanted;
+  else delete slot.recipe;
+  return { ok: true, recipe: wanted, slot: slot };
+}
+
+/* Batches one Furnace completes per turn. Fractional: the sector banks the
+   remainder (resolveSectorMinerals in core/economy.js). */
+function getFurnaceBatchRate(slot, level, staffedRatio, multiplier) {
+  const lv = Math.max(1, Math.floor(typeof level === "number" ? level : getBuildingLevel(slot)));
+  const scale = Math.max(0, Number(staffedRatio) || 0) *
+    (typeof multiplier === "number" && multiplier > 0 ? multiplier : 1);
+  return getFurnaceBatchesPerLevel() * lv * scale;
+}
+
+/* One completed building's actual yield this turn. The standard resource map
+   is scaled by crew and specialists exactly as before; a Mine working a
+   deposit replaces its minerals line with that mineral, and a Furnace reports
+   its recipe, batch rate and the inputs those batches eat. This is the one
+   place the turn pipeline, the ledgers and the cards read a slot's output. */
+function getBuildingTurnOutput(system, slot, staffedRatio, multiplier) {
+  const level = getBuildingLevel(slot);
+  const base = getBuildingOutput(slot.type, level);
+  const scale = Math.max(0, Number(staffedRatio) || 0) *
+    (typeof multiplier === "number" && multiplier > 0 ? multiplier : 1);
+  const standard = {};
+  Object.keys(base).forEach(function (key) {
+    const value = (Number(base[key]) || 0) * scale;
+    if (value) standard[key] = value;
+  });
+  const result = {
+    type: slot.type,
+    level: level,
+    scale: scale,
+    standard: standard,
+    mineral: null,
+    mineralAmount: 0,
+    efficiency: null,
+    recipe: null,
+    batches: 0,
+    crafted: 0,
+    consumption: {}
+  };
+  if (slot.type === "mine") {
+    const mineralId = getMineSelection(system, slot);
+    if (mineralId) {
+      result.mineral = mineralId;
+      result.efficiency = getColonyMineralEfficiency(system, mineralId);
+      result.mineralAmount = (Number(base.minerals) || 0) * scale * result.efficiency;
+      delete standard.minerals;
+    }
+  } else if (slot.type === "furnace") {
+    const recipeId = getFurnaceRecipeId(slot);
+    if (recipeId) {
+      const inputs = getMineralRecipe(recipeId);
+      result.recipe = recipeId;
+      result.batches = getFurnaceBatchRate(slot, level, staffedRatio, multiplier);
+      result.crafted = result.batches * getMineralRecipeOutput(recipeId);
+      Object.keys(inputs).forEach(function (id) {
+        result.consumption[id] = inputs[id] * result.batches;
+      });
+    }
+  }
+  return result;
 }
 
 /* ---------- region terrain and unlock price ---------- */

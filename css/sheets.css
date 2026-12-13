@@ -180,6 +180,9 @@
 }
 .build-option:active{background:rgba(23,38,56,.9)}
 .build-option:disabled{opacity:.48}
+/* The option a Mine or Furnace is currently running. */
+.build-option.active{border-color:rgba(103,232,213,.45);background:linear-gradient(135deg,rgba(17,42,48,.82),rgba(10,20,32,.9))}
+.build-option.active .b-cost{color:var(--cyan)}
 .build-option .b-emoji{
   width:37px;height:37px;border-radius:8px;display:grid;place-items:center;
   font-size:19px;border:1px solid var(--line);background:rgba(9,17,27,.7);
@@ -949,6 +952,7 @@ button.housing-block:active{transform:scale(.98)}
 .production-slot .ps-name{font-size:10px;font-weight:750;line-height:1.2}
 .production-slot .ps-yield{font-family:var(--mono);font-size:6.2px;line-height:1.4;color:var(--muted)}
 .production-slot .ps-state{font-family:var(--mono);font-size:5.6px;font-weight:750;letter-spacing:.05em;color:var(--faint)}
+.production-slot .ps-mineral{font-family:var(--mono);font-size:5.6px;line-height:1.35;color:var(--cyan)}
 .production-slot .ps-spec{font-family:var(--mono);font-size:5.6px;line-height:1.35;color:var(--gold)}
 .production-slot .ps-refit{font-family:var(--mono);font-size:5.6px;line-height:1.35;font-weight:750;letter-spacing:.03em;color:var(--gold)}
 .production-slot .ps-chevron{font-size:13px;color:var(--faint);padding-top:2px}

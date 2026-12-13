@@ -1521,13 +1521,17 @@ function answerPlayerOffers(empire) {
     return offer.toId === empire.id && offer.fromId === "player";
   });
   let answered = false;
+  const replies = [];
   offers.forEach(function (offer) {
     const decision = evaluateOffer(empire, offer.kind, offer.terms);
     if (!removeOffer(offer.id)) return;
     answered = true;
+    recordOfferAnswer(empire, offer, decision, false);
+    const label = getOfferKindLabel(offer.kind);
     if (!decision.accept) {
       logDiplomacy(empire, "diplo",
-        empire.name + " refuses your " + getOfferKindLabel(offer.kind) + " offer · " + decision.reason);
+        empire.name + " refuses your " + label + " offer · " + getOfferReasonLine(decision.reason));
+      replies.push("⚖ " + empire.short + " refuses your " + label + " · " + getOfferReasonLine(decision.reason));
       return;
     }
     if (offer.kind === "peace") {
@@ -1541,7 +1545,9 @@ function answerPlayerOffers(empire) {
       });
       empire.lastAction = "Agreed to a ceasefire with you";
       empire.lastActionTurn = state.turn;
-      logDiplomacy(empire, "hold", empire.name + " agrees to a ceasefire · " + decision.reason);
+      logDiplomacy(empire, "hold",
+        empire.name + " agrees to a ceasefire · " + getOfferReasonLine(decision.reason));
+      replies.push("⚖ Ceasefire with " + empire.name + " · " + getOfferReasonLine(decision.reason));
     } else if (offer.kind === "alliance") {
       empire.lastAction = "Signed an alliance with you";
       empire.lastActionTurn = state.turn;
@@ -1549,14 +1555,17 @@ function answerPlayerOffers(empire) {
     } else if (offer.kind === "nap" || offer.kind === "research") {
       signEmpirePact(empire, offer.kind);
       logDiplomacy(empire, "hold",
-        empire.name + " agrees to " + getOfferKindPhrase(offer.kind) + " · " + decision.reason);
+        empire.name + " agrees to " + getOfferKindPhrase(offer.kind) + " · " +
+          getOfferReasonLine(decision.reason));
     } else if (offer.kind === "trade") {
       const result = executeTrade(empire, offer.terms.give, offer.terms.want);
       if (!result.ok) {
+        recordOfferAnswer(empire, offer, { accept: false, reason: result.reason }, false);
         logDiplomacy(empire, "diplo", empire.name + " lets the trade lapse · " + result.reason);
       }
     }
   });
+  if (replies.length && typeof toast === "function") toast(replies.join(" · "));
   return answered;
 }
 
@@ -1610,9 +1619,11 @@ function maybeOfferPlayer(empire) {
   let kind = null;
   let terms = null;
   if (relation.stance === "war") {
-    /* Only a power that is losing the war sues for peace, and it needs a few
-       turns of fighting before it knows that is what is happening. */
-    if (state.turn >= 6 && getEmpireWarWeariness(empire) >= 0.2) kind = "peace";
+    /* A power that cannot see a path to victory sues at once. One that is
+       merely tired still needs a few turns of fighting to know it. */
+    const outlook = getPeaceOutlook(empire);
+    if (outlook && outlook.hopeless) kind = "peace";
+    else if (state.turn >= 6 && getEmpireWarWeariness(empire) >= 0.2) kind = "peace";
   } else {
     /* A power with an empty reserve wants material more than paper, so it asks
        for ore before it offers any. */
@@ -2226,6 +2237,13 @@ function runRivalTurn() {
   expireDiplomacyOffers();
   expireDiplomacyPacts();
   if (!state || !state.empires || !state.empires.length) return;
-  state.empires.forEach(rivalTurnForEmpire);
+  state.empires.forEach(function (empire) {
+    if (!empire) return;
+    /* A scenario freezes a power's economy and fleet, not its mail. Letting a
+       dormant power answer an offer keeps diplomacy honest in a fixed save
+       without letting the AI move a hull or spend a mineral. */
+    if (empire.active) rivalTurnForEmpire(empire);
+    else answerPlayerOffers(empire);
+  });
   advanceRivalFleets();
 }

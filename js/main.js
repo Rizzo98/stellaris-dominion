@@ -322,6 +322,9 @@ function bindEvents() {
       if (bits[0] === "peace") playerOfferDiplomacy(target, "peace");
       else if (bits[0] === "alliance") playerOfferDiplomacy(target, "alliance");
       else if (bits[0] === "break") playerBreakAlliance(target);
+      else if (bits[0] === "break-ceasefire") requestBreakCeasefire(target);
+      else if (bits[0] === "confirm-break-ceasefire") confirmBreakCeasefire(target);
+      else if (bits[0] === "cancel-break-ceasefire") cancelBreakCeasefire();
       else if (bits[0] === "withdraw") playerWithdrawOffer(target);
       return;
     }
@@ -608,6 +611,9 @@ function bindEvents() {
       if (bits[0] === "peace") playerOfferDiplomacy(target, "peace");
       else if (bits[0] === "alliance") playerOfferDiplomacy(target, "alliance");
       else if (bits[0] === "break") playerBreakAlliance(target);
+      else if (bits[0] === "break-ceasefire") requestBreakCeasefire(target);
+      else if (bits[0] === "confirm-break-ceasefire") confirmBreakCeasefire(target);
+      else if (bits[0] === "cancel-break-ceasefire") cancelBreakCeasefire();
       else if (bits[0] === "withdraw") playerWithdrawOffer(target);
       return;
     }
@@ -709,6 +715,42 @@ function bindEvents() {
     const buildingsBack = event.target.closest("[data-buildings-back]");
     if (buildingsBack && state.ui.sheet && state.ui.sheet.kind === "building") {
       openProductionBuildingsSheet(state.ui.sheet.systemId);
+      return;
+    }
+    const mineMineralOpen = event.target.closest("[data-mine-mineral-open]");
+    if (mineMineralOpen && state.ui.sheet && state.ui.sheet.kind === "building") {
+      if (mineMineralOpen.disabled) return;
+      openMineMineralSheet(state.ui.sheet.systemId, Number(mineMineralOpen.getAttribute("data-mine-mineral-open")));
+      return;
+    }
+    const mineMineralPick = event.target.closest("[data-mine-mineral]");
+    if (mineMineralPick && state.ui.sheet && state.ui.sheet.kind === "mine-mineral") {
+      if (mineMineralPick.disabled) return;
+      selectMineMineral(state.ui.sheet.systemId, state.ui.sheet.slotIndex,
+        mineMineralPick.getAttribute("data-mine-mineral"));
+      return;
+    }
+    const mineMineralBack = event.target.closest("[data-mine-mineral-back]");
+    if (mineMineralBack && state.ui.sheet && state.ui.sheet.kind === "mine-mineral") {
+      openProductionBuildingSheet(state.ui.sheet.systemId, state.ui.sheet.slotIndex);
+      return;
+    }
+    const furnaceRecipeOpen = event.target.closest("[data-furnace-recipe-open]");
+    if (furnaceRecipeOpen && state.ui.sheet && state.ui.sheet.kind === "building") {
+      if (furnaceRecipeOpen.disabled) return;
+      openFurnaceRecipeSheet(state.ui.sheet.systemId, Number(furnaceRecipeOpen.getAttribute("data-furnace-recipe-open")));
+      return;
+    }
+    const furnaceRecipePick = event.target.closest("[data-furnace-recipe]");
+    if (furnaceRecipePick && state.ui.sheet && state.ui.sheet.kind === "furnace-recipe") {
+      if (furnaceRecipePick.disabled) return;
+      selectFurnaceRecipe(state.ui.sheet.systemId, state.ui.sheet.slotIndex,
+        furnaceRecipePick.getAttribute("data-furnace-recipe"));
+      return;
+    }
+    const furnaceRecipeBack = event.target.closest("[data-furnace-recipe-back]");
+    if (furnaceRecipeBack && state.ui.sheet && state.ui.sheet.kind === "furnace-recipe") {
+      openProductionBuildingSheet(state.ui.sheet.systemId, state.ui.sheet.slotIndex);
       return;
     }
     const buildingDetail = event.target.closest("[data-building-detail]");
